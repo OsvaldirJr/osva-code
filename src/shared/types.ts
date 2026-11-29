@@ -26,24 +26,18 @@ export interface OpenWebUiConfig {
   enabled: boolean
 }
 
-/** Servidor local do OpenCode (`opencode serve`), usado pela aba OpenCode. */
-export interface OpenCodeConfig {
-  url: string
-  username: string
-  password: string
-}
-
 /** Alvo de execução do terminal integrado. */
 export type TerminalTarget = 'shell' | CliAgentId
 
 /** CLIs de agente que respondem no chat como um modelo, sem terminal. */
-export type CliAgentId = 'claude' | 'cursor' | 'copilot' | 'gemini'
+export type CliAgentId = 'claude' | 'cursor' | 'copilot' | 'gemini' | 'opencode'
 
 export const CLI_AGENT_LABEL: Record<CliAgentId, string> = {
   claude: 'Claude',
   cursor: 'Cursor',
   copilot: 'Copilot',
-  gemini: 'Gemini'
+  gemini: 'Gemini',
+  opencode: 'OpenCode'
 }
 
 /** Prefixo na lista de modelos quando o valor escolhido é um CLI de agente. */
@@ -121,42 +115,6 @@ export type TerminalEvent =
   | { sessionId: string; type: 'error'; message: string }
   | { sessionId: string; type: 'status'; session: TerminalSessionInfo }
 
-/** Modelo disponível no servidor OpenCode. */
-export interface OpenCodeModel {
-  id: string
-  providerID: string
-  name: string
-}
-
-export interface OpenCodeFileDiff {
-  file: string
-  patch: string
-  additions: number
-  deletions: number
-  status?: 'added' | 'deleted' | 'modified'
-}
-
-export interface OpenCodePermission {
-  id: string
-  sessionID: string
-  permission: string
-  patterns: string[]
-}
-
-/** Eventos já traduzidos do fluxo do OpenCode para a interface. */
-export type OpenCodeNotice =
-  | { type: 'status'; online: boolean; message: string }
-  | { type: 'text-delta'; sessionID: string; delta: string }
-  | { type: 'text-ended'; sessionID: string; text: string }
-  | { type: 'tool'; sessionID: string; callID: string; name: string; state: 'start' | 'ok' | 'fail'; detail: string }
-  | { type: 'shell'; sessionID: string; callID: string; command: string; output: string; done: boolean }
-  | { type: 'permission'; request: OpenCodePermission }
-  | { type: 'permission-cleared'; sessionID: string; requestID: string }
-  | { type: 'diff'; sessionID: string; files: OpenCodeFileDiff[] }
-  | { type: 'idle'; sessionID: string }
-  | { type: 'busy'; sessionID: string }
-  | { type: 'usage'; sessionID: string; input: number; output: number }
-  | { type: 'error'; sessionID: string; message: string }
 
 /** Uma etapa de uma equipe: qual modelo entra e o que ele faz. */
 export interface AgentStep {
@@ -303,8 +261,6 @@ export interface AppSettings {
   activeFlowId: string | null
   /** Tarefas salvas que o usuário dispara de novo pelo menu Automatização. */
   automations: Automation[]
-  /** Conexão com o servidor OpenCode desta máquina. */
-  opencode: OpenCodeConfig
   /** Configuração do servidor de plugins e lista de plugins instalados. */
   plugins?: PluginsConfig
   /** Comandos do terminal integrado (Claude, Copilot e Shell). */

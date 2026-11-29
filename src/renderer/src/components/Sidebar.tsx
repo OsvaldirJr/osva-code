@@ -2,8 +2,8 @@ import { useEffect, useRef, useState } from 'react'
 import type { CliAgentId, CliUsageStatus, AppSettings, AuthUser, McpServerStatus, RemoteChatStub } from '../../../shared/types'
 import { CLI_AGENT_LABEL, CLI_PREFIX, modelChoiceValue } from '../../../shared/types'
 import { ModelChoiceOptions } from './ModelChoice'
-import { conversationKind, folderKey, folderLabel, shortPath, type Conversation, type ConversationKind } from '../App'
-import { SquarePen, Search, Clock, Folder, Trash2, Plug, Settings, LogOut, MessageSquare, Code2, Globe, Download, PanelLeftClose, PanelLeftOpen, ChevronDown, ChevronRight, Palette, Bot, TerminalSquare } from 'lucide-react'
+import { folderKey, folderLabel, shortPath, type Conversation } from '../App'
+import { SquarePen, Search, Clock, Folder, Trash2, Plug, Settings, LogOut, Globe, Download, PanelLeftClose, PanelLeftOpen, ChevronDown, ChevronRight, Palette, TerminalSquare } from 'lucide-react'
 
 const SIDEBAR_COLLAPSED_KEY = 'osvacode.sidebar.collapsed'
 const GROUP_COLLAPSED_KEY = 'osvacode.sidebar.groupCollapsed'
@@ -102,8 +102,6 @@ export function Sidebar({
   activeId,
   generatingId,
   runningTerminals,
-  tab,
-  onTabChange,
   remoteChats,
   onImportRemote,
   onSelect,
@@ -125,8 +123,6 @@ export function Sidebar({
   activeId: string | null
   generatingId: string | null
   runningTerminals?: string[]
-  tab: ConversationKind
-  onTabChange: (tab: ConversationKind) => void
   remoteChats: RemoteChatStub[]
   onImportRemote: (remote: RemoteChatStub) => void
   onSelect: (id: string) => void
@@ -173,7 +169,6 @@ export function Sidebar({
   const connectedTools = mcpStatus.reduce((sum, s) => sum + s.tools.length, 0)
   const needle = query.trim().toLowerCase()
   const visible = conversations.filter((c) => {
-    if (conversationKind(c) !== tab) return false
     if (!needle) return true
     const folder = (c.folder ?? '').toLowerCase()
     return c.title.toLowerCase().includes(needle) || folder.includes(needle)
@@ -191,7 +186,7 @@ export function Sidebar({
       return next
     })
   }
-  // conversas do Open WebUI que ainda não existem localmente (só na aba Chat)
+  // conversas do Open WebUI que ainda não existem localmente
   const importable = remoteChats.filter((r) => {
     if (conversations.some((c) => c.owuiId === r.id)) return false
     if (!needle) return true
@@ -289,46 +284,12 @@ export function Sidebar({
         />
       )}
 
-      <div className="sidebar-tabs">
-        <button
-          type="button"
-          className={tab === 'chat' ? 'active' : ''}
-          title="Chat"
-          aria-label="Chat"
-          onClick={() => onTabChange('chat')}
-        >
-          <MessageSquare size={16} />
-        </button>
-        <button
-          type="button"
-          className={tab === 'dev' ? 'active' : ''}
-          title="DevMode"
-          aria-label="DevMode"
-          onClick={() => onTabChange('dev')}
-        >
-          <Code2 size={16} />
-        </button>
-        <button
-          type="button"
-          className={tab === 'opencode' ? 'active' : ''}
-          title="OpenCode"
-          aria-label="OpenCode"
-          onClick={() => onTabChange('opencode')}
-        >
-          <Bot size={16} />
-        </button>
-      </div>
-
       <div className="conversation-list">
         {visible.length === 0 && (
           <p className="sidebar-empty">
             {needle
               ? 'Nenhuma conversa com esse texto.'
-              : tab === 'dev'
-                ? 'Nenhuma conversa de DevMode ainda. Escolha a pasta: as desta mesma pasta ficam juntas.'
-                : tab === 'opencode'
-                  ? 'Nenhuma conversa do OpenCode ainda. Escolha a pasta em que o agente vai trabalhar.'
-                  : 'Nenhuma conversa ainda. Crie uma para começar.'}
+              : 'Nenhuma conversa ainda. Clique em Nova conversa e escolha a pasta: as da mesma pasta ficam juntas.'}
           </p>
         )}
         {groups.map((group) => {
@@ -394,7 +355,7 @@ export function Sidebar({
           )
         })}
 
-        {tab === 'chat' && settings.openWebUi?.enabled && importable.length > 0 && (
+        {settings.openWebUi?.enabled && importable.length > 0 && (
           <>
             <div className="remote-section-title">
               <Globe size={12} /> No Open WebUI

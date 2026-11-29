@@ -43,11 +43,6 @@ const DEFAULT_SETTINGS: AppSettings = {
   flows: [],
   activeFlowId: null,
   automations: [],
-  opencode: {
-    url: 'http://127.0.0.1:4096',
-    username: 'opencode',
-    password: ''
-  },
   plugins: {
     serverUrl: process.env.OSVACODE_PLUGINS_URL?.trim() || '',
     installed: []
@@ -83,10 +78,6 @@ export function loadSettings(): AppSettings {
         flows: Array.isArray(raw.flows) ? raw.flows : [],
         activeFlowId: typeof raw.activeFlowId === 'string' ? raw.activeFlowId : null,
         automations: Array.isArray(raw.automations) ? raw.automations : [],
-        opencode: {
-          ...DEFAULT_SETTINGS.opencode,
-          ...(raw.opencode ?? {})
-        },
         plugins: {
           serverUrl:
             typeof raw.plugins?.serverUrl === 'string'

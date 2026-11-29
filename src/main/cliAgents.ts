@@ -9,10 +9,10 @@ import { CLI_AGENT_LABEL } from '../shared/types'
 import { beginFileChange } from './changes'
 import type { PermissionRequest } from './chat'
 import { summarizeToolResult } from './humanizer'
-import { findBinary, resolveShellPath, SESSION_ENV } from './terminal'
+import { findBinary, findOpenCode, resolveShellPath, SESSION_ENV } from './terminal'
 
 /**
- * Conduz os CLIs de agente (Claude, Cursor, Copilot, Gemini) sem terminal: cada um
+ * Conduz os CLIs de agente (Claude, Cursor, Copilot, Gemini, OpenCode) sem terminal: cada um
  * roda em modo estruturado e vira os mesmos eventos de um modelo comum do chat.
  * - Claude: JSON por linha (`--output-format stream-json`).
  * - Os outros: Agent Client Protocol (JSON-RPC por linha).
@@ -60,6 +60,10 @@ export function findCliAgent(agent: CliAgentId, config?: TerminalCliConfig): str
     const found = findBinary('cursor-agent', path) ?? findBinary('agent', path)
     return found ? [found] : null
   }
+  if (agent === 'opencode') {
+    const found = findOpenCode(path)
+    return found ? [found] : null
+  }
   const found = findBinary(agent, path)
   return found ? [found] : null
 }
@@ -68,14 +72,16 @@ const INSTALL_HINT: Record<CliAgentId, string> = {
   claude: 'Instale com `npm i -g @anthropic-ai/claude-code`.',
   cursor: 'Instale o Cursor CLI (`cursor-agent`) pelo site do Cursor.',
   copilot: 'Instale com `npm i -g @github/copilot`.',
-  gemini: 'Instale com `npm i -g @google/gemini-cli`.'
+  gemini: 'Instale com `npm i -g @google/gemini-cli`.',
+  opencode: 'Instale com `npm i -g opencode-ai` ou `curl -fsSL https://opencode.ai/install | bash`.'
 }
 
 const LOGIN_HINT: Record<CliAgentId, string> = {
   claude: 'rode `claude auth login`',
   cursor: 'rode `cursor-agent login`',
   copilot: 'rode `copilot` e digite `/login`',
-  gemini: 'rode `gemini` e faça o login'
+  gemini: 'rode `gemini` e faça o login',
+  opencode: 'rode `opencode auth login`'
 }
 
 function needsLogin(raw: string): boolean {
@@ -725,12 +731,13 @@ async function runClaude(command: string[], options: CliRunOptions, cards: ToolC
   }
 }
 
-// ---------- Cursor, Copilot e Gemini: Agent Client Protocol ----------
+// ---------- Cursor, Copilot, Gemini e OpenCode: Agent Client Protocol ----------
 
 const ACP_ARGS: Record<Exclude<CliAgentId, 'claude'>, string[]> = {
   cursor: ['acp'],
   copilot: ['--acp'],
-  gemini: ['--experimental-acp']
+  gemini: ['--experimental-acp'],
+  opencode: ['acp']
 }
 
 const WRITE_KINDS = new Set(['edit', 'delete', 'move', 'execute'])

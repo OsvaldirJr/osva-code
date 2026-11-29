@@ -39,17 +39,6 @@ import { readFileAttachment, readFolderAttachment, readImageAttachment } from '.
 import { startAutomationHooks } from './automationHooks'
 import { startTunnel, stopTunnel, tunnelUrl } from './tunnel'
 import {
-  ensureOpenCodeSession,
-  interruptOpenCode,
-  openCodeDiff,
-  listOpenCodeModels,
-  openCodeStatus,
-  promptOpenCode,
-  switchOpenCodeModel,
-  replyOpenCodePermission,
-  startOpenCodeStream
-} from './opencode'
-import {
   createWorkspaceWorktree,
   listWorkspaceFiles,
   openInVscode,
@@ -78,7 +67,7 @@ import { designInstructions } from '../shared/design'
 import type {
   CliAgentId,
   TerminalTarget,
- AutomationHookEvent, OpenCodeModel, OpenCodeNotice } from '../shared/types'
+ AutomationHookEvent } from '../shared/types'
 import type {
   AppSettings,
   AuthSession,
@@ -104,7 +93,6 @@ let settings: AppSettings = {
   flows: [],
   activeFlowId: null,
   automations: [],
-  opencode: { url: 'http://127.0.0.1:4096', username: 'opencode', password: '' },
   plugins: { serverUrl: '', installed: [] },
   terminal: { claudeCommand: 'claude', copilotCommand: '', shellCommand: '' }
 }
@@ -220,10 +208,6 @@ function createWindow(): void {
   }
 }
 
-function publishOpenCode(notice: OpenCodeNotice): void {
-  mainWindow?.webContents.send('opencode:event', notice)
-}
-
 function emitTo(requestId: string, event: StreamEvent): void {
   const payload: ChatEventPayload = { requestId, event }
   mainWindow?.webContents.send('chat:event', payload)
@@ -243,7 +227,6 @@ function registerIpc(): void {
   ipcMain.handle('settings:save', async (_event, next: AppSettings) => {
     settings = next
     saveSettings(settings)
-    startOpenCodeStream(settings.opencode, publishOpenCode)
     const servers = allMcpServers()
     await mcp.sync(servers)
     return mcp.status(servers)
@@ -252,26 +235,6 @@ function registerIpc(): void {
   ipcMain.handle('mcp:status', () => mcp.status(allMcpServers()))
   ipcMain.handle('hooks:port', () => hookPort)
 
-  ipcMain.handle('opencode:status', () => openCodeStatus(settings.opencode))
-  ipcMain.handle('opencode:models', () => listOpenCodeModels(settings.opencode))
-  ipcMain.handle('opencode:model', (_event, sessionID: string, model: OpenCodeModel) =>
-    switchOpenCodeModel(settings.opencode, sessionID, model)
-  )
-  ipcMain.handle(
-    'opencode:ensure',
-    (_event, input: { sessionID: string | null; directory: string; title: string; model?: OpenCodeModel | null }) =>
-      ensureOpenCodeSession(settings.opencode, input).then((sessionID) => ({ sessionID }))
-  )
-  ipcMain.handle('opencode:prompt', (_event, sessionID: string, text: string) =>
-    promptOpenCode(settings.opencode, sessionID, text)
-  )
-  ipcMain.handle('opencode:interrupt', (_event, sessionID: string) => interruptOpenCode(settings.opencode, sessionID))
-  ipcMain.handle(
-    'opencode:permission',
-    (_event, sessionID: string, requestID: string, decision: 'once' | 'always' | 'reject') =>
-      replyOpenCodePermission(settings.opencode, sessionID, requestID, decision)
-  )
-  ipcMain.handle('opencode:diff', (_event, sessionID: string) => openCodeDiff(settings.opencode, sessionID))
 
   const publishTunnel = (url: string | null): void => {
     mainWindow?.webContents.send('automation:tunnel', url)
@@ -850,7 +813,6 @@ app.whenReady().then(async () => {
   registerPowerHandlers()
   installTray()
   createWindow()
-  startOpenCodeStream(settings.opencode, publishOpenCode)
   await mcp.sync(allMcpServers())
 
   app.on('activate', () => {

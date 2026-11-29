@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer } from 'electron'
-import type { AutomationHookEvent, BrowserState, ChatEventPayload, OpenCodeNotice, TerminalEvent } from '../shared/types'
+import type { AutomationHookEvent, BrowserState, ChatEventPayload, TerminalEvent } from '../shared/types'
 import type { OsvaCodeApi } from '../shared/api'
 
 const api: OsvaCodeApi = {
@@ -82,20 +82,6 @@ const api: OsvaCodeApi = {
     const listener = (_event: Electron.IpcRendererEvent, state: BrowserState): void => callback(state)
     ipcRenderer.on('browser:state', listener)
     return () => ipcRenderer.removeListener('browser:state', listener)
-  },
-  opencodeStatus: () => ipcRenderer.invoke('opencode:status'),
-  opencodeEnsure: (input) => ipcRenderer.invoke('opencode:ensure', input),
-  opencodeModels: () => ipcRenderer.invoke('opencode:models'),
-  opencodeUseModel: (sessionID, model) => ipcRenderer.invoke('opencode:model', sessionID, model),
-  opencodePrompt: (sessionID, text) => ipcRenderer.invoke('opencode:prompt', sessionID, text),
-  opencodeInterrupt: (sessionID) => ipcRenderer.invoke('opencode:interrupt', sessionID),
-  opencodePermission: (sessionID, requestID, decision) =>
-    ipcRenderer.invoke('opencode:permission', sessionID, requestID, decision),
-  opencodeDiff: (sessionID) => ipcRenderer.invoke('opencode:diff', sessionID),
-  onOpenCode: (callback) => {
-    const listener = (_event: Electron.IpcRendererEvent, notice: OpenCodeNotice): void => callback(notice)
-    ipcRenderer.on('opencode:event', listener)
-    return () => ipcRenderer.removeListener('opencode:event', listener)
   },
   cliLimits: (fresh) => ipcRenderer.invoke('cli:limits', fresh),
   cliAuth: (agent) => ipcRenderer.invoke('cli:auth', agent),

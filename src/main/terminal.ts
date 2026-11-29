@@ -417,6 +417,19 @@ export function findBinary(name: string, envPath: string): string | null {
   return null
 }
 
+/** O instalador oficial do OpenCode põe o binário em ~/.opencode/bin, que nem sempre está no PATH. */
+export function findOpenCode(envPath: string): string | null {
+  const found = findBinary('opencode', envPath)
+  if (found) return found
+  const home = process.env.HOME || process.env.USERPROFILE || ''
+  if (!home) return null
+  for (const ext of binaryExtensions()) {
+    const candidate = join(home, '.opencode', 'bin', `opencode${ext}`)
+    if (isExecutable(candidate)) return candidate
+  }
+  return null
+}
+
 export function detectTerminalTools(): TerminalToolStatus {
   const envPath = resolveShellPath()
   return {
@@ -471,6 +484,20 @@ function resolveCommandSpec(
       missingHint: findBinary(name, envPath)
         ? undefined
         : `Aviso: "${name}" não encontrado no PATH. Instale o CLI para usar aqui.\r\n`
+    }
+  }
+
+  if (target === 'opencode') {
+    const found = findOpenCode(resolveShellPath())
+    const name = found && !findBinary('opencode', resolveShellPath()) ? `"${found}"` : 'opencode'
+    return {
+      shell: userShell,
+      mode: 'command',
+      command: withLogin(name, 'auth login'),
+      display: 'opencode',
+      missingHint: found
+        ? undefined
+        : 'Aviso: "opencode" não encontrado no PATH. Instale com `npm i -g opencode-ai` para usar aqui.\r\n'
     }
   }
 
@@ -890,6 +917,12 @@ export function listCliUsage(): CliUsageStatus[] {
       label: 'Gemini',
       installed: geminiInstalled,
       running: sessionOn('gemini') || processRunning('gemini.exe')
+    },
+    {
+      id: 'opencode',
+      label: 'OpenCode',
+      installed: Boolean(findOpenCode(envPath)),
+      running: sessionOn('opencode') || processRunning('opencode.exe')
     }
   ]
 }

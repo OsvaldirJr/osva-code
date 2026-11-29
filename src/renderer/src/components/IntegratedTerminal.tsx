@@ -10,7 +10,8 @@ const TARGETS: { id: TerminalTarget; label: string }[] = [
   { id: 'claude', label: 'Claude' },
   { id: 'cursor', label: 'Cursor' },
   { id: 'copilot', label: 'Copilot' },
-  { id: 'gemini', label: 'Gemini' }
+  { id: 'gemini', label: 'Gemini' },
+  { id: 'opencode', label: 'OpenCode' }
 ]
 
 export function terminalSessionId(conversationKey: string, target: TerminalTarget): string {

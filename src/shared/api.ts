@@ -11,9 +11,6 @@ import type {
   CliLimits,
   CliUsageStatus,
   FileChange,
-  OpenCodeFileDiff,
-  OpenCodeModel,
-  OpenCodeNotice,
   PickedAttachment,
   PluginCatalogResult,
   ChatSendOptions,
@@ -124,20 +121,6 @@ export interface OsvaCodeApi {
   /** Abre a URL atual no navegador do sistema. */
   openBrowserExternal: () => Promise<void>
   onBrowserState: (callback: (state: BrowserState) => void) => () => void
-  opencodeStatus: () => Promise<{ online: boolean; message: string }>
-  opencodeEnsure: (input: {
-    sessionID: string | null
-    directory: string
-    title: string
-    model?: OpenCodeModel | null
-  }) => Promise<{ sessionID: string }>
-  opencodeModels: () => Promise<{ models: OpenCodeModel[]; defaultModel: OpenCodeModel | null }>
-  opencodeUseModel: (sessionID: string, model: OpenCodeModel) => Promise<void>
-  opencodePrompt: (sessionID: string, text: string) => Promise<void>
-  opencodeInterrupt: (sessionID: string) => Promise<void>
-  opencodePermission: (sessionID: string, requestID: string, decision: 'once' | 'always' | 'reject') => Promise<void>
-  opencodeDiff: (sessionID: string) => Promise<OpenCodeFileDiff[]>
-  onOpenCode: (callback: (notice: OpenCodeNotice) => void) => () => void
   terminalTools: () => Promise<TerminalToolStatus>
   terminalStart: (input: {
     sessionId: string
