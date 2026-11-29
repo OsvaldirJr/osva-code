@@ -8,7 +8,7 @@ import {
   browserState,
   setBrowserBounds
 } from './browser'
-import { mkdirSync } from 'fs'
+import { existsSync, mkdirSync } from 'fs'
 import { join } from 'path'
 import { randomUUID } from 'crypto'
 import { DEFAULT_OPENWEBUI_URL, loadSettings, saveSettings } from './config'
@@ -180,14 +180,23 @@ async function resolvePermission(
   return decision === 'allow' ? 'allow' : 'deny'
 }
 
+function resolveAppIcon(): Electron.NativeImage | undefined {
+  const candidate = join(__dirname, '../../build/icon.png')
+  if (!existsSync(candidate)) return undefined
+  const img = nativeImage.createFromPath(candidate)
+  return img.isEmpty() ? undefined : img
+}
+
 function createWindow(): void {
+  const icon = resolveAppIcon()
   mainWindow = new BrowserWindow({
     width: 1100,
     height: 760,
     minWidth: 800,
     minHeight: 560,
     title: 'OsvaCode',
-    backgroundColor: '#090b10',
+    backgroundColor: '#090b12',
+    ...(icon ? { icon } : {}),
     webPreferences: {
       preload: join(__dirname, '../preload/index.js'),
       sandbox: false
@@ -774,19 +783,49 @@ function registerPowerHandlers(): void {
   })
 }
 
+function segDist(px: number, py: number, ax: number, ay: number, bx: number, by: number): number {
+  const vx = bx - ax
+  const vy = by - ay
+  const t = Math.max(0, Math.min(1, ((px - ax) * vx + (py - ay) * vy) / (vx * vx + vy * vy)))
+  return Math.hypot(px - (ax + t * vx), py - (ay + t * vy))
+}
+
 function trayIcon(): Electron.NativeImage {
-  const size = 16
-  const bitmap = Buffer.alloc(size * size * 4)
-  for (let y = 0; y < size; y++) {
-    for (let x = 0; x < size; x++) {
-      const dx = x - 7.5
-      const dy = y - 7.5
-      const dist = Math.sqrt(dx * dx + dy * dy)
-      const i = (y * size + x) * 4
-      bitmap[i + 3] = dist < 6.2 && dist > 3.4 ? 255 : 0
+  const px = 32
+  const bitmap = Buffer.alloc(px * px * 4)
+  const cx = 0.45
+  const cy = 0.5
+  const rRing = 0.33
+  const angLim = (52 * Math.PI) / 180
+  const ex = cx + rRing * Math.cos(angLim)
+  const eyTop = cy - rRing * Math.sin(angLim)
+  const eyBot = cy + rRing * Math.sin(angLim)
+
+  for (let y = 0; y < px; y++) {
+    for (let x = 0; x < px; x++) {
+      const u = (x + 0.5) / px
+      const v = (y + 0.5) / px
+      const ang = Math.atan2(v - cy, u - cx)
+      const dRing =
+        Math.abs(ang) <= angLim
+          ? Math.min(Math.hypot(u - ex, v - eyTop), Math.hypot(u - ex, v - eyBot)) - 0.062
+          : Math.abs(Math.hypot(u - cx, v - cy) - rRing) - 0.062
+      const dNodes = Math.min(
+        Math.hypot(u - ex, v - eyTop) - 0.08,
+        Math.hypot(u - ex, v - eyBot) - 0.08,
+        Math.hypot(u - (cx - rRing), v - cy) - 0.088
+      )
+      const dChevron =
+        Math.min(segDist(u, v, 0.7, 0.38, 0.9, 0.5), segDist(u, v, 0.9, 0.5, 0.7, 0.62)) - 0.056
+      const dSpark = (Math.abs(u - 0.44) + Math.abs(v - 0.5)) * Math.SQRT1_2 - 0.076
+
+      const sd = Math.min(dRing, dNodes, dChevron, dSpark)
+      const alpha = Math.max(0, Math.min(1, 0.5 - sd * px))
+      const i = (y * px + x) * 4
+      bitmap[i + 3] = Math.round(alpha * 255)
     }
   }
-  const image = nativeImage.createFromBitmap(bitmap, { width: size, height: size })
+  const image = nativeImage.createFromBitmap(bitmap, { width: px, height: px, scaleFactor: 2 })
   image.setTemplateImage(true)
   return image
 }
@@ -863,6 +902,10 @@ function deliverHook(event: AutomationHookEvent): void {
 }
 
 app.whenReady().then(async () => {
+  if (process.platform === 'darwin' && !app.isPackaged) {
+    const icon = resolveAppIcon()
+    if (icon) app.dock?.setIcon(icon)
+  }
   settings = loadSettings()
   session = loadSessionFile()
   registerIpc()

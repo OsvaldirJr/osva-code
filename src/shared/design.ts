@@ -104,7 +104,7 @@ function element(raw: unknown): DesignElement | null {
     y: num(item.y, 0, -2000, 4000),
     w: num(item.w, type === 'text' ? 400 : 80, 0, 4000),
     h: num(item.h, type === 'text' ? 48 : 80, 0, 4000),
-    fill: color(item.fill, type === 'text' ? '#f4f6fb' : '#8b9cff'),
+    fill: color(item.fill, type === 'text' ? '#eef1f6' : '#a4b3ff'),
     stroke: color(item.stroke, 'transparent'),
     radius: num(item.radius, type === 'round' ? 16 : 0, 0, 800),
     text: typeof item.text === 'string' ? item.text.slice(0, 500) : '',
@@ -133,7 +133,7 @@ export function normalizeDesign(raw: unknown, context: DesignContext): DesignSna
       name: typeof item.name === 'string' && item.name.trim() ? item.name.trim().slice(0, 80) : `Quadro ${index + 1}`,
       width: num(item.width, size.width, 200, 1920),
       height: num(item.height, size.height, 200, 1920),
-      background: color(item.background, '#10141c'),
+      background: color(item.background, '#111626'),
       elements
     }
   })

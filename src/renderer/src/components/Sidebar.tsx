@@ -4,6 +4,7 @@ import { CLI_AGENT_LABEL, cliAgentLabel, cliChoiceValue, modelChoiceValue } from
 import { ModelChoiceOptions } from './ModelChoice'
 import { folderKey, folderLabel, shortPath, type Conversation } from '../App'
 import { SquarePen, Folder, Trash2, Plug, Settings, LogOut, Globe, Download, PanelLeftClose, PanelLeftOpen, ChevronDown, ChevronRight, Palette, TerminalSquare, Bot } from 'lucide-react'
+import { BrandIcon } from './BrandIcon'
 
 const SIDEBAR_COLLAPSED_KEY = 'osvacode.sidebar.collapsed'
 const GROUP_COLLAPSED_KEY = 'osvacode.sidebar.groupCollapsed'
@@ -199,7 +200,7 @@ export function Sidebar({
     <aside className={`sidebar ${collapsed ? 'collapsed' : ''}`}>
       <div className="sidebar-brand">
         <span className="brand-mark">
-          <span className="brand-dot" />
+          <BrandIcon size={22} className="brand-icon" />
           <span className="brand-name">OsvaCode</span>
         </span>
         <button

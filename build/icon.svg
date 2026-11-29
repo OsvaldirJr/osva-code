@@ -1,0 +1,83 @@
+<svg width="1024" height="1024" viewBox="0 0 1024 1024" fill="none" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <filter id="squircle-shadow" x="52" y="64" width="920" height="920" filterUnits="userSpaceOnUse" color-interpolation-filters="sRGB">
+      <feDropShadow dx="0" dy="12" stdDeviation="20" flood-color="#000000" flood-opacity="0.44"/>
+    </filter>
+    <filter id="node-shadow" x="200" y="280" width="500" height="480" filterUnits="userSpaceOnUse" color-interpolation-filters="sRGB">
+      <feDropShadow dx="0" dy="4" stdDeviation="8" flood-color="#000000" flood-opacity="0.28"/>
+    </filter>
+    <clipPath id="squircle-clip">
+      <rect x="100" y="100" width="824" height="824" rx="185.4"/>
+    </clipPath>
+    <linearGradient id="bg-grad" x1="512" y1="100" x2="512" y2="924" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#171d32"/>
+      <stop offset="100%" stop-color="#090b12"/>
+    </linearGradient>
+    <radialGradient id="ambient-glow" cx="360" cy="240" r="600" fx="360" fy="240" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#6374f7" stop-opacity="0.36"/>
+      <stop offset="60%" stop-color="#5d6ef2" stop-opacity="0.09"/>
+      <stop offset="100%" stop-color="#5d6ef2" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="mint-glow" cx="685" cy="512" r="340" fx="685" fy="512" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#3dd68c" stop-opacity="0.17"/>
+      <stop offset="100%" stop-color="#3dd68c" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="border-grad" x1="512" y1="100" x2="512" y2="924" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.24"/>
+      <stop offset="45%" stop-color="#ffffff" stop-opacity="0.07"/>
+      <stop offset="100%" stop-color="#ffffff" stop-opacity="0.03"/>
+    </linearGradient>
+    <linearGradient id="ring-grad" x1="268" y1="298" x2="620" y2="726" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#aebcff"/>
+      <stop offset="100%" stop-color="#5d6ef2"/>
+    </linearGradient>
+    <linearGradient id="mint-grad" x1="632" y1="430" x2="740" y2="594" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#7cfabd"/>
+      <stop offset="100%" stop-color="#3dd68c"/>
+    </linearGradient>
+  </defs>
+
+  <!-- macOS Squircle Base -->
+  <g filter="url(#squircle-shadow)">
+    <rect x="100" y="100" width="824" height="824" rx="185.4" fill="#090b12"/>
+  </g>
+  <g clip-path="url(#squircle-clip)">
+    <rect x="100" y="100" width="824" height="824" fill="url(#bg-grad)"/>
+    <rect x="100" y="100" width="824" height="824" fill="url(#ambient-glow)"/>
+    <rect x="100" y="100" width="824" height="824" fill="url(#mint-glow)"/>
+    <rect x="100" y="100" width="824" height="824" rx="185.4" stroke="url(#border-grad)" stroke-width="9"/>
+  </g>
+
+  <!-- Open C / O Community Ring -->
+  <path
+    d="M 613.75 343.37 A 214 214 0 1 0 613.75 680.63"
+    stroke="url(#ring-grad)"
+    stroke-width="54"
+    stroke-linecap="round"
+  />
+
+  <!-- 3 Community Nodes -->
+  <g filter="url(#node-shadow)">
+    <circle cx="613.75" cy="343.37" r="37" fill="#b4c2ff"/>
+    <circle cx="613.75" cy="680.63" r="37" fill="#5d6ef2"/>
+    <circle cx="268" cy="512" r="40" fill="#72f8b8"/>
+  </g>
+
+  <!-- Outward Code Chevron '>' -->
+  <path
+    d="M 632 430 L 740 512 L 632 594"
+    stroke="url(#mint-grad)"
+    stroke-width="48"
+    stroke-linecap="round"
+    stroke-linejoin="round"
+  />
+
+  <!-- Central Humanized AI Spark -->
+  <path
+    d="M 478 438 Q 478 512 552 512 Q 478 512 478 586 Q 478 512 404 512 Q 478 512 478 438 Z"
+    fill="#eef1f6"
+    stroke="#eef1f6"
+    stroke-width="10"
+    stroke-linejoin="round"
+  />
+</svg>

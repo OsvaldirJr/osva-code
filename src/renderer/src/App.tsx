@@ -28,6 +28,7 @@ import { AUTOMATION_HOOK_PORT, CLI_AGENT_LABEL, CLI_PREFIX, CLI_AGENT_EFFORTS, c
 import type { DesignKind } from '../../shared/design'
 import { DESIGN_KINDS } from '../../shared/design'
 import { AgentCard } from './components/AgentCard'
+import { BrandIcon } from './components/BrandIcon'
 import { MessageView } from './components/MessageView'
 import { ToolCallCard } from './components/ToolCallCard'
 import { ErrorBubble } from './components/ErrorBubble'
@@ -2844,6 +2845,9 @@ export default function App(): JSX.Element {
         <div className="chat" ref={scrollRef}>
           {messages.length === 0 && (
             <div className="empty-state">
+              <div className="empty-brand">
+                <BrandIcon size={58} className="empty-brand-icon" />
+              </div>
               <h1>Olá, {session.user.name.split(' ')[0] || 'você'}</h1>
               {active ? (
                 activeKind === 'dev' ? (
