@@ -9,6 +9,7 @@ import { CLI_AGENT_LABEL } from '../shared/types'
 import { beginFileChange } from './changes'
 import type { PermissionRequest } from './chat'
 import { summarizeToolResult } from './humanizer'
+import { subagentPrompt } from './subagents'
 import { findBinary, findOpenCode, resolveShellPath, SESSION_ENV } from './terminal'
 
 /**
@@ -25,10 +26,18 @@ export interface CliRunOptions {
   /** Pasta da conversa; null quando o chat não tem pasta. */
   folder: string | null
   systemPrompt: string
+  /** Modelo pedido ao CLI (ex.: 'opus'); vazio = o padrão dele. */
+  model?: string | null
+  /** Esforço pedido ao CLI (low…max); vazio = o padrão dele. */
+  effort?: string | null
   history: ChatMessage[]
   /** Sessão do CLI a continuar e quantas mensagens da conversa ela já conhece. */
   resume?: { sessionId: string; seen: number } | null
+  /** Agente do Claude (`--agent`) ou do Cursor (prompt do .md) que conduz a sessão. */
+  subagent?: string | null
   allowFileWrites: boolean
+  /** Compacta o contexto em vez de responder (o Claude usa o /compact dele; os outros resumem). */
+  compact?: boolean
   emit: (event: StreamEvent) => void
   requestPermission: (request: PermissionRequest) => Promise<'allow' | 'deny'>
   signal: AbortSignal
@@ -460,8 +469,65 @@ class ToolCards {
 
 class StaleSession extends Error {}
 
+export const COMPACT_PROMPT =
+  'Compacte esta conversa: escreva um resumo completo e objetivo de tudo o que foi pedido, decidido e feito até aqui ' +
+  '(objetivo, arquivos e trechos relevantes, decisões, pendências e o próximo passo). ' +
+  'Esse resumo vai substituir o histórico, então não deixe de fora nada necessário para continuar. ' +
+  'Responda só com o resumo, sem usar ferramentas e sem alterar arquivos.'
+
+/**
+ * Compactação feita pelo app: a resposta ao COMPACT_PROMPT vira o resumo e sai só como o
+ * evento 'compacted' — não aparece como mensagem, nem conta como uso.
+ */
+export function compactEmit(emit: (event: StreamEvent) => void, signal: AbortSignal): (event: StreamEvent) => void {
+  let summary = ''
+  return (event) => {
+    if (event.type === 'token') summary += event.text
+    else if (event.type === 'done') {
+      if (summary.trim()) {
+        emit({
+          type: 'compacted',
+          summary: summary.trim(),
+          trigger: 'manual',
+          native: false,
+          preTokens: null,
+          postTokens: estimateTokens(summary)
+        })
+      } else if (!signal.aborted) {
+        emit({ type: 'error', message: 'O modelo não devolveu o resumo; a conversa não foi compactada.' })
+      }
+      emit(event)
+    } else if (event.type === 'error' || event.type === 'cli-login' || event.type === 'interrupted') emit(event)
+  }
+}
+
+function summaryRun(options: CliRunOptions): CliRunOptions {
+  return {
+    ...options,
+    history: [...options.history, { role: 'user', content: COMPACT_PROMPT }],
+    allowFileWrites: false,
+    requestPermission: async () => 'deny',
+    emit: compactEmit(options.emit, options.signal)
+  }
+}
+
+/** ~4 caracteres por token: só para quando o CLI não conta. */
+function estimateTokens(text: string): number {
+  return Math.ceil(text.length / 4)
+}
+
+/** Janela usada na estimativa, quando o CLI não informa a dele. */
+const FALLBACK_WINDOW: Record<CliAgentId, number> = {
+  claude: 200_000,
+  cursor: 200_000,
+  copilot: 128_000,
+  gemini: 1_000_000,
+  opencode: 200_000
+}
+
 export async function runCliAgent(options: CliRunOptions): Promise<void> {
-  const { agent, emit, signal } = options
+  const { agent, signal } = options
+  let { emit } = options
   const command = findCliAgent(agent, options.config)
   if (!command) {
     emit({
@@ -475,6 +541,29 @@ export async function runCliAgent(options: CliRunOptions): Promise<void> {
     emit({ type: 'cli-login', agent })
     emit({ type: 'error', message: friendlyCliError(agent, '/login') })
     return
+  }
+  if (agent === 'cursor' && options.subagent) {
+    const prompt = subagentPrompt('cursor', options.subagent, options.folder)
+    if (prompt === null) {
+      emit({
+        type: 'error',
+        message: `Não encontrei o agente “${options.subagent}” do Cursor em .cursor/agents (da pasta ou pessoal).`
+      })
+      return
+    }
+    options = {
+      ...options,
+      systemPrompt:
+        `${options.systemPrompt}\n\nVocê está atuando como o agente “${options.subagent}”. ` +
+        `Siga estas instruções do agente:\n${prompt}`
+    }
+  }
+  if (options.compact) {
+    const native = agent === 'claude' && Boolean(options.resume)
+    options = native
+      ? { ...options, history: [...options.history, { role: 'user', content: '/compact' }] }
+      : summaryRun(options)
+    emit = options.emit
   }
   const cards = new ToolCards(options)
   running.set(agent, (running.get(agent) ?? 0) + 1)
@@ -575,7 +664,10 @@ async function runClaude(command: string[], options: CliRunOptions, cards: ToolC
     '--append-system-prompt-file', promptFile,
     '--disallowedTools', blocked.join(',')
   ]
+  if (options.model && /^[\w.-]+$/.test(options.model)) args.push('--model', options.model)
+  if (options.effort && /^[a-z]+$/.test(options.effort)) args.push('--effort', options.effort)
   if (resume && /^[\w-]+$/.test(resume.sessionId)) args.push('--resume', resume.sessionId)
+  if (options.subagent && /^[\w:.-]+$/.test(options.subagent)) args.push('--agent', options.subagent)
 
   try {
     await drive([...command, ...args], options, killTree, (child, finish, stderr) => {
@@ -583,6 +675,19 @@ async function runClaude(command: string[], options: CliRunOptions, cards: ToolC
       let answered = false
       let needsBreak = false
       let lastUsage: Json = {}
+      let boundary: { trigger: 'manual' | 'auto'; pre: number | null; post: number | null } | null = null
+      const flushCompact = (summary: string): void => {
+        if (!boundary) return
+        emit({
+          type: 'compacted',
+          summary,
+          trigger: boundary.trigger,
+          native: true,
+          preTokens: boundary.pre,
+          postTokens: boundary.post
+        })
+        boundary = null
+      }
       const writeText = (text: string): void => {
         if (!text) return
         answered = true
@@ -593,7 +698,28 @@ async function runClaude(command: string[], options: CliRunOptions, cards: ToolC
       readLines(child, (message) => {
         if (options.signal.aborted) return
         const nested = Boolean(message.parent_tool_use_id)
+        if (boundary) {
+          // o resumo do /compact vem na mensagem logo depois da fronteira
+          const content = obj(message.message).content
+          const text = message.type === 'user' && typeof content === 'string' ? content : ''
+          const at = text.indexOf('Summary:')
+          if (at >= 0) {
+            flushCompact(text.slice(at + 'Summary:'.length).trim())
+            return
+          }
+          if (message.type !== 'user') flushCompact('')
+        }
         switch (message.type) {
+          case 'system': {
+            if (message.subtype !== 'compact_boundary' || nested) break
+            const meta = obj(message.compact_metadata)
+            boundary = {
+              trigger: meta.trigger === 'auto' ? 'auto' : 'manual',
+              pre: num(meta.pre_tokens) || null,
+              post: num(meta.post_tokens) || null
+            }
+            break
+          }
           case 'stream_event': {
             if (nested) break
             const event = obj(message.event)
@@ -677,17 +803,20 @@ async function runClaude(command: string[], options: CliRunOptions, cards: ToolC
               break
             }
             const sessionId = str(message.session_id)
+            flushCompact('')
             // Rede de segurança: nunca terminar em silêncio se o CLI respondeu algo.
-            if (!answered) writeText(commandText(str(message.result)) || 'O Claude terminou sem escrever uma resposta.')
+            if (!answered && !options.compact) writeText(commandText(str(message.result)) || 'O Claude terminou sem escrever uma resposta.')
             // Um comando não leva o contexto pendente; a sessão só avança se não havia nenhum.
             const last = options.history[options.history.length - 1]?.content ?? ''
             const pendingContext = (resume?.seen ?? 0) < options.history.length - 1
             if (sessionId && !(isCliCommand(last) && pendingContext)) emit({ type: 'cli-session', agent: 'claude', sessionId })
             const totals = obj(message.usage)
-            const promptTokens =
-              num(lastUsage.input_tokens) +
-              num(lastUsage.cache_creation_input_tokens) +
-              num(lastUsage.cache_read_input_tokens)
+            // contexto = entrada da última chamada ao modelo (a do fim do turno)
+            const iterations = list(totals.iterations)
+            const final = iterations.length ? iterations[iterations.length - 1] : lastUsage
+            const inputOf = (usage: Json): number =>
+              num(usage.input_tokens) + num(usage.cache_creation_input_tokens) + num(usage.cache_read_input_tokens)
+            const promptTokens = inputOf(final) || inputOf(lastUsage)
             const completionTokens = num(totals.output_tokens)
             const windows = Object.values(obj(message.modelUsage)).map((item) => num(obj(item).contextWindow))
             if (promptTokens > 0) {
@@ -749,6 +878,9 @@ async function runAcp(command: string[], options: CliRunOptions, cards: ToolCard
   let sessionId = ''
   let replaying = false
   let cancel = (): void => {}
+  // uso informado pelo CLI (usage_update / resposta do prompt); sem ele, o app estima
+  let reported: { used: number; size: number | null } | null = null
+  let output = 0
 
   await drive(
     [...command, ...ACP_ARGS[agent as Exclude<CliAgentId, 'claude'>]],
@@ -828,8 +960,13 @@ async function runAcp(command: string[], options: CliRunOptions, cards: ToolCard
         }
         if (message.method !== 'session/update' || replaying || signal.aborted) return
         const update = obj(params.update)
-        if (update.sessionUpdate === 'agent_message_chunk') {
+        if (update.sessionUpdate === 'usage_update') {
+          const used = num(update.used) || num(update.usedTokens) || num(update.totalTokens)
+          const size = num(update.size) || num(update.contextWindow) || num(update.maxTokens)
+          if (used > 0) reported = { used, size: size || null }
+        } else if (update.sessionUpdate === 'agent_message_chunk') {
           const text = textOf(update.content)
+          output += text.length
           if (text) emit({ type: 'token', text })
         } else if (update.sessionUpdate === 'tool_call') {
           watch(update)
@@ -898,8 +1035,52 @@ async function runAcp(command: string[], options: CliRunOptions, cards: ToolCard
           ]
         })
         if (canLoad) emit({ type: 'cli-session', agent, sessionId })
+        emitAcpUsage(reply, text, continuing)
         if (reply.stopReason === 'refusal') throw new Error('o agente recusou este pedido.')
       }
+      /**
+       * Prefere o que o CLI contou: usage_update (ocupação da janela) e depois o uso da resposta.
+       * Sem nenhum dos dois, estima pelo texto da conversa inteira.
+       */
+      const emitAcpUsage = (reply: Json, sent: string, continuing: boolean): void => {
+        const usage = obj(reply.usage)
+        const completion = num(usage.outputTokens) || Math.ceil(output / 4)
+        if (reported) {
+          emit({
+            type: 'usage',
+            usage: {
+              promptTokens: reported.used,
+              completionTokens: completion,
+              totalTokens: reported.used + completion,
+              contextTokens: reported.size
+            }
+          })
+          return
+        }
+        const input = num(usage.inputTokens) + num(usage.cachedReadTokens) + num(usage.cachedWriteTokens)
+        if (input > 0) {
+          emit({
+            type: 'usage',
+            usage: { promptTokens: input, completionTokens: completion, totalTokens: input + completion, contextTokens: null }
+          })
+          return
+        }
+        const whole = continuing
+          ? options.history.map((message) => message.content).join('\n') + options.systemPrompt
+          : sent
+        const prompt = estimateTokens(whole) + completion
+        emit({
+          type: 'usage',
+          usage: {
+            promptTokens: prompt,
+            completionTokens: completion,
+            totalTokens: prompt + completion,
+            contextTokens: FALLBACK_WINDOW[agent],
+            estimated: true
+          }
+        })
+      }
+
       talk().then(() => finish(), finish)
     }
   )

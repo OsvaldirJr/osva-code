@@ -1,4 +1,5 @@
 import type {
+  CliSubagent,
   AppSettings,
   AuthSession,
   BrowserBounds,
@@ -14,6 +15,13 @@ import type {
   PickedAttachment,
   PluginCatalogResult,
   ChatSendOptions,
+  DecisionProviderConfig,
+  DecisionRequest,
+  DecisionResult,
+  OpenBotBot,
+  OpenBotMessage,
+  OpenBotServerConfig,
+  OpenBotStatus,
   McpServerStatus,
   PermissionDecision,
   RemoteChatStub,
@@ -34,6 +42,19 @@ export interface OsvaCodeApi {
   saveSettings: (settings: AppSettings) => Promise<McpServerStatus[]>
   getMcpStatus: () => Promise<McpServerStatus[]>
   listModels: (providerId: string) => Promise<string[]>
+  /** Faz perguntas fechadas à API de decisão ativa (Jev ou Gemini Decisions). */
+  runDecision: (req: DecisionRequest) => Promise<DecisionResult>
+  /** Confere URL, chave e modelo de um provedor de decisão ainda não salvo. */
+  testDecisionProvider: (provider: DecisionProviderConfig) => Promise<DecisionResult>
+  /** Confere um servidor do OpenBot ainda não salvo e devolve a edição e os Bots. */
+  testOpenBot: (server: OpenBotServerConfig) => Promise<OpenBotStatus>
+  /** Bots do servidor do OpenBot salvo nas configurações. */
+  listBots: () => Promise<OpenBotBot[]>
+  /** Abre (ou reaproveita) a conversa com esses Bots; 2+ Bots viram conversa em grupo. */
+  openBotConversation: (botIds: string[]) => Promise<string>
+  /** botId: quem responde numa conversa de um Bot; null num grupo (todos, em ordem). */
+  sendBotMessage: (conversationId: string, text: string, botId: string | null) => Promise<void>
+  listBotMessages: (conversationId: string, botId: string | null) => Promise<OpenBotMessage[]>
   pickFolder: () => Promise<string | null>
   /** Imagem, arquivo ou pasta para anexar na mensagem. Null se o usuário cancelar. */
   pickAttachment: (kind: 'image' | 'file' | 'folder') => Promise<PickedAttachment[] | null>
@@ -144,5 +165,7 @@ export interface OsvaCodeApi {
   /** Uso do plano de cada CLI. `fresh` pede uma leitura nova agora. */
   cliLimits: (fresh?: boolean) => Promise<CliLimits[]>
   cliAuth: (agent: CliAgentId) => Promise<CliAuthStatus>
+  /** Agentes do Claude e do Cursor: os pessoais e os da pasta informada. */
+  listSubagents: (folder: string | null) => Promise<CliSubagent[]>
   onTerminalEvent: (callback: (event: TerminalEvent) => void) => () => void
 }

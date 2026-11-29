@@ -12,11 +12,15 @@ import { mkdirSync } from 'fs'
 import { join } from 'path'
 import { randomUUID } from 'crypto'
 import { DEFAULT_OPENWEBUI_URL, loadSettings, saveSettings } from './config'
-import { cliAuthStatus, readCliLimits, closeAllCliAgents, isCliAgentRunning, runCliAgent } from './cliAgents'
+import { listSubagents } from './subagents'
+import { cliAuthStatus, readCliLimits, closeAllCliAgents, isCliAgentRunning, runCliAgent, COMPACT_PROMPT, compactEmit } from './cliAgents'
 import { McpManager } from './mcp'
 import { runTeam } from './agents'
 import { runFlow } from './flows'
 import { listModels, runChat, runSimplify, type PermissionRequest } from './chat'
+import { runDecision, testDecisionProvider } from './decisions'
+import { listBotMessages, listBots, openBotConversation, sendBotMessage, testOpenBot } from './openbot'
+import { normalizeBotsConfig } from '../shared/bots'
 import { owuiDeleteChat, owuiListChats, owuiPullChat, owuiPushChat, type OwuiAuth } from './sync'
 import { clearSessionFile, loadSessionFile, owuiSignin, owuiSignup, saveSessionFile } from './auth'
 import {
@@ -75,6 +79,9 @@ import type {
   ChatMessage,
   BrowserBounds,
   ChatSendOptions,
+  DecisionProviderConfig,
+  DecisionRequest,
+  OpenBotServerConfig,
   PermissionDecision,
   StreamEvent,
   SyncPushPayload
@@ -137,12 +144,15 @@ function syncAuth(): OwuiAuth | null {
 async function resolvePermission(
   requestId: string,
   request: PermissionRequest,
-  signal: AbortSignal
+  signal: AbortSignal,
+  /** Manda o pedido para outra aba (um agente do Multiagentes) em vez da conversa. */
+  via?: (event: StreamEvent) => void
 ): Promise<'allow' | 'deny'> {
   if (settings.toolPermissions[request.fullName] === 'always') return 'allow'
 
   const permissionId = randomUUID()
-  emitTo(requestId, {
+  const send = via ?? ((event: StreamEvent): void => emitTo(requestId, event))
+  send({
     type: 'tool-permission',
     callId: request.callId,
     permissionId,
@@ -221,6 +231,14 @@ function allMcpServers() {
   return [...settings.mcpServers, ...pluginMcpServers(settings.plugins?.installed)]
 }
 
+/** Sem pasta na conversa, o CLI fica numa pasta própria, nunca na home inteira. */
+function cliCwd(folder: string | null): string {
+  if (folder) return folder
+  const cwd = join(app.getPath('userData'), 'cli-chat')
+  mkdirSync(cwd, { recursive: true })
+  return cwd
+}
+
 function registerIpc(): void {
   ipcMain.handle('settings:get', () => settings)
 
@@ -293,6 +311,22 @@ function registerIpc(): void {
       return []
     }
   })
+
+  ipcMain.handle('decisions:run', (_event, req: DecisionRequest) => runDecision(settings, req))
+  // Testa a configuração que está na tela (pode ainda não ter sido salva).
+  ipcMain.handle('decisions:test', (_event, provider: DecisionProviderConfig) => testDecisionProvider(provider))
+
+  // Bots do OpenBot: o teste recebe o servidor ainda não salvo; o resto usa o salvo.
+  const botsServer = (): OpenBotServerConfig => normalizeBotsConfig(settings.bots).server
+  ipcMain.handle('bots:test', (_event, server: OpenBotServerConfig) => testOpenBot(server))
+  ipcMain.handle('bots:list', () => listBots(botsServer()))
+  ipcMain.handle('bots:open', (_event, botIds: string[]) => openBotConversation(botsServer(), botIds))
+  ipcMain.handle('bots:send', (_event, conversationId: string, text: string, botId: string | null) =>
+    sendBotMessage(botsServer(), conversationId, text, botId)
+  )
+  ipcMain.handle('bots:messages', (_event, conversationId: string, botId: string | null) =>
+    listBotMessages(botsServer(), conversationId, botId)
+  )
 
   ipcMain.handle('dialog:pickFolder', async () => {
     if (!mainWindow) return null
@@ -410,24 +444,47 @@ function registerIpc(): void {
       const controller = new AbortController()
       activeRequests.set(requestId, controller)
       const emit = (event: Parameters<typeof emitTo>[1]): void => emitTo(requestId, event)
-      const requestPermission = (request: PermissionRequest): Promise<'allow' | 'deny'> =>
-        resolvePermission(requestId, request, controller.signal)
+      const requestPermission = (
+        request: PermissionRequest,
+        via?: (event: StreamEvent) => void
+      ): Promise<'allow' | 'deny'> => resolvePermission(requestId, request, controller.signal, via)
       if (cliAgent) {
-        // Sem pasta na conversa, o CLI fica numa pasta própria, nunca na home inteira.
-        const cwd = folder ?? join(app.getPath('userData'), 'cli-chat')
-        if (!folder) mkdirSync(cwd, { recursive: true })
+        const cwd = cliCwd(folder)
         void runCliAgent({
           agent: cliAgent,
           config: settings.terminal,
           cwd,
           folder,
           systemPrompt,
+          model: options?.cliModel,
+          effort: options?.cliEffort,
           history,
           resume: options?.cliSession,
           allowFileWrites: mode !== 'propose',
+          compact: options?.compact,
           emit,
           requestPermission,
           signal: controller.signal
+        }).finally(() => activeRequests.delete(requestId))
+        return
+      }
+      if (options?.compact) {
+        // Modelo comum: o resumo vem do próprio modelo ativo, sem ferramentas que alterem arquivos.
+        if (!provider) {
+          emit({ type: 'error', message: 'Nenhum provedor de modelo configurado para compactar.' })
+          emit({ type: 'done' })
+          activeRequests.delete(requestId)
+          return
+        }
+        void runChat({
+          provider,
+          systemPrompt,
+          history: [...history, { role: 'user', content: COMPACT_PROMPT }],
+          mcp,
+          emit: compactEmit(emit, controller.signal),
+          requestPermission: async () => 'deny',
+          signal: controller.signal,
+          allowFileWrites: false
         }).finally(() => activeRequests.delete(requestId))
         return
       }
@@ -441,7 +498,10 @@ function registerIpc(): void {
             emit,
             requestPermission,
             signal: controller.signal,
-            allowFileWrites: mode !== 'propose'
+            allowFileWrites: mode !== 'propose',
+            cli: { cwd: cliCwd(folder), folder, config: settings.terminal },
+            decisionProviders: settings.decisions?.providers ?? [],
+            decide: (request) => runDecision(settings, request)
           })
         : useTeam && !options?.design
           ? runTeam({
@@ -648,6 +708,7 @@ function registerIpc(): void {
   ipcMain.handle('terminal:tools', () => detectTerminalTools())
   ipcMain.handle('cli:limits', (_event, fresh?: boolean) => readCliLimits(settings.terminal, fresh === true))
   ipcMain.handle('cli:auth', (_event, agent: CliAgentId) => cliAuthStatus(agent, settings.terminal))
+  ipcMain.handle('cli:subagents', (_event, folder: string | null) => listSubagents(folder || null))
   ipcMain.handle('cli:usage', () =>
     listCliUsage().map((item) => ({ ...item, running: item.running || isCliAgentRunning(item.id) }))
   )

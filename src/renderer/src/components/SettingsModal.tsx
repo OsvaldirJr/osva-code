@@ -1,13 +1,20 @@
 import { useEffect, useState } from 'react'
 import type { AppSettings, McpServerConfig, McpServerStatus, ProviderConfig, TerminalToolStatus } from '../../../shared/types'
-import { Plus, Brain, Plug, MessageSquare, Search, Key, Sparkles, X, Cloud, Users, Workflow, TerminalSquare } from 'lucide-react'
+import { Plus, Brain, Plug, MessageSquare, Search, Key, Sparkles, X, Cloud, Users, Workflow, TerminalSquare, Scale, Bot } from 'lucide-react'
 import { AgentTeamsPanel } from './AgentTeamsPanel'
 import { ModelFlowsPanel } from './ModelFlowsPanel'
+import { DecisionsPanel } from './DecisionsPanel'
+import { BotsSettingsPanel } from './BotsSettingsPanel'
+import { normalizeBotsConfig } from '../../../shared/bots'
 
-type Tab = 'modelos' | 'mcp' | 'comportamento' | 'sync' | 'equipes' | 'fluxos' | 'terminal'
+export type SettingsTab = 'modelos' | 'decisoes' | 'bots' | 'mcp' | 'comportamento' | 'sync' | 'equipes' | 'fluxos' | 'terminal'
+
+type Tab = SettingsTab
 
 const SETTINGS_TABS: { id: Tab; label: string; Icon: typeof Brain }[] = [
   { id: 'modelos', label: 'Modelos', Icon: Brain },
+  { id: 'decisoes', label: 'API de decisões', Icon: Scale },
+  { id: 'bots', label: 'Bots', Icon: Bot },
   { id: 'mcp', label: 'MCP e plugins', Icon: Plug },
   { id: 'comportamento', label: 'Comportamento', Icon: MessageSquare },
   { id: 'sync', label: 'Sincronizar', Icon: Cloud },
@@ -22,8 +29,10 @@ export function SettingsModal({
   settings,
   mcpStatus,
   onClose,
-  onSave
+  onSave,
+  initialTab = 'modelos'
 }: {
+  initialTab?: SettingsTab
   settings: AppSettings
   mcpStatus: McpServerStatus[]
   onClose: () => void
@@ -41,9 +50,14 @@ export function SettingsModal({
       claudeCommand: settings.terminal?.claudeCommand ?? 'claude',
       copilotCommand: settings.terminal?.copilotCommand ?? '',
       shellCommand: settings.terminal?.shellCommand ?? ''
-    }
+    },
+    decisions: {
+      providers: settings.decisions?.providers ?? [],
+      activeProviderId: settings.decisions?.activeProviderId ?? null
+    },
+    bots: normalizeBotsConfig(settings.bots)
   }))
-  const [tab, setTab] = useState<Tab>('modelos')
+  const [tab, setTab] = useState<Tab>(initialTab)
   const [saving, setSaving] = useState(false)
   const [modelSuggestions, setModelSuggestions] = useState<Record<string, string[]>>({})
   const [terminalTools, setTerminalTools] = useState<TerminalToolStatus | null>(null)
@@ -266,6 +280,9 @@ export function SettingsModal({
               </div>
             </>
           )}
+
+          {tab === 'decisoes' && <DecisionsPanel draft={draft} setDraft={setDraft} />}
+          {tab === 'bots' && <BotsSettingsPanel draft={draft} setDraft={setDraft} />}
 
           {tab === 'mcp' && (
             <>

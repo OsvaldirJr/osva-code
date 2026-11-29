@@ -3,6 +3,7 @@ import { join } from 'path'
 import { existsSync, readFileSync, writeFileSync } from 'fs'
 import { userInfo } from 'os'
 import type { AppSettings } from '../shared/types'
+import { EMPTY_BOTS_CONFIG, normalizeBotsConfig } from '../shared/bots'
 
 /**
  * URL padrão do Open WebUI. Fonte ÚNICA deste valor no app: os handlers de
@@ -51,7 +52,12 @@ const DEFAULT_SETTINGS: AppSettings = {
     claudeCommand: 'claude',
     copilotCommand: '',
     shellCommand: ''
-  }
+  },
+  decisions: {
+    providers: [],
+    activeProviderId: null
+  },
+  bots: EMPTY_BOTS_CONFIG
 }
 
 function defaultUserName(): string {
@@ -88,7 +94,13 @@ export function loadSettings(): AppSettings {
         terminal: {
           ...DEFAULT_SETTINGS.terminal!,
           ...(raw.terminal ?? {})
-        }
+        },
+        decisions: {
+          providers: Array.isArray(raw.decisions?.providers) ? raw.decisions.providers : [],
+          activeProviderId:
+            typeof raw.decisions?.activeProviderId === 'string' ? raw.decisions.activeProviderId : null
+        },
+        bots: normalizeBotsConfig(raw.bots)
       }
     }
   } catch (err) {

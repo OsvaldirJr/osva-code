@@ -1,9 +1,9 @@
 import { useEffect, useRef, useState } from 'react'
 import type { CliAgentId, CliUsageStatus, AppSettings, AuthUser, McpServerStatus, RemoteChatStub } from '../../../shared/types'
-import { CLI_AGENT_LABEL, CLI_PREFIX, modelChoiceValue } from '../../../shared/types'
+import { CLI_AGENT_LABEL, cliAgentLabel, cliChoiceValue, modelChoiceValue } from '../../../shared/types'
 import { ModelChoiceOptions } from './ModelChoice'
 import { folderKey, folderLabel, shortPath, type Conversation } from '../App'
-import { SquarePen, Search, Clock, Folder, Trash2, Plug, Settings, LogOut, Globe, Download, PanelLeftClose, PanelLeftOpen, ChevronDown, ChevronRight, Palette, TerminalSquare } from 'lucide-react'
+import { SquarePen, Folder, Trash2, Plug, Settings, LogOut, Globe, Download, PanelLeftClose, PanelLeftOpen, ChevronDown, ChevronRight, Palette, TerminalSquare, Bot } from 'lucide-react'
 
 const SIDEBAR_COLLAPSED_KEY = 'osvacode.sidebar.collapsed'
 const GROUP_COLLAPSED_KEY = 'osvacode.sidebar.groupCollapsed'
@@ -109,6 +109,7 @@ export function Sidebar({
   onDelete,
   onChangeProvider,
   cliAgent,
+  cliModel = null,
   agents,
   onOpenSettings,
   section,
@@ -130,14 +131,15 @@ export function Sidebar({
   onDelete: (id: string) => void
   onChangeProvider: (providerId: string) => void
   cliAgent: CliAgentId | null
+  /** Modelo escolhido para o CLI ativo. */
+  cliModel?: string | null
   agents: CliUsageStatus[]
   onOpenSettings: () => void
-  section: 'chats' | 'automations' | 'design' | 'plugins'
-  onSectionChange: (section: 'chats' | 'automations' | 'design' | 'plugins') => void
+  section: 'chats' | 'design' | 'plugins' | 'bots'
+  onSectionChange: (section: 'chats' | 'design' | 'plugins' | 'bots') => void
   /** Com os documentos abertos, a lista de conversas fica só nos ícones. */
   documentsOpen?: boolean
 }): JSX.Element {
-  const [searching, setSearching] = useState(false)
   const [query, setQuery] = useState('')
   const [collapsed, setCollapsed] = useState(readSidebarCollapsed)
   const [collapsedGroups, setCollapsedGroups] = useState<string[]>(readCollapsedGroups)
@@ -225,33 +227,6 @@ export function Sidebar({
         </button>
         <button
           type="button"
-          title="Pesquisa"
-          className={searching ? 'active' : ''}
-          onClick={() => {
-            onSectionChange('chats')
-            if (collapsed) {
-              setCollapsedPersisted(false)
-              setSearching(true)
-              return
-            }
-            setSearching((open) => {
-              if (open) setQuery('')
-              return !open
-            })
-          }}
-        >
-          <Search size={16} /> <span>Pesquisa</span>
-        </button>
-        <button
-          type="button"
-          title="Automatização"
-          className={section === 'automations' ? 'active' : ''}
-          onClick={() => onSectionChange(section === 'automations' ? 'chats' : 'automations')}
-        >
-          <Clock size={16} /> <span>Automatização</span>
-        </button>
-        <button
-          type="button"
           title="Design"
           className={section === 'design' ? 'active' : ''}
           onClick={() => onSectionChange(section === 'design' ? 'chats' : 'design')}
@@ -266,23 +241,26 @@ export function Sidebar({
         >
           <Plug size={16} /> <span>Plugins</span>
         </button>
+        <button
+          type="button"
+          title="Bots e automatização"
+          className={section === 'bots' ? 'active' : ''}
+          onClick={() => onSectionChange(section === 'bots' ? 'chats' : 'bots')}
+        >
+          <Bot size={16} /> <span>Bots</span>
+        </button>
       </nav>
 
-      {searching && (
-        <input
-          autoFocus
-          className="sidebar-search"
-          value={query}
-          placeholder="Pesquisar conversas…"
-          onChange={(event) => setQuery(event.target.value)}
-          onKeyDown={(event) => {
-            if (event.key === 'Escape') {
-              setQuery('')
-              setSearching(false)
-            }
-          }}
-        />
-      )}
+      <input
+        className="sidebar-search"
+        value={query}
+        placeholder="Pesquisar conversas…"
+        aria-label="Pesquisar conversas"
+        onChange={(event) => setQuery(event.target.value)}
+        onKeyDown={(event) => {
+          if (event.key === 'Escape') setQuery('')
+        }}
+      />
 
       <div className="conversation-list">
         {visible.length === 0 && (
@@ -316,7 +294,7 @@ export function Sidebar({
             {!folded && group.items.map((c) => {
               const cliRunning = c.cliTarget ? runningTerminals?.includes(`${c.id}:${c.cliTarget}`) : false
               const cliLabel =
-                c.cliAgent ? CLI_AGENT_LABEL[c.cliAgent] : c.cliTarget === 'shell' ? 'Shell' : null
+                c.cliAgent ? cliAgentLabel(c.cliAgent, c.cliModel) : c.cliTarget === 'shell' ? 'Shell' : null
               return (
               <div
                 key={c.id}
@@ -385,7 +363,7 @@ export function Sidebar({
           Modelo ativo
           <select
             className="provider-select"
-            value={cliAgent ? `${CLI_PREFIX}${cliAgent}` : modelChoiceValue(settings.activeProviderId, settings.activeFlowId)}
+            value={cliAgent ? cliChoiceValue(cliAgent, cliModel) : modelChoiceValue(settings.activeProviderId, settings.activeFlowId)}
             onChange={(e) => onChangeProvider(e.target.value)}
           >
             <ModelChoiceOptions providers={settings.providers} flows={settings.flows ?? []} agents={agents} withModel />

@@ -109,6 +109,31 @@ Marque **Habilitado** e salve — o app conecta na hora e mostra as ferramentas 
 > ⚠️ Para o modelo conseguir *usar* as ferramentas, ele precisa suportar *function calling*
 > (tool use). No Ollama, modelos como `llama3.1`, `qwen2.5` e derivados suportam.
 
+## Diário de bordo
+
+### 29/11/2026 — dez sessões num domingo
+
+Dois commits na branch `feat/agentes-no-chat` e o resto ainda em andamento:
+
+- **Tudo vira conversa com pasta** — saem as abas Chat, DevMode e OpenCode. Toda conversa nova
+  pede uma pasta e a lista fica agrupada por pasta. O OpenCode passa a rodar como os outros
+  agentes, via `opencode acp`, e o antigo `opencode serve` foi removido (cerca de 1.400 linhas a menos).
+- **Fluxos viram orquestrações** — o nome muda em todo o app.
+- **Orquestrações mais espertas** — blocos de **decisão** ligados a uma API de decisões
+  (TypeSafe/Jev e Gemini Decisions), com perguntas de sim/não, escolha ou nota. O card avisa
+  quando falta API, chave ou rota antes de rodar.
+- **Bots do OpenBot** — integração com o servidor do OpenBot (local ou remoto): lista de Bots,
+  conversas e mensagens pela API v2, com aba própria nas Configurações.
+- **Subagentes** — o app lê os agentes do Claude Code e do Cursor (`.claude/agents`,
+  `.cursor/agents`) da máquina e do projeto.
+- **Modelo e esforço por conversa** — dá para escolher o modelo e o nível de esforço do CLI
+  (Claude, Cursor…) em cada conversa.
+- **Uso mais visível** — a bolinha de uso abre um painel com tokens de entrada, saída, janela
+  de contexto e o uso do plano do agente, com botão para compactar a conversa.
+- **Pesquisa de conversas** — campo "Pesquisar conversas…" acima da lista.
+- **Configurações com abas laterais**, indicador de conversão nos cards e limpeza das seleções
+  antigas do chat.
+
 ## Arquitetura
 
 ```
@@ -118,7 +143,11 @@ src/
 │   ├── chat.ts      # loop de agente: streaming, ferramentas e design_canvas
 │   ├── mcp.ts       # conexão com servidores MCP (SDK oficial, stdio)
 │   ├── automationHooks.ts # webhooks locais das automações
-│   ├── opencode.ts  # cliente da aba OpenCode (sessão, modelos e eventos)
+│   ├── cliAgents.ts # agentes de CLI no chat (Claude, Cursor, Copilot, Gemini, OpenCode)
+│   ├── flows.ts     # execução das orquestrações
+│   ├── decisions.ts # cliente das APIs de decisão
+│   ├── openbot.ts   # cliente do servidor do OpenBot
+│   ├── subagents.ts # leitura dos subagentes do Claude Code e do Cursor
 │   ├── terminal.ts  # terminal integrado (Claude, Copilot, Shell) e estado do rodapé
 │   ├── workspaceActions.ts # lista, leitura e gravação dos documentos da pasta
 │   ├── attach.ts    # leitura de imagem, arquivo e pasta anexados
