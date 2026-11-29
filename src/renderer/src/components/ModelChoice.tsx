@@ -1,7 +1,7 @@
 import type { CliUsageStatus, ModelFlow, ProviderConfig } from '../../../shared/types'
 import { CLI_PREFIX, FLOW_PREFIX } from '../../../shared/types'
 
-/** Opções da lista de modelos: um provedor ou um fluxo salvo. */
+/** Opções da lista de modelos: um provedor ou uma orquestração salva. */
 export function ModelChoiceOptions({
   providers,
   flows,
@@ -35,10 +35,10 @@ export function ModelChoiceOptions({
         </optgroup>
       )}
       {flows.length > 0 && (
-        <optgroup label="Fluxos">
+        <optgroup label="Orquestrações">
           {flows.map((flow) => (
             <option key={flow.id} value={`${FLOW_PREFIX}${flow.id}`}>
-              {flow.name.trim() || 'Fluxo sem nome'}
+              {flow.name.trim() || 'Orquestração sem nome'}
             </option>
           ))}
         </optgroup>

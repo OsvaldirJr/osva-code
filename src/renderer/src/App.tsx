@@ -2140,7 +2140,7 @@ export default function App(): JSX.Element {
   const modelMenuLabel = activeAgent
     ? CLI_AGENT_LABEL[activeAgent]
     : activeFlow
-    ? activeFlow.name.trim() || 'Fluxo sem nome'
+    ? activeFlow.name.trim() || 'Orquestração sem nome'
     : activeProvider?.name || 'Modelo'
   const activeTeam = settings?.teams?.find((t) => t.id === active?.teamId) ?? null
   const messages = active?.messages ?? []
@@ -2416,8 +2416,8 @@ export default function App(): JSX.Element {
             </div>
             <div className="chat-header-actions">
               {!activeAgent && activeFlow && (
-                <span className="team-path" title="O fluxo escolhido na lista de modelos">
-                  Fluxo · {activeFlow.name.trim() || 'Fluxo sem nome'}
+                <span className="team-path" title="A orquestração escolhida na lista de modelos">
+                  Orquestração · {activeFlow.name.trim() || 'Orquestração sem nome'}
                 </span>
               )}
               {!activeAgent && !activeFlow && (settings?.teams?.length ?? 0) > 0 && (
@@ -2934,7 +2934,7 @@ export default function App(): JSX.Element {
                   activeAgent
                       ? 'agente deste computador'
                       : activeFlow
-                      ? 'fluxo'
+                      ? 'orquestração'
                       : (activeProvider?.model ?? '')
                 }
                 onToggle={() => setUsageOpen((open) => !open)}

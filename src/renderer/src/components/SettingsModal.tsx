@@ -166,7 +166,7 @@ export function SettingsModal({
               <p className="help">
                 Qualquer endpoint compatível com a API da OpenAI funciona: Ollama local
                 (http://localhost:11434/v1), vLLM, LM Studio, OpenRouter, OpenAI, etc.
-                Os fluxos da aba Orquestração entram na mesma lista: no chat você escolhe um modelo ou um fluxo inteiro.
+                As orquestrações da aba Orquestração entram na mesma lista: no chat você escolhe um modelo ou uma orquestração inteira.
               </p>
               {draft.providers.map((p) => (
                 <div className="card" key={p.id}>

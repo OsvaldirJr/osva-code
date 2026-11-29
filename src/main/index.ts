@@ -358,7 +358,7 @@ function registerIpc(): void {
       if (useFlow && !flow) {
         emitTo(requestId, {
           type: 'error',
-          message: 'Esse fluxo não existe mais. Abra Configurações → Fluxos.'
+          message: 'Essa orquestração não existe mais. Abra Configurações → Orquestração.'
         })
         return
       }

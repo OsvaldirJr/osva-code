@@ -27,13 +27,13 @@ export async function runFlow(options: {
   const outgoing = (id: string) => edges.filter((edge) => edge.from === id)
   const entry = nodes.find((node) => node.kind === 'entry')
   if (!entry) {
-    emit({ type: 'error', message: `O fluxo “${flow.name}” não tem bloco de entrada.` })
+    emit({ type: 'error', message: `A orquestração “${flow.name}” não tem bloco de entrada.` })
     return
   }
   if (outgoing(entry.id).length !== 1) {
     emit({
       type: 'error',
-      message: `No fluxo “${flow.name}”, a entrada precisa de uma única saída.`
+      message: `Na orquestração “${flow.name}”, a entrada precisa de uma única saída.`
     })
     return
   }
@@ -54,8 +54,8 @@ export async function runFlow(options: {
       emit({
         type: 'error',
         message:
-          `O bloco “${node.name || 'sem nome'}” do fluxo “${flow.name}” está sem modelo. ` +
-          'Abra Configurações → Fluxos e escolha um modelo nesse bloco.'
+          `O bloco “${node.name || 'sem nome'}” da orquestração “${flow.name}” está sem modelo. ` +
+          'Abra Configurações → Orquestração e escolha um modelo nesse bloco.'
       })
       return
     }
@@ -101,7 +101,7 @@ export async function runFlow(options: {
     }
 
     if (seen.has(current.id)) {
-      emit({ type: 'error', message: `O fluxo “${flow.name}” entrou em ciclo no bloco “${current.name}”.` })
+      emit({ type: 'error', message: `A orquestração “${flow.name}” entrou em ciclo no bloco “${current.name}”.` })
       return
     }
     seen.add(current.id)
@@ -169,10 +169,10 @@ export async function runFlow(options: {
     const role = current.instruction.trim() || 'Cumpra o pedido.'
     const prior = handoff ? `\n\nRESULTADO DA ETAPA ANTERIOR:\n${handoff}` : ''
     const rolePrompt = isFinal
-      ? `\n\nVocê é “${who}”, no fluxo “${flow.name}”. Seu papel: ${role}. ` +
-        'Responda ao usuário. Não descreva a mecânica do fluxo, a menos que perguntem.' +
+      ? `\n\nVocê é “${who}”, na orquestração “${flow.name}”. Seu papel: ${role}. ` +
+        'Responda ao usuário. Não descreva a mecânica da orquestração, a menos que perguntem.' +
         prior
-      : `\n\nVocê é “${who}”, uma etapa intermediária do fluxo “${flow.name}”. ` +
+      : `\n\nVocê é “${who}”, uma etapa intermediária da orquestração “${flow.name}”. ` +
         `Seu papel: ${role}. Não fale com o usuário final. ` +
         'Entregue só o resultado objetivo que a próxima etapa precisa.' +
         prior
@@ -217,7 +217,7 @@ export async function runFlow(options: {
     current = target
   }
 
-  emit({ type: 'error', message: `O fluxo “${flow.name}” não chegou a um modelo final.` })
+  emit({ type: 'error', message: `A orquestração “${flow.name}” não chegou a um modelo final.` })
 }
 
 async function classify(

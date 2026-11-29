@@ -260,7 +260,7 @@ export function ModelFlowsPanel({
     }))
     const next: ModelFlow = {
       id: crypto.randomUUID(),
-      name: `${source.name || 'Fluxo'} cópia`,
+      name: `${source.name || 'Orquestração'} cópia`,
       nodes,
       edges
     }
@@ -421,37 +421,37 @@ export function ModelFlowsPanel({
   return (
     <div className="flow-editor">
       <aside className="flow-list">
-        <p className="flow-list-title">Fluxos</p>
+        <p className="flow-list-title">Orquestrações</p>
         {flows.map((item) => (
           <div key={item.id} className={`flow-list-item ${flow?.id === item.id ? 'active' : ''}`}>
             <button type="button" onClick={() => setOpenId(item.id)}>
               <Workflow size={14} />
-              <span>{item.name.trim() || 'Fluxo sem nome'}</span>
+              <span>{item.name.trim() || 'Orquestração sem nome'}</span>
               {draft.activeFlowId === item.id && <em>ativo</em>}
             </button>
-            <button type="button" className="ghost icon" title="Duplicar fluxo" onClick={() => duplicateFlow(item)}>
+            <button type="button" className="ghost icon" title="Duplicar orquestração" onClick={() => duplicateFlow(item)}>
               <Copy size={14} />
             </button>
-            <button type="button" className="ghost icon" title="Remover fluxo" onClick={() => removeFlow(item.id)}>
+            <button type="button" className="ghost icon" title="Remover orquestração" onClick={() => removeFlow(item.id)}>
               <Trash2 size={14} />
             </button>
           </div>
         ))}
         <button type="button" className="add" onClick={addFlow}>
-          <Plus size={15} /> Novo fluxo
+          <Plus size={15} /> Nova orquestração
         </button>
       </aside>
 
       {!flow ? (
         <div className="flow-empty">
           <Workflow size={28} />
-          <h3>Nenhum fluxo ainda</h3>
+          <h3>Nenhuma orquestração ainda</h3>
           <p>
-            Um fluxo escolhe o modelo conforme o pedido. Por exemplo: um modelo classifica, outro escreve o código
+            Uma orquestração escolhe o modelo conforme o pedido. Por exemplo: um modelo classifica, outro escreve o código
             simples, outro o código difícil, e um último confere a resposta.
           </p>
           <button type="button" className="add" onClick={addFlow}>
-            <Plus size={15} /> Criar fluxo de exemplo
+            <Plus size={15} /> Criar orquestração de exemplo
           </button>
           {providers.length === 0 && <p className="help warn">Cadastre um modelo na aba Modelos antes.</p>}
         </div>
@@ -459,7 +459,7 @@ export function ModelFlowsPanel({
         <div className="flow-stage">
           <div className="flow-toolbar">
             <label>
-              Nome do fluxo
+              Nome da orquestração
               <input
                 value={flow.name}
                 onChange={(event) => replaceFlow({ ...flow, name: event.target.value })}
@@ -481,13 +481,13 @@ export function ModelFlowsPanel({
                 }))
               }
             >
-              {draft.activeFlowId === flow.id ? 'Fluxo ativo' : 'Usar este fluxo'}
+              {draft.activeFlowId === flow.id ? 'Orquestração ativa' : 'Usar esta orquestração'}
             </button>
           </div>
           <p className="flow-help">
             Arraste da bolinha da direita até outro bloco. Numa decisão, escreva a condição em cima do fio
             (código simples, código difícil). Aponte Classificar e Verificar para o modelo que decide, e cada bloco
-            de código para o modelo daquela dificuldade. Salve: o fluxo entra na lista de modelos.
+            de código para o modelo daquela dificuldade. Salve: a orquestração entra na lista de modelos.
           </p>
           {providers.length === 0 && (
             <p className="help warn">Cadastre pelo menos um modelo na aba Modelos para ligar os blocos.</p>
