@@ -26,32 +26,94 @@ export interface OpenWebUiConfig {
   enabled: boolean
 }
 
-/** Servidor local do OpenCode (`opencode serve`), usado pela aba OpenCode. */
-export interface OpenCodeConfig {
-  url: string
-  username: string
-  password: string
-}
-
 /** Alvo de execução do terminal integrado. */
 export type TerminalTarget = 'shell' | CliAgentId
 
 /** CLIs de agente que respondem no chat como um modelo, sem terminal. */
-export type CliAgentId = 'claude' | 'cursor' | 'copilot' | 'gemini'
+export type CliAgentId = 'claude' | 'cursor' | 'copilot' | 'gemini' | 'opencode'
 
 export const CLI_AGENT_LABEL: Record<CliAgentId, string> = {
   claude: 'Claude',
   cursor: 'Cursor',
   copilot: 'Copilot',
-  gemini: 'Gemini'
+  gemini: 'Gemini',
+  opencode: 'OpenCode'
 }
 
 /** Prefixo na lista de modelos quando o valor escolhido é um CLI de agente. */
 export const CLI_PREFIX = 'cli:'
 
+/** CLIs que têm agentes próprios (arquivos .md em .claude/agents e .cursor/agents). */
+export type SubagentCli = 'claude' | 'cursor'
+
+/** Agente definido num arquivo .md do Claude ou do Cursor. */
+export interface CliSubagent {
+  agent: SubagentCli
+  /** Nome do frontmatter, ou do arquivo quando não houver. */
+  name: string
+  description: string
+  /** 'user' = pasta pessoal; 'project' = pasta da conversa. */
+  scope: 'user' | 'project'
+  path: string
+}
+
+/** Modelos que cada CLI aceita escolher no chat. Sem modelo = o padrão do próprio CLI. */
+export const CLI_AGENT_MODELS: Partial<Record<CliAgentId, { id: string; label: string }[]>> = {
+  claude: [
+    { id: 'claude-fable-5-2', label: 'Fable 5.2' },
+    { id: 'claude-opus-5-5', label: 'Opus 5.5' },
+    { id: 'claude-sonnet-5-5', label: 'Sonnet 5.5' },
+    { id: 'claude-haiku-5-5', label: 'Haiku 5.5' }
+  ]
+}
+
+/** Escolhas antigas (só o apelido) viram a versão correspondente. */
+const LEGACY_CLI_MODELS: Record<string, string> = {
+  opus: 'claude-opus-5-5',
+  sonnet: 'claude-sonnet-5-5',
+  haiku: 'claude-haiku-5-5'
+}
+
+/** Níveis de esforço que cada CLI aceita (`--effort`). Sem nível = o padrão do CLI. */
+export const CLI_AGENT_EFFORTS: Partial<Record<CliAgentId, { id: string; label: string }[]>> = {
+  claude: [
+    { id: 'low', label: 'Baixo' },
+    { id: 'medium', label: 'Médio' },
+    { id: 'high', label: 'Alto' },
+    { id: 'xhigh', label: 'Muito alto' },
+    { id: 'max', label: 'Máximo' }
+  ]
+}
+
+/** Nível de esforço válido para o CLI, ou null. */
+export function normalizeCliEffort(agent: CliAgentId | null | undefined, effort: string | null | undefined): string | null {
+  if (!agent || !effort) return null
+  return CLI_AGENT_EFFORTS[agent]?.some((item) => item.id === effort) ? effort : null
+}
+
+/** Valor na lista de modelos: `cli:claude` ou `cli:claude:opus`. */
+export function cliChoiceValue(agent: CliAgentId, model?: string | null): string {
+  return model ? `${CLI_PREFIX}${agent}:${model}` : `${CLI_PREFIX}${agent}`
+}
+
 export function parseCliChoice(value: string): CliAgentId | null {
-  const id = value.startsWith(CLI_PREFIX) ? value.slice(CLI_PREFIX.length) : ''
+  const id = value.startsWith(CLI_PREFIX) ? value.slice(CLI_PREFIX.length).split(':')[0] : ''
   return Object.hasOwn(CLI_AGENT_LABEL, id) ? (id as CliAgentId) : null
+}
+
+/** Modelo escolhido junto com o CLI, se for um dos que ele aceita. */
+export function parseCliModel(value: string): string | null {
+  const agent = parseCliChoice(value)
+  if (!agent) return null
+  const raw = value.slice(CLI_PREFIX.length + agent.length + 1)
+  const model = LEGACY_CLI_MODELS[raw] ?? raw
+  return CLI_AGENT_MODELS[agent]?.some((item) => item.id === model) ? model : null
+}
+
+/** Nome do CLI com o modelo escolhido, ex.: "Claude · Opus". */
+export function cliAgentLabel(agent: CliAgentId, model?: string | null): string {
+  const found = model ? CLI_AGENT_MODELS[agent]?.find((item) => item.id === model) : undefined
+  return found ? `${CLI_AGENT_LABEL[agent]} · ${found.label}` : CLI_AGENT_LABEL[agent]
 }
 
 /** Login de um CLI. `loggedIn` é null quando o CLI não informa. */
@@ -121,42 +183,6 @@ export type TerminalEvent =
   | { sessionId: string; type: 'error'; message: string }
   | { sessionId: string; type: 'status'; session: TerminalSessionInfo }
 
-/** Modelo disponível no servidor OpenCode. */
-export interface OpenCodeModel {
-  id: string
-  providerID: string
-  name: string
-}
-
-export interface OpenCodeFileDiff {
-  file: string
-  patch: string
-  additions: number
-  deletions: number
-  status?: 'added' | 'deleted' | 'modified'
-}
-
-export interface OpenCodePermission {
-  id: string
-  sessionID: string
-  permission: string
-  patterns: string[]
-}
-
-/** Eventos já traduzidos do fluxo do OpenCode para a interface. */
-export type OpenCodeNotice =
-  | { type: 'status'; online: boolean; message: string }
-  | { type: 'text-delta'; sessionID: string; delta: string }
-  | { type: 'text-ended'; sessionID: string; text: string }
-  | { type: 'tool'; sessionID: string; callID: string; name: string; state: 'start' | 'ok' | 'fail'; detail: string }
-  | { type: 'shell'; sessionID: string; callID: string; command: string; output: string; done: boolean }
-  | { type: 'permission'; request: OpenCodePermission }
-  | { type: 'permission-cleared'; sessionID: string; requestID: string }
-  | { type: 'diff'; sessionID: string; files: OpenCodeFileDiff[] }
-  | { type: 'idle'; sessionID: string }
-  | { type: 'busy'; sessionID: string }
-  | { type: 'usage'; sessionID: string; input: number; output: number }
-  | { type: 'error'; sessionID: string; message: string }
 
 /** Uma etapa de uma equipe: qual modelo entra e o que ele faz. */
 export interface AgentStep {
@@ -193,7 +219,18 @@ export function parseModelChoice(value: string): { providerId: string | null; fl
 }
 
 /** Bloco de um fluxo visual. A entrada recebe o pedido; a decisão escolhe a rota; o modelo responde. */
-export type FlowNodeKind = 'entry' | 'decide' | 'model'
+export type FlowNodeKind = 'entry' | 'decide' | 'model' | 'split'
+
+/** Um agente do bloco Multiagentes: quem executa e que parte da tarefa ele ataca. */
+export interface FlowWorker {
+  id: string
+  name: string
+  /** Modelo cadastrado ou CLI de agente (`cli:claude`, `cli:claude:opus`). */
+  providerId: string
+  subagent?: string
+  /** Papel deste agente; orienta a divisão da tarefa. */
+  role: string
+}
 
 export interface FlowNode {
   id: string
@@ -201,9 +238,25 @@ export interface FlowNode {
   name: string
   x: number
   y: number
+  /**
+   * Modelo cadastrado, ou um CLI de agente (`cli:claude`, `cli:claude:opus`).
+   * Na decisão é o id de uma API de decisão (Configurações → API de decisões).
+   */
   providerId: string
-  /** Na decisão, orienta a classificação. No modelo, é o papel desta etapa. */
+  /** Com o Claude ou o Cursor: agente de .claude/agents ou .cursor/agents que executa o bloco. */
+  subagent?: string
+  /** Na decisão, orienta a classificação. No modelo, é o papel desta etapa. No Multiagentes, como dividir. */
   instruction: string
+  /** Só no Multiagentes: os agentes que atacam cada parte. providerId acima é quem divide. */
+  workers?: FlowWorker[]
+  /** Só no Multiagentes: todos ao mesmo tempo, em vez de um depois do outro com handoff. */
+  parallel?: boolean
+  /** Só na decisão: 'choice' escolhe entre as rotas; 'noul' é sim/não (exatamente duas rotas). */
+  questionType?: 'choice' | 'noul'
+  /** Só na decisão: confiança mínima (0..1) para seguir a rota escolhida. */
+  minConfidence?: number
+  /** Só na decisão: ligação seguida quando a confiança fica abaixo do mínimo ou a API não responde. */
+  fallbackEdgeId?: string
 }
 
 /** Ligação entre blocos. `when` é o texto da rota que a decisão precisa escolher. */
@@ -212,6 +265,10 @@ export interface FlowEdge {
   from: string
   to: string
   when: string
+  /** Na saída de uma decisão: o que faz o pedido seguir por aqui (`criteria` da API de decisão). */
+  criteria?: string
+  /** Na decisão sim/não: esta rota é a do “sim”. A outra é a do “não”. */
+  yes?: boolean
 }
 
 /** Caminho nomeado. O usuário escolhe este fluxo no lugar de um modelo único. */
@@ -303,12 +360,164 @@ export interface AppSettings {
   activeFlowId: string | null
   /** Tarefas salvas que o usuário dispara de novo pelo menu Automatização. */
   automations: Automation[]
-  /** Conexão com o servidor OpenCode desta máquina. */
-  opencode: OpenCodeConfig
   /** Configuração do servidor de plugins e lista de plugins instalados. */
   plugins?: PluginsConfig
   /** Comandos do terminal integrado (Claude, Copilot e Shell). */
   terminal?: TerminalCliConfig
+  /** APIs de decisão (Jev, Gemini Decisions): respostas fechadas com probabilidade. */
+  decisions?: DecisionsConfig
+  /** Bots do OpenBot (open.bot): servidor e fluxos. */
+  bots?: BotsConfig
+}
+
+// ---------------------------------------------------------------------------
+// Bots (OpenBot, da CopilotKit — https://open.bot)
+// O servidor do OpenBot roda os Bots; o app fala com ele pela API REST v2:
+// /api/v2/organizations/{org}/bots, /conversations e /conversations/{id}/messages.
+// Um fluxo é uma conversa em grupo: os Bots respondem na ordem da lista.
+// ---------------------------------------------------------------------------
+
+/** Onde o servidor do OpenBot roda. Só muda as dicas e o endereço sugerido. */
+export type OpenBotHostMode = 'local' | 'server'
+
+export interface OpenBotServerConfig {
+  mode: OpenBotHostMode
+  /** Endereço da API, ex.: http://localhost:3001. */
+  url: string
+  /** Organização (id ou slug). Instalações de uma pessoa usam `default`. */
+  organizationId: string
+  /** Chave de API (obk_…). Vazia na edição pessoal, que não tem login. */
+  apiKey: string
+}
+
+export interface BotFlow {
+  id: string
+  name: string
+  description?: string
+  /** Bots na ordem em que respondem. */
+  botIds: string[]
+}
+
+export interface BotsConfig {
+  server: OpenBotServerConfig
+  flows: BotFlow[]
+}
+
+/** Um Bot como o servidor do OpenBot devolve (só o que o app usa). */
+export interface OpenBotBot {
+  id: string
+  name: string
+  title: string
+  roleDescription: string
+  builtIn: boolean
+  endpoint: string | null
+  avatarSeed: string
+}
+
+export interface OpenBotStatus {
+  ok: boolean
+  /** team = organização; personal = uma pessoa, sem login. */
+  edition?: 'team' | 'personal'
+  bots?: OpenBotBot[]
+  latencyMs?: number
+  error?: string
+}
+
+export interface OpenBotMessage {
+  id: string
+  role: 'person' | 'bot' | 'tool' | 'system'
+  botId: string | null
+  text: string
+  status: string
+  createdAt: string | null
+  reason?: string
+}
+
+// ---------------------------------------------------------------------------
+// API de decisões
+// Modelos de decisão não escrevem texto: recebem um conteúdo e perguntas
+// fechadas (sim/não, escolha, nota) e devolvem probabilidades calibradas.
+// Servem para roteamento, checagem de política, guarda de ferramentas etc.
+// ---------------------------------------------------------------------------
+
+/** Família do provedor de decisão. */
+export type DecisionProviderKind = 'jev' | 'google'
+
+/**
+ * Onde o Jev (TypeSafe) é chamado. O mesmo modelo é revendido por vários
+ * serviços, cada um com URL e caminho próprios.
+ */
+export type JevHost = 'typesafe' | 'openrouter' | 'aimlapi' | 'jevai'
+
+export interface DecisionProviderConfig {
+  id: string
+  name: string
+  kind: DecisionProviderKind
+  /** Só para kind 'jev'. */
+  host?: JevHost
+  /** URL completa do endpoint de decisão (já inclui o caminho). */
+  endpoint: string
+  apiKey: string
+  model: string
+}
+
+export interface DecisionsConfig {
+  providers: DecisionProviderConfig[]
+  activeProviderId: string | null
+}
+
+/** Pergunta sim/não. `yes`/`no` descrevem o que cada resposta significa. */
+export interface DecisionYesNoQuestion {
+  type: 'noul'
+  instructions: string
+  criteria?: { yes?: string; no?: string }
+}
+
+/** Escolha entre opções: chave da opção → descrição. */
+export interface DecisionChoiceQuestion {
+  type: 'choice'
+  instructions: string
+  criteria: Record<string, string>
+}
+
+/** Nota em escala ordenada, do menor para o maior. */
+export interface DecisionScoreQuestion {
+  type: 'score'
+  instructions: string
+  criteria: string[]
+}
+
+export type DecisionQuestion = DecisionYesNoQuestion | DecisionChoiceQuestion | DecisionScoreQuestion
+
+export interface DecisionRequest {
+  /** Provedor a usar; sem ele vale o ativo. */
+  providerId?: string
+  /** Conteúdo avaliado (texto). */
+  input: string
+  /** Chave da pergunta ([A-Za-z0-9_-], até 64 caracteres) → pergunta. */
+  questions: Record<string, DecisionQuestion>
+}
+
+export type DecisionAnswer =
+  | { type: 'noul'; /** Probabilidade de "sim", 0..1. */ yes: number; confidence: number }
+  | { type: 'choice'; choice: string; probabilities: Record<string, number>; confidence: number }
+  | {
+      type: 'score'
+      /** Índice esperado do nível (0-based), pode ser fracionado. */
+      score: number
+      probabilities: Record<string, number>
+      legend: Record<string, string>
+      confidence: number
+    }
+  /** O modelo se recusou ou não respondeu: trate como "sem resposta", não como "não". */
+  | { type: 'refusal' }
+
+export interface DecisionResult {
+  providerId: string
+  model: string
+  answers: Record<string, DecisionAnswer>
+  usage: { inputTokens: number; outputTokens: number }
+  latencyMs: number
 }
 
 export type AutomationSchedule = 'hourly' | 'daily' | 'weekdays' | 'weekly' | 'monthly'
@@ -439,6 +648,8 @@ export interface ModelUsage {
   totalTokens: number
   /** Tamanho da janela de contexto, quando o servidor informa. */
   contextTokens: number | null
+  /** true quando o CLI não contou tokens e o app estimou pelo tamanho do texto. */
+  estimated?: boolean
 }
 
 export interface ChatSendOptions {
@@ -454,10 +665,16 @@ export interface ChatSendOptions {
   flowId?: string | null
   /** CLI de agente que responde no lugar do modelo. */
   cliAgent?: CliAgentId | null
+  /** Modelo do CLI (ex.: 'opus'). Vazio = o padrão do CLI. */
+  cliModel?: string | null
+  /** Esforço do CLI (low…max). Vazio = o padrão do CLI. */
+  cliEffort?: string | null
   /** Sessão do CLI a continuar e quantas mensagens ela já conhece. */
   cliSession?: { sessionId: string; seen: number } | null
   /** Design aberto no canvas. Liga a ferramenta design_canvas. */
   design?: import('./design').DesignContext
+  /** Compacta a conversa em vez de responder: o CLI resume o contexto (o Claude usa o /compact dele). */
+  compact?: boolean
 }
 
 /** Eventos emitidos pelo processo principal durante uma geração. */
@@ -486,6 +703,18 @@ export type StreamEvent =
   | { type: 'cli-session'; agent: CliAgentId; sessionId: string }
   /** Tokens contados pelo modelo nesta rodada. promptTokens é o contexto enviado. */
   | { type: 'usage'; usage: ModelUsage }
+  /**
+   * O contexto foi compactado. native = o próprio CLI compactou a sessão (que continua valendo);
+   * senão o app pediu um resumo e a próxima mensagem abre uma sessão nova a partir dele.
+   */
+  | {
+      type: 'compacted'
+      summary: string
+      trigger: 'manual' | 'auto'
+      native: boolean
+      preTokens: number | null
+      postTokens: number | null
+    }
   | { type: 'error'; message: string }
   | {
       type: 'agent-start'
@@ -497,6 +726,18 @@ export type StreamEvent =
       total: number
     }
   | { type: 'agent-end'; agentId: string; ok: boolean; summary: string }
+  /** Um agente do Multiagentes ganhou uma aba própria. Os eventos dele chegam em 'subsession'. */
+  | {
+      type: 'subsession-start'
+      subId: string
+      title: string
+      /** Parte da tarefa entregue a este agente: vira a primeira mensagem da aba. */
+      task: string
+      cliAgent?: CliAgentId | null
+      cliModel?: string | null
+    }
+  /** Evento de um agente do Multiagentes, para a aba dele. */
+  | { type: 'subsession'; subId: string; event: StreamEvent }
   /** Arquivo da pasta de trabalho criado, editado ou removido durante a geração. */
   | { type: 'file-change'; change: FileChange }
   /** Desenho pronto para o canvas da área Design. */

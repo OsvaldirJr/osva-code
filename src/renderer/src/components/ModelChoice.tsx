@@ -1,7 +1,7 @@
 import type { CliUsageStatus, ModelFlow, ProviderConfig } from '../../../shared/types'
-import { CLI_PREFIX, FLOW_PREFIX } from '../../../shared/types'
+import { CLI_AGENT_MODELS, cliChoiceValue, FLOW_PREFIX } from '../../../shared/types'
 
-/** Opções da lista de modelos: um provedor ou um fluxo salvo. */
+/** Opções da lista de modelos: um provedor ou uma orquestração salva. */
 export function ModelChoiceOptions({
   providers,
   flows,
@@ -27,18 +27,23 @@ export function ModelChoiceOptions({
       )}
       {agents.length > 0 && (
         <optgroup label="Agentes deste computador">
-          {agents.map((agent) => (
-            <option key={agent.id} value={`${CLI_PREFIX}${agent.id}`} disabled={!agent.installed}>
+          {agents.flatMap((agent) => [
+            <option key={agent.id} value={cliChoiceValue(agent.id)} disabled={!agent.installed}>
               {agent.installed ? agent.label : `${agent.label} (não instalado)`}
-            </option>
-          ))}
+            </option>,
+            ...(agent.installed ? (CLI_AGENT_MODELS[agent.id] ?? []) : []).map((model) => (
+              <option key={`${agent.id}:${model.id}`} value={cliChoiceValue(agent.id, model.id)}>
+                {`${agent.label} · ${model.label}`}
+              </option>
+            ))
+          ])}
         </optgroup>
       )}
       {flows.length > 0 && (
-        <optgroup label="Fluxos">
+        <optgroup label="Orquestrações">
           {flows.map((flow) => (
             <option key={flow.id} value={`${FLOW_PREFIX}${flow.id}`}>
-              {flow.name.trim() || 'Fluxo sem nome'}
+              {flow.name.trim() || 'Orquestração sem nome'}
             </option>
           ))}
         </optgroup>

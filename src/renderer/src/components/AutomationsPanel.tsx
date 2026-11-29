@@ -181,7 +181,7 @@ export function AutomationsPanel({
             <h1>Automatizações</h1>
             <p>Ligue ou desligue cada uma. Abrir entra na configuração.</p>
           </div>
-          <button type="button" className="ghost" onClick={create}>
+          <button type="button" className="add add-inline" onClick={create}>
             <Plus size={15} /> Nova
           </button>
         </header>

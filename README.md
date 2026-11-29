@@ -9,9 +9,9 @@ com suporte a **servidores MCP** (ferramentas/plugins), **terminal integrado** e
   vLLM, OpenRouter, OpenAI, etc. Troque de modelo pelo seletor do campo de mensagem ou pelo
   rodapé do menu. A bolinha ao lado do campo mostra o uso de tokens da conversa.
 - 🗂️ **Menu lateral** — Nova conversa, Pesquisa, Automatização e Design. O menu pode ser
-  minimizado para uma faixa de ícones. Chat, DevMode e OpenCode aparecem só como ícones.
-  As conversas da mesma pasta ficam juntas. Uma conversa com Claude, Cursor, Copilot ou
-  Gemini guarda a sessão do agente e continua de onde parou. Uma conversa do Shell reabre
+  minimizado para uma faixa de ícones. Não há mais abas: toda conversa nova pede uma pasta
+  e as conversas da mesma pasta ficam juntas. Uma conversa com Claude, Cursor, Copilot,
+  Gemini ou OpenCode guarda a sessão do agente e continua de onde parou. Uma conversa do Shell reabre
   o terminal dela.
 - 📁 **Painel** — o botão **Painel** abre o card na esquerda e recolhe o menu de conversas.
   A primeira aba é **Documentos**. A borda entre o painel e o chat pode ser arrastada, e a
@@ -21,7 +21,7 @@ com suporte a **servidores MCP** (ferramentas/plugins), **terminal integrado** e
   aplicativo, no editor do VS Code (Monaco), com o tema escuro e as cores da linguagem.
   Dá para editar e gravar com **Salvar** ou Ctrl+S. Imagem continua imagem. Arquivo maior
   que 2 MB abre só o começo, somente para leitura.
-- 🤝 **Agentes no chat** — Claude, Cursor, Copilot e Gemini aparecem na lista de modelos e
+- 🤝 **Agentes no chat** — Claude, Cursor, Copilot, Gemini e OpenCode aparecem na lista de modelos e
   respondem no próprio chat, com streaming, cartões de ferramenta e pedidos de permissão.
   O CLI precisa estar instalado. No modo anônimo, se faltar o login,
   o app abre primeiro no terminal do agente; depois é só clicar em **Ir para o chat**.
@@ -30,7 +30,7 @@ com suporte a **servidores MCP** (ferramentas/plugins), **terminal integrado** e
   o processo sobe por ConPTY (`node-pty`); no macOS e no Linux, pelo ponte Python. A sessão
   fica presa à conversa.
 - 📊 **Rodapé** — faixa na largura da janela. À esquerda, o estado dos modelos de terminal:
-  Claude, Cursor, Copilot e Gemini. Cada um mostra **em uso**, **sem uso** ou **não instalado**.
+  Claude, Cursor, Copilot, Gemini e OpenCode. Cada um mostra **em uso**, **sem uso** ou **não instalado**.
   Com login, o Claude mostra o uso do plano (sessão e semana), atualizado a cada minuto e
   depois de cada resposta. Os outros CLIs não informam esse número.
 - 📎 **Anexos** — o botão **+** envia imagem, arquivo ou pasta. Imagens vão para modelos que
@@ -44,11 +44,6 @@ com suporte a **servidores MCP** (ferramentas/plugins), **terminal integrado** e
 - 🎨 **Design** — área de canvas abaixo de Automatização. O modelo desenha apresentação, tela,
   interface a partir do código, sistema de design ou motion com a ferramenta `design_canvas`.
   Dá para baixar o quadro em PNG.
-- 🤖 **OpenCode** — aba ao lado do DevMode. A conversa usa o agente do OpenCode 2 nesta
-  máquina (`opencode serve`, padrão `http://127.0.0.1:4096`), com seções só dele: Sessão,
-  Alterações, Permissões e Terminal. O seletor de modelo lista o que o servidor devolver.
-  Na primeira vez, a tela inicial mostra como instalar, conectar um provedor e informar
-  endereço e senha em **Configurações → OpenCode**.
 - ⌘ **Comandos /** — no campo de mensagem, `/` abre ações e skills do projeto (por exemplo
   `/revisar` e `/explicar`).
 - 🔌 **MCP e plugins** — adicione servidores MCP nas Configurações; as ferramentas deles ficam
@@ -91,20 +86,13 @@ O caminho mais simples é o [Ollama](https://ollama.com):
 
 ## Usando o OpenCode
 
-O Chat e o DevMode continuam falando com os provedores compatíveis com a API da OpenAI.
-A aba **OpenCode** fala com um servidor OpenCode 2 que já esteja rodando neste computador.
+O OpenCode entra como os outros agentes: escolha **OpenCode** na lista de modelos. O app
+roda `opencode acp` na pasta da conversa e mostra a resposta no chat, com cartões de
+ferramenta e pedidos de permissão.
 
-1. Instale o OpenCode 2 e conecte um provedor com `/connect`. Sem um provedor, a lista de
-   modelos fica vazia.
-2. Deixe o servidor no ar com `opencode serve`. O endereço padrão é `http://127.0.0.1:4096`.
-3. Se subir com `opencode pair`, a porta muda a cada vez. Copie a URL mostrada para
-   **Configurações → OpenCode**.
-4. Se você definiu `OPENCODE_SERVER_PASSWORD`, use o mesmo usuário e a mesma senha nessa tela.
-   O usuário padrão é `opencode`.
-
-Abra a aba **OpenCode**, crie uma conversa e escolha a pasta. O OsvaCode cria uma sessão
-nessa pasta, envia o pedido e acompanha o texto, as ferramentas, as permissões, o diff e o
-terminal pelo fluxo de eventos do servidor.
+1. Instale o CLI (`npm i -g opencode-ai`). O app também acha o binário em `~/.opencode/bin`.
+2. Faça o login de um provedor com `opencode auth login`. Se faltar, o app abre o terminal
+   do OpenCode com esse comando.
 
 ## Adicionando servidores MCP
 
@@ -121,6 +109,31 @@ Marque **Habilitado** e salve — o app conecta na hora e mostra as ferramentas 
 > ⚠️ Para o modelo conseguir *usar* as ferramentas, ele precisa suportar *function calling*
 > (tool use). No Ollama, modelos como `llama3.1`, `qwen2.5` e derivados suportam.
 
+## Diário de bordo
+
+### 29/11/2026 — dez sessões num domingo
+
+Dois commits na branch `feat/agentes-no-chat` e o resto ainda em andamento:
+
+- **Tudo vira conversa com pasta** — saem as abas Chat, DevMode e OpenCode. Toda conversa nova
+  pede uma pasta e a lista fica agrupada por pasta. O OpenCode passa a rodar como os outros
+  agentes, via `opencode acp`, e o antigo `opencode serve` foi removido (cerca de 1.400 linhas a menos).
+- **Fluxos viram orquestrações** — o nome muda em todo o app.
+- **Orquestrações mais espertas** — blocos de **decisão** ligados a uma API de decisões
+  (TypeSafe/Jev e Gemini Decisions), com perguntas de sim/não, escolha ou nota. O card avisa
+  quando falta API, chave ou rota antes de rodar.
+- **Bots do OpenBot** — integração com o servidor do OpenBot (local ou remoto): lista de Bots,
+  conversas e mensagens pela API v2, com aba própria nas Configurações.
+- **Subagentes** — o app lê os agentes do Claude Code e do Cursor (`.claude/agents`,
+  `.cursor/agents`) da máquina e do projeto.
+- **Modelo e esforço por conversa** — dá para escolher o modelo e o nível de esforço do CLI
+  (Claude, Cursor…) em cada conversa.
+- **Uso mais visível** — a bolinha de uso abre um painel com tokens de entrada, saída, janela
+  de contexto e o uso do plano do agente, com botão para compactar a conversa.
+- **Pesquisa de conversas** — campo "Pesquisar conversas…" acima da lista.
+- **Configurações com abas laterais**, indicador de conversão nos cards e limpeza das seleções
+  antigas do chat.
+
 ## Arquitetura
 
 ```
@@ -130,7 +143,11 @@ src/
 │   ├── chat.ts      # loop de agente: streaming, ferramentas e design_canvas
 │   ├── mcp.ts       # conexão com servidores MCP (SDK oficial, stdio)
 │   ├── automationHooks.ts # webhooks locais das automações
-│   ├── opencode.ts  # cliente da aba OpenCode (sessão, modelos e eventos)
+│   ├── cliAgents.ts # agentes de CLI no chat (Claude, Cursor, Copilot, Gemini, OpenCode)
+│   ├── flows.ts     # execução das orquestrações
+│   ├── decisions.ts # cliente das APIs de decisão
+│   ├── openbot.ts   # cliente do servidor do OpenBot
+│   ├── subagents.ts # leitura dos subagentes do Claude Code e do Cursor
 │   ├── terminal.ts  # terminal integrado (Claude, Copilot, Shell) e estado do rodapé
 │   ├── workspaceActions.ts # lista, leitura e gravação dos documentos da pasta
 │   ├── attach.ts    # leitura de imagem, arquivo e pasta anexados

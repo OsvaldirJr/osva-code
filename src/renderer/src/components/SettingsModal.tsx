@@ -1,10 +1,27 @@
 import { useEffect, useState } from 'react'
 import type { AppSettings, McpServerConfig, McpServerStatus, ProviderConfig, TerminalToolStatus } from '../../../shared/types'
-import { Plus, Brain, Plug, MessageSquare, Search, Key, Sparkles, X, Cloud, Users, Bot, Workflow, TerminalSquare } from 'lucide-react'
+import { Plus, Brain, Plug, MessageSquare, Search, Key, Sparkles, X, Cloud, Users, Workflow, TerminalSquare, Scale, Bot } from 'lucide-react'
 import { AgentTeamsPanel } from './AgentTeamsPanel'
 import { ModelFlowsPanel } from './ModelFlowsPanel'
+import { DecisionsPanel } from './DecisionsPanel'
+import { BotsSettingsPanel } from './BotsSettingsPanel'
+import { normalizeBotsConfig } from '../../../shared/bots'
 
-type Tab = 'modelos' | 'mcp' | 'comportamento' | 'sync' | 'equipes' | 'fluxos' | 'opencode' | 'terminal'
+export type SettingsTab = 'modelos' | 'decisoes' | 'bots' | 'mcp' | 'comportamento' | 'sync' | 'equipes' | 'fluxos' | 'terminal'
+
+type Tab = SettingsTab
+
+const SETTINGS_TABS: { id: Tab; label: string; Icon: typeof Brain }[] = [
+  { id: 'modelos', label: 'Modelos', Icon: Brain },
+  { id: 'decisoes', label: 'API de decisões', Icon: Scale },
+  { id: 'bots', label: 'Bots', Icon: Bot },
+  { id: 'mcp', label: 'MCP e plugins', Icon: Plug },
+  { id: 'comportamento', label: 'Comportamento', Icon: MessageSquare },
+  { id: 'sync', label: 'Sincronizar', Icon: Cloud },
+  { id: 'equipes', label: 'Equipes', Icon: Users },
+  { id: 'fluxos', label: 'Orquestração', Icon: Workflow },
+  { id: 'terminal', label: 'Terminal', Icon: TerminalSquare }
+]
 
 const GEMINI_BASE_URL = 'https://generativelanguage.googleapis.com/v1beta/openai/'
 
@@ -12,8 +29,10 @@ export function SettingsModal({
   settings,
   mcpStatus,
   onClose,
-  onSave
+  onSave,
+  initialTab = 'modelos'
 }: {
+  initialTab?: SettingsTab
   settings: AppSettings
   mcpStatus: McpServerStatus[]
   onClose: () => void
@@ -23,11 +42,6 @@ export function SettingsModal({
     ...structuredClone(settings),
     flows: settings.flows ?? [],
     activeFlowId: settings.activeFlowId ?? null,
-    opencode: {
-      url: settings.opencode?.url || 'http://127.0.0.1:4096',
-      username: settings.opencode?.username || 'opencode',
-      password: settings.opencode?.password ?? ''
-    },
     plugins: {
       serverUrl: settings.plugins?.serverUrl ?? '',
       installed: settings.plugins?.installed ?? []
@@ -36,9 +50,14 @@ export function SettingsModal({
       claudeCommand: settings.terminal?.claudeCommand ?? 'claude',
       copilotCommand: settings.terminal?.copilotCommand ?? '',
       shellCommand: settings.terminal?.shellCommand ?? ''
-    }
+    },
+    decisions: {
+      providers: settings.decisions?.providers ?? [],
+      activeProviderId: settings.decisions?.activeProviderId ?? null
+    },
+    bots: normalizeBotsConfig(settings.bots)
   }))
-  const [tab, setTab] = useState<Tab>('modelos')
+  const [tab, setTab] = useState<Tab>(initialTab)
   const [saving, setSaving] = useState(false)
   const [modelSuggestions, setModelSuggestions] = useState<Record<string, string[]>>({})
   const [terminalTools, setTerminalTools] = useState<TerminalToolStatus | null>(null)
@@ -132,7 +151,7 @@ export function SettingsModal({
 
   return (
     <div className="modal-backdrop" onClick={onClose}>
-      <div className={`modal ${tab === 'fluxos' ? 'modal-wide' : ''}`} onClick={(e) => e.stopPropagation()}>
+      <div className={`modal settings-modal ${tab === 'fluxos' ? 'modal-wide' : ''}`} onClick={(e) => e.stopPropagation()}>
         <div className="modal-header">
           <h2>Configurações</h2>
           <button className="ghost" onClick={onClose} style={{ display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
@@ -140,55 +159,19 @@ export function SettingsModal({
           </button>
         </div>
 
-        <nav className="tabs">
-          <button className={tab === 'modelos' ? 'active' : ''} onClick={() => setTab('modelos')} style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-            <Brain size={14} /> Modelos
-          </button>
-          <button className={tab === 'mcp' ? 'active' : ''} onClick={() => setTab('mcp')} style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-            <Plug size={14} /> MCP e plugins
-          </button>
-          <button
-            className={tab === 'comportamento' ? 'active' : ''}
-            onClick={() => setTab('comportamento')}
-            style={{ display: 'flex', alignItems: 'center', gap: '6px' }}
-          >
-            <MessageSquare size={14} /> Comportamento
-          </button>
-          <button
-            className={tab === 'sync' ? 'active' : ''}
-            onClick={() => setTab('sync')}
-            style={{ display: 'flex', alignItems: 'center', gap: '6px' }}
-          >
-            <Cloud size={14} /> Sincronizar
-          </button>
-          <button
-            className={tab === 'equipes' ? 'active' : ''}
-            onClick={() => setTab('equipes')}
-            style={{ display: 'flex', alignItems: 'center', gap: '6px' }}
-          >
-            <Users size={14} /> Equipes
-          </button>
-          <button
-            className={tab === 'fluxos' ? 'active' : ''}
-            onClick={() => setTab('fluxos')}
-            style={{ display: 'flex', alignItems: 'center', gap: '6px' }}
-          >
-            <Workflow size={14} /> Fluxos
-          </button>
-          <button
-            className={tab === 'opencode' ? 'active' : ''}
-            onClick={() => setTab('opencode')}
-            style={{ display: 'flex', alignItems: 'center', gap: '6px' }}
-          >
-            <Bot size={14} /> OpenCode
-          </button>
-          <button
-            className={tab === 'terminal' ? 'active' : ''}
-            onClick={() => setTab('terminal')}
-            style={{ display: 'flex', alignItems: 'center', gap: '6px' }}
-          >
-            <TerminalSquare size={14} /> Terminal
-          </button>
+        <div className="settings-layout">
+        <nav className="tabs settings-tabs" role="tablist" aria-orientation="vertical">
+          {SETTINGS_TABS.map(({ id, label, Icon }) => (
+            <button
+              key={id}
+              role="tab"
+              aria-selected={tab === id}
+              className={tab === id ? 'active' : ''}
+              onClick={() => setTab(id)}
+            >
+              <Icon size={14} /> {label}
+            </button>
+          ))}
         </nav>
 
         <div className={`modal-body ${tab === 'fluxos' ? 'modal-body-flow' : ''}`}>
@@ -197,7 +180,7 @@ export function SettingsModal({
               <p className="help">
                 Qualquer endpoint compatível com a API da OpenAI funciona: Ollama local
                 (http://localhost:11434/v1), vLLM, LM Studio, OpenRouter, OpenAI, etc.
-                Os fluxos da aba Fluxos entram na mesma lista: no chat você escolhe um modelo ou um fluxo inteiro.
+                As orquestrações da aba Orquestração entram na mesma lista: no chat você escolhe um modelo ou uma orquestração inteira.
               </p>
               {draft.providers.map((p) => (
                 <div className="card" key={p.id}>
@@ -297,6 +280,9 @@ export function SettingsModal({
               </div>
             </>
           )}
+
+          {tab === 'decisoes' && <DecisionsPanel draft={draft} setDraft={setDraft} />}
+          {tab === 'bots' && <BotsSettingsPanel draft={draft} setDraft={setDraft} />}
 
           {tab === 'mcp' && (
             <>
@@ -509,50 +495,6 @@ export function SettingsModal({
             </>
           )}
 
-          {tab === 'opencode' && (
-            <div className="card">
-              <p className="help">
-                A aba OpenCode fala com o <code>opencode serve</code> nesta máquina. O padrão é a porta 4096.
-                Se você definiu OPENCODE_SERVER_PASSWORD, use a mesma senha aqui.
-              </p>
-              <label>
-                Endereço
-                <input
-                  value={draft.opencode.url}
-                  onChange={(e) =>
-                    setDraft((current) => ({ ...current, opencode: { ...current.opencode, url: e.target.value } }))
-                  }
-                />
-              </label>
-              <label>
-                Usuário
-                <input
-                  value={draft.opencode.username}
-                  onChange={(e) =>
-                    setDraft((current) => ({
-                      ...current,
-                      opencode: { ...current.opencode, username: e.target.value }
-                    }))
-                  }
-                />
-              </label>
-              <label>
-                Senha
-                <input
-                  type="password"
-                  value={draft.opencode.password}
-                  placeholder="vazia se o servidor não pede senha"
-                  onChange={(e) =>
-                    setDraft((current) => ({
-                      ...current,
-                      opencode: { ...current.opencode, password: e.target.value }
-                    }))
-                  }
-                />
-              </label>
-            </div>
-          )}
-
           {tab === 'terminal' && (
             <div className="card">
               <p className="help">
@@ -627,6 +569,7 @@ export function SettingsModal({
               </label>
             </div>
           )}
+        </div>
         </div>
 
         <div className="modal-footer">

@@ -18,23 +18,21 @@ import type {
   ComposerDestination,
   PickedAttachment,
   FileChange,
-  OpenCodeFileDiff,
-  OpenCodeModel,
-  OpenCodeNotice,
-  OpenCodePermission,
   McpServerStatus,
   RemoteChatStub,
   SlashCommand,
+  StreamEvent,
   TerminalTarget
 } from '../../shared/types'
-import { AUTOMATION_HOOK_PORT, CLI_AGENT_LABEL, CLI_PREFIX, modelChoiceValue, parseCliChoice, parseModelChoice } from '../../shared/types'
+import { AUTOMATION_HOOK_PORT, CLI_AGENT_LABEL, CLI_PREFIX, CLI_AGENT_EFFORTS, cliAgentLabel, cliChoiceValue, modelChoiceValue, normalizeCliEffort, parseCliChoice, parseCliModel, parseModelChoice } from '../../shared/types'
 import type { DesignKind } from '../../shared/design'
 import { DESIGN_KINDS } from '../../shared/design'
 import { AgentCard } from './components/AgentCard'
 import { MessageView } from './components/MessageView'
 import { ToolCallCard } from './components/ToolCallCard'
 import { ErrorBubble } from './components/ErrorBubble'
-import { SettingsModal } from './components/SettingsModal'
+import { SettingsModal, type SettingsTab } from './components/SettingsModal'
+import { BotsPanel } from './components/BotsPanel'
 import { ModelChoiceOptions } from './components/ModelChoice'
 import { Sidebar } from './components/Sidebar'
 import { AutomationsPanel, HOOK_SOURCES, scheduleIsDue } from './components/AutomationsPanel'
@@ -45,10 +43,9 @@ import { ProjectPanel } from './components/ProjectPanel'
 import { SlashMenu, filterSlashCommands, slashQuery } from './components/SlashMenu'
 import { Workbench, type CommandRun, type ReviewHunk, type WorkbenchTab } from './components/Workbench'
 import { IntegratedTerminal, terminalSessionId } from './components/IntegratedTerminal'
-import { OpenCodePane, OpenCodeSections, type OpenCodeShellRun, type OpenCodeView } from './components/OpenCodePanel'
 import type { Artifact } from './artifacts'
 import {
-  Plus, Settings, AlertTriangle, Folder, Image, FileText, Mic, Square, ArrowUp, ChevronDown, ChevronRight, X, NotebookPen, PanelLeft, RefreshCw, Sparkles, TerminalSquare
+  Plus, Settings, AlertTriangle, Folder, Image, FileText, Mic, Square, ArrowUp, ChevronDown, ChevronRight, X, NotebookPen, PanelLeft, RefreshCw, Sparkles, TerminalSquare, Bot, Clock
 } from 'lucide-react'
 
 export type UiMessage =
@@ -73,6 +70,15 @@ export type UiMessage =
       summary?: string
     }
   | { kind: 'error'; id: string; content: string; resumable?: boolean; loginAgent?: CliAgentId }
+  /** Fronteira de compactação: o que vem antes vai ao modelo só como este resumo. */
+  | {
+      kind: 'compact'
+      id: string
+      summary: string
+      trigger: 'manual' | 'auto'
+      preTokens: number | null
+      postTokens: number | null
+    }
   | {
       kind: 'agent'
       id: string
@@ -89,6 +95,19 @@ export type UiMessage =
 type DraftAttachment = PickedAttachment & { id: string }
 
 function toChatMessages(messages: UiMessage[]): ChatMessage[] {
+  const boundary = messages.map((message) => message.kind).lastIndexOf('compact')
+  const marker = messages[boundary]
+  const head: ChatMessage[] =
+    marker?.kind === 'compact' && marker.summary
+      ? [
+          { role: 'user', content: `Resumo da conversa até aqui (o histórico anterior foi compactado):\n\n${marker.summary}` },
+          { role: 'assistant', content: 'Entendido. Sigo a partir deste resumo.' }
+        ]
+      : []
+  return [...head, ...plainChatMessages(boundary >= 0 ? messages.slice(boundary + 1) : messages)]
+}
+
+function plainChatMessages(messages: UiMessage[]): ChatMessage[] {
   return messages
     .filter((message): message is Extract<UiMessage, { kind: 'user' | 'assistant' }> =>
       message.kind === 'user' || message.kind === 'assistant'
@@ -127,7 +146,8 @@ function shrinkImage(dataUrl: string): Promise<string> {
   })
 }
 
-export type ConversationKind = 'chat' | 'dev' | 'opencode'
+/** 'chat' só existe em conversas antigas, sem pasta; as novas são sempre 'dev'. */
+export type ConversationKind = 'chat' | 'dev'
 
 export interface Conversation {
   id: string
@@ -135,18 +155,18 @@ export interface Conversation {
   messages: UiMessage[]
   updatedAt: number
   folder?: string
-  /** 'chat' = conversa simples; 'dev' = pasta e ferramentas daqui; 'opencode' = agente do OpenCode. */
+  /** 'dev' = pasta e ferramentas daqui; 'chat' = conversa antiga, sem pasta. */
   kind?: ConversationKind
   /** Conversa aberta no Shell integrado. */
   cliTarget?: 'shell'
   /** CLI de agente que responde nesta conversa, como se fosse um modelo. */
   cliAgent?: CliAgentId
+  /** Modelo pedido ao CLI desta conversa (ex.: 'opus'). Ausente = o padrão do CLI. */
+  cliModel?: string
+  /** Esforço pedido ao CLI desta conversa (low…max). Ausente = o padrão do CLI. */
+  cliEffort?: string
   /** Sessão de cada CLI e quantas mensagens desta conversa ela já conhece. */
   cliSessions?: Partial<Record<CliAgentId, { sessionId: string; seen: number }>>
-  /** Sessão criada no servidor OpenCode para esta conversa. */
-  opencodeSessionId?: string
-  /** Modelo do OpenCode usado nesta conversa. */
-  opencodeModel?: OpenCodeModel
   /** Equipe usada nesta conversa. Ausente = só o modelo ativo. */
   teamId?: string | null
   /** id da conversa correspondente no Open WebUI, quando sincronizada */
@@ -164,10 +184,20 @@ export interface ConversationUsage {
   contextTokens: number | null
   /** Soma das respostas geradas nesta conversa. */
   generatedTokens: number
+  /** O CLI não contou: o app estimou pelo texto. */
+  estimated?: boolean
 }
 
-function openCodeModelKey(model: OpenCodeModel): string {
-  return `${model.providerID}\u001f${model.id}`
+/** Liga a compactação sozinha quando o contexto passa deste ponto. */
+const AUTO_COMPACT_KEY = 'osvacode.autoCompact'
+const AUTO_COMPACT_RATIO = 0.8
+
+function readAutoCompact(): boolean {
+  try {
+    return localStorage.getItem(AUTO_COMPACT_KEY) !== 'off'
+  } catch {
+    return true
+  }
 }
 
 function formatTokens(value: number): string {
@@ -175,7 +205,7 @@ function formatTokens(value: number): string {
 }
 
 function sessionAgent(conversation: Conversation): { id: string; label: string } {
-  if (conversation.cliAgent) return { id: conversation.cliAgent, label: CLI_AGENT_LABEL[conversation.cliAgent] }
+  if (conversation.cliAgent) return { id: conversation.cliAgent, label: cliAgentLabel(conversation.cliAgent, conversation.cliModel) }
   if (conversation.cliTarget === 'shell') return { id: 'shell', label: 'Shell' }
   return { id: 'model', label: 'Modelo' }
 }
@@ -262,7 +292,10 @@ function UsageFooter({
   onRefresh,
   conversations,
   openTabIds,
-  runningTerminals
+  runningTerminals,
+  canCompact,
+  compactingId,
+  onCompact
 }: {
   items: CliUsageStatus[]
   limits: CliLimits[]
@@ -271,6 +304,9 @@ function UsageFooter({
   conversations: Conversation[]
   openTabIds: string[]
   runningTerminals: string[]
+  canCompact: boolean
+  compactingId: string | null
+  onCompact: (conversationId: string) => void
 }): JSX.Element {
   const [open, setOpen] = useState(false)
   const [view, setView] = useState<'compact' | 'detailed'>('compact')
@@ -497,9 +533,10 @@ function UsageFooter({
                   <UsageMeter
                     label="Contexto"
                     note={
-                      hoveredSession.usage.contextTokens
+                      (hoveredSession.usage.estimated ? '≈ ' : '') +
+                      (hoveredSession.usage.contextTokens
                         ? `${formatTokens(hoveredSession.usage.promptTokens)} de ${formatTokens(hoveredSession.usage.contextTokens)}`
-                        : formatTokens(hoveredSession.usage.promptTokens)
+                        : formatTokens(hoveredSession.usage.promptTokens))
                     }
                     value={percentText(contextRatio(hoveredSession.usage))}
                     ratio={contextRatio(hoveredSession.usage)}
@@ -522,6 +559,14 @@ function UsageFooter({
                         : null
                     }
                   />
+                  <button
+                    type="button"
+                    className="usage-compact-btn"
+                    disabled={!canCompact}
+                    onClick={() => onCompact(hoveredSession.id)}
+                  >
+                    {compactingId === hoveredSession.id ? 'Compactando…' : 'Compactar contexto'}
+                  </button>
                 </>
               ) : (
                 <p className="usage-hover-empty">Esta sessão ainda não contou tokens.</p>
@@ -536,35 +581,55 @@ function UsageFooter({
 
 function UsageOrb({
   usage,
+  plan,
   open,
   modelName,
   modelId,
+  canCompact,
+  compacting,
+  autoCompact,
+  onCompact,
+  onAutoCompact,
   onToggle
 }: {
   usage?: ConversationUsage
+  /** Uso do plano do agente desta conversa; quando existe, é ele que enche a bolinha. */
+  plan?: CliLimits
   open: boolean
   modelName: string
   modelId: string
+  canCompact: boolean
+  compacting: boolean
+  autoCompact: boolean
+  onCompact: () => void
+  onAutoCompact: (on: boolean) => void
   onToggle: () => void
 }): JSX.Element {
   const radius = 6
   const circumference = 2 * Math.PI * radius
-  const ratio =
-    usage?.contextTokens && usage.contextTokens > 0
-      ? Math.min(1, usage.promptTokens / usage.contextTokens)
-      : 0
+  const ratio = contextRatio(usage) ?? 0
   const tone = ratio >= 0.9 ? 'high' : ratio >= 0.7 ? 'mid' : 'ok'
+  const approx = usage?.estimated ? '≈ ' : ''
+  const planLimits = plan?.limits ?? []
+  const session = planLimits.find((limit) => limit.kind === 'session') ?? planLimits[0]
+  const ringRatio = session ? Math.min(1, Math.max(0, session.percent / 100)) : ratio
+  const ringTone = usageTone(ringRatio) || 'ok'
+  const orbTitle = session
+    ? `${session.label} do plano: ${Math.round(session.percent)}%`
+    : usage?.contextTokens
+      ? `Contexto: ${Math.round(ratio * 100)}%`
+      : 'Uso do modelo'
   return (
     <>
-      <button type="button" className="composer-orb" title="Uso do modelo" onClick={onToggle}>
+      <button type="button" className="composer-orb" title={orbTitle} onClick={onToggle}>
         <svg className="usage-ring" viewBox="0 0 16 16" aria-hidden="true">
           <circle className="track" cx="8" cy="8" r={radius} />
           <circle
-            className={`fill ${tone}`}
+            className={`fill ${ringTone}`}
             cx="8"
             cy="8"
             r={radius}
-            strokeDasharray={`${circumference * ratio} ${circumference}`}
+            strokeDasharray={`${circumference * ringRatio} ${circumference}`}
             transform="rotate(-90 8 8)"
           />
         </svg>
@@ -576,40 +641,88 @@ function UsageOrb({
             {modelName}
             {modelId ? ` · ${modelId}` : ''}
           </p>
+          {planLimits.length > 0 && (
+            <div className="usage-plan">
+              {planLimits.map((limit) => (
+                <UsageMeter
+                  key={`${limit.kind}:${limit.label}`}
+                  label={`${limit.label} do plano`}
+                  note={resetLabel(limit.resetsAt)}
+                  value={`${Math.round(limit.percent)}%`}
+                  ratio={Math.min(1, limit.percent / 100)}
+                />
+              ))}
+            </div>
+          )}
           {usage ? (
             <>
               <div className="usage-row">
                 <span>Contexto</span>
-                <strong>{formatTokens(usage.promptTokens)}</strong>
+                <strong>{approx}{formatTokens(usage.promptTokens)}</strong>
               </div>
               <div className="usage-row">
                 <span>Última resposta</span>
-                <strong>{formatTokens(usage.completionTokens)}</strong>
+                <strong>{approx}{formatTokens(usage.completionTokens)}</strong>
               </div>
               <div className="usage-row">
                 <span>Gerado na conversa</span>
-                <strong>{formatTokens(usage.generatedTokens)}</strong>
+                <strong>{approx}{formatTokens(usage.generatedTokens)}</strong>
               </div>
               {usage.contextTokens ? (
-                <p className="usage-context">
-                  {Math.round(ratio * 100)}% da janela de {formatTokens(usage.contextTokens)} tokens
-                </p>
+                <>
+                  <span className="usage-meter-bar usage-popover-bar">
+                    <span className={tone} style={{ width: `${Math.round(ratio * 100)}%` }} />
+                  </span>
+                  <p className="usage-context">
+                    {Math.round(ratio * 100)}% da janela de {formatTokens(usage.contextTokens)} tokens
+                    {usage.estimated ? ' · estimado, o agente não informa a contagem' : ''}
+                  </p>
+                </>
               ) : (
-                <p className="usage-context">O servidor não informou o tamanho da janela.</p>
+                <p className="usage-context">O agente não informou o tamanho da janela.</p>
               )}
             </>
           ) : (
             <p className="usage-context">Nenhum uso ainda. Envie uma mensagem para contar os tokens.</p>
           )}
+          <div className="usage-compact">
+            <button type="button" className="usage-compact-btn" disabled={!canCompact} onClick={onCompact}>
+              {compacting ? 'Compactando…' : 'Compactar agora'}
+            </button>
+            <label className="usage-compact-auto">
+              <input type="checkbox" checked={autoCompact} onChange={(e) => onAutoCompact(e.target.checked)} />
+              <span>Compactar sozinho ao passar de {Math.round(AUTO_COMPACT_RATIO * 100)}%</span>
+            </label>
+          </div>
         </div>
       )}
     </>
   )
 }
 
-/** Categoria da conversa. Conversas antigas (sem kind) são 'dev' se têm pasta. */
+function CompactMarker({ message }: { message: Extract<UiMessage, { kind: 'compact' }> }): JSX.Element {
+  const [open, setOpen] = useState(false)
+  const sizes =
+    message.preTokens && message.postTokens
+      ? ` · ${formatTokens(message.preTokens)} → ${formatTokens(message.postTokens)} tokens`
+      : ''
+  return (
+    <div className="compact-marker">
+      <button type="button" className="compact-marker-line" onClick={() => setOpen((value) => !value)} disabled={!message.summary}>
+        <span>
+          {message.trigger === 'auto' ? 'Contexto compactado automaticamente' : 'Contexto compactado'}
+          {sizes}
+        </span>
+        {message.summary ? <ChevronDown size={13} className={open ? 'open' : ''} /> : null}
+      </button>
+      {open && message.summary ? <pre className="compact-marker-summary">{message.summary}</pre> : null}
+    </div>
+  )
+}
+
+/** Categoria da conversa. Só conversas antigas sem pasta continuam 'chat'. */
 export function conversationKind(c: Conversation): ConversationKind {
-  return c.kind ?? (c.folder ? 'dev' : 'chat')
+  return c.folder || c.kind === 'dev' ? 'dev' : 'chat'
 }
 
 /** Nome da pasta principal: o último segmento do caminho. */
@@ -625,6 +738,7 @@ export function folderKey(path: string): string {
 const NEW_CONVERSATION_TITLE = 'Nova conversa'
 const CHAT_TABS_KEY = 'osvacode.chatTabs'
 const DRAFT_AGENT_KEY = 'osvacode.chat.agent'
+const DRAFT_EFFORT_KEY = 'osvacode.chat.effort'
 
 function readChatTabs(): string[] {
   try {
@@ -692,10 +806,38 @@ function designReply(text: string, applied: boolean, problem: string): string {
 }
 
 /** Antes, Claude e Copilot abriam o terminal. Agora respondem no próprio chat. */
-function migrateCliTarget(conversation: Conversation): Conversation {
+type StoredConversation = Omit<Conversation, 'kind'> & {
+  kind?: ConversationKind | 'opencode'
+  opencodeSessionId?: string
+  opencodeModel?: unknown
+}
+
+function migrateCliTarget(stored: StoredConversation): Conversation {
+  // As conversas da antiga aba OpenCode (servidor) passam a falar com o CLI do OpenCode.
+  const { opencodeSessionId: _session, opencodeModel: _model, ...rest } = stored
+  const conversation: Conversation =
+    stored.kind === 'opencode'
+      ? { ...rest, kind: 'dev', cliAgent: stored.cliAgent ?? 'opencode' }
+      : { ...rest, kind: stored.kind }
   const legacy = conversation.cliTarget as TerminalTarget | undefined
   if (legacy !== 'claude' && legacy !== 'copilot') return conversation
   return { ...conversation, cliTarget: undefined, cliAgent: conversation.cliAgent ?? legacy }
+}
+
+function readDraftEffort(): string | null {
+  try {
+    return localStorage.getItem(DRAFT_EFFORT_KEY) || null
+  } catch {
+    return null
+  }
+}
+
+function readDraftModel(): string | null {
+  try {
+    return parseCliModel(localStorage.getItem(DRAFT_AGENT_KEY) ?? '')
+  } catch {
+    return null
+  }
 }
 
 function readDraftAgent(): CliAgentId | null {
@@ -718,7 +860,7 @@ function loadConversationsFor(userId: string): Conversation[] {
         localStorage.removeItem(LEGACY_STORAGE_KEY)
       }
     }
-    return data ? (JSON.parse(data) as Conversation[]).map(migrateCliTarget) : []
+    return data ? (JSON.parse(data) as StoredConversation[]).map(migrateCliTarget) : []
   } catch {
     return []
   }
@@ -746,6 +888,7 @@ export default function App(): JSX.Element {
   const [input, setInput] = useState('')
   const [busy, setBusy] = useState(false)
   const [settingsOpen, setSettingsOpen] = useState(false)
+  const [settingsTab, setSettingsTab] = useState<SettingsTab>('modelos')
   const [projectPanelOpen, setProjectPanelOpen] = useState(false)
   const [workbenchOpen, setWorkbenchOpen] = useState(false)
   const [workbenchTab, setWorkbenchTab] = useState<WorkbenchTab>('files')
@@ -756,6 +899,8 @@ export default function App(): JSX.Element {
   const [composerDestination, setComposerDestination] = useState<ComposerDestination>('model')
   // agente das próximas conversas; a conversa aberta guarda o seu
   const [draftAgent, setDraftAgent] = useState<CliAgentId | null>(readDraftAgent)
+  const [draftModel, setDraftModel] = useState<string | null>(readDraftModel)
+  const [draftEffort, setDraftEffort] = useState<string | null>(readDraftEffort)
   // terminal do agente no lugar do chat, para o login
   const [agentTerminal, setAgentTerminal] = useState<CliAgentId | null>(null)
   const [agentLogged, setAgentLogged] = useState<boolean | null>(null)
@@ -763,30 +908,14 @@ export default function App(): JSX.Element {
   const [runningTerminals, setRunningTerminals] = useState<string[]>([])
   const [fileChanges, setFileChanges] = useState<Record<string, FileChange[]>>({})
   const [commandRuns, setCommandRuns] = useState<Record<string, CommandRun[]>>({})
-  const [ocView, setOcView] = useState<OpenCodeView>('session')
-  const [ocOnline, setOcOnline] = useState(false)
-  const [ocStatus, setOcStatus] = useState('')
-  const [ocDiffs, setOcDiffs] = useState<Record<string, OpenCodeFileDiff[]>>({})
-  const [ocPerms, setOcPerms] = useState<Record<string, OpenCodePermission[]>>({})
-  const [ocShell, setOcShell] = useState<Record<string, OpenCodeShellRun[]>>({})
-  const [ocIntroDone, setOcIntroDone] = useState(() => {
-    try {
-      return localStorage.getItem('osvacode.opencode.ready') === '1'
-    } catch {
-      return false
-    }
-  })
-  const [ocModels, setOcModels] = useState<OpenCodeModel[]>([])
-  const [ocDefaultModel, setOcDefaultModel] = useState<OpenCodeModel | null>(null)
-  const [ocPreferredModel, setOcPreferredModel] = useState<OpenCodeModel | null>(null)
   const [tunnelUrl, setTunnelUrl] = useState<string | null>(null)
   const [tunnelBusy, setTunnelBusy] = useState(false)
   const [tunnelMessage, setTunnelMessage] = useState('')
   const [artifacts, setArtifacts] = useState<Record<string, Artifact[]>>({})
   const [activeArtifactId, setActiveArtifactId] = useState<string | null>(null)
-  // aba ativa do menu: 'chat' (conversa simples) ou 'dev' (com pasta de trabalho)
-  const [tab, setTab] = useState<ConversationKind>('chat')
-  const [section, setSection] = useState<'chats' | 'automations' | 'design' | 'plugins'>('chats')
+  const [section, setSection] = useState<'chats' | 'design' | 'plugins' | 'bots'>('chats')
+  /** Aba interna do menu Bots: conversa com os Bots ou automações. */
+  const [botsTab, setBotsTab] = useState<'chat' | 'automations'>('chat')
   const [designs, setDesigns] = useState<DesignDoc[]>([])
   const [designId, setDesignId] = useState<string | null>(null)
   const [designStatus, setDesignStatus] = useState('')
@@ -839,6 +968,13 @@ export default function App(): JSX.Element {
   // retomada automática após interrupção (ex.: o computador dormiu)
   const autoResumeCount = useRef(0)
   const retryRef = useRef<() => void>(() => {})
+  /** Pedidos de compactação em andamento: não notificam nem disparam outra compactação. */
+  const compactRequests = useRef(new Map<string, boolean>())
+  const compactRef = useRef<(conversationId: string, auto?: boolean) => void>(() => {})
+  const [compactingId, setCompactingId] = useState<string | null>(null)
+  const [autoCompact, setAutoCompact] = useState(readAutoCompact)
+  const autoCompactRef = useRef(autoCompact)
+  autoCompactRef.current = autoCompact
   const activeIdRef = useRef<string | null>(null)
   // conversa mostrando "retomando automaticamente…" (indicador transitório)
   const [resumingConv, setResumingConv] = useState<string | null>(null)
@@ -846,11 +982,10 @@ export default function App(): JSX.Element {
   const active = conversations.find((c) => c.id === activeId) ?? null
   const activeKind = active ? conversationKind(active) : null
   const workbenchKey = activeId ?? '__global__'
-  const terminalModeActive = tab !== 'opencode' && activeKind !== 'opencode' && composerDestination !== 'model'
-  // pronta para conversar: chat não precisa de pasta; dev precisa.
+  const terminalModeActive = composerDestination !== 'model'
+  // pronta para conversar: precisa de pasta (só conversas antigas de chat não têm).
   const activeReady = !!active && (activeKind === 'chat' || !!active.folder)
-  // No Chat, dá para escrever sem conversa aberta: o envio cria uma nova.
-  const composerEnabled = (tab === 'chat' && !active) || activeReady || terminalModeActive
+  const composerEnabled = activeReady || terminalModeActive
 
   // ---------- comandos de barra (/ação e /skill) ----------
   const [slashCommands, setSlashCommands] = useState<SlashCommand[]>([])
@@ -1055,200 +1190,6 @@ export default function App(): JSX.Element {
     })
   }, [])
 
-  function applyOpenCodeNotice(notice: OpenCodeNotice): void {
-    if (notice.type === 'status') {
-      setOcOnline(notice.online)
-      setOcStatus(notice.message)
-      return
-    }
-    if (notice.type === 'permission') {
-      setOcPerms((prev) => {
-        const list = prev[notice.request.sessionID] ?? []
-        if (list.some((item) => item.id === notice.request.id)) return prev
-        return { ...prev, [notice.request.sessionID]: [...list, notice.request] }
-      })
-      setConversations((prev) =>
-        prev.map((conversation) => {
-          if (conversation.opencodeSessionId !== notice.request.sessionID) return conversation
-          if (conversation.messages.some((item) => item.kind === 'tool' && item.permissionId === notice.request.id)) {
-            return conversation
-          }
-          return {
-            ...conversation,
-            updatedAt: Date.now(),
-            messages: [
-              ...conversation.messages,
-              {
-                kind: 'tool',
-                id: notice.request.id,
-                callId: notice.request.id,
-                toolName: notice.request.permission,
-                serverName: 'OpenCode',
-                explanation: notice.request.patterns.join('\n') || 'O OpenCode precisa da sua autorização.',
-                status: 'awaiting',
-                permissionId: notice.request.id
-              }
-            ]
-          }
-        })
-      )
-      return
-    }
-    if (notice.type === 'permission-cleared') {
-      setOcPerms((prev) => ({
-        ...prev,
-        [notice.sessionID]: (prev[notice.sessionID] ?? []).filter((item) => item.id !== notice.requestID)
-      }))
-      return
-    }
-    if (notice.type === 'diff') {
-      setOcDiffs((prev) => ({ ...prev, [notice.sessionID]: notice.files }))
-      return
-    }
-    if (notice.type === 'shell') {
-      setOcShell((prev) => {
-        const list = prev[notice.sessionID] ?? []
-        const existing = list.some((item) => item.callID === notice.callID)
-        const next = existing
-          ? list.map((item) =>
-              item.callID === notice.callID
-                ? {
-                    ...item,
-                    command: notice.command || item.command,
-                    output: notice.done ? notice.output : item.output,
-                    done: notice.done
-                  }
-                : item
-            )
-          : [...list, { callID: notice.callID, command: notice.command, output: notice.output, done: notice.done }]
-        return { ...prev, [notice.sessionID]: next.slice(-20) }
-      })
-      return
-    }
-    if (notice.type === 'usage') {
-      setConversations((prev) =>
-        prev.map((conversation) => {
-          if (conversation.opencodeSessionId !== notice.sessionID) return conversation
-          return {
-            ...conversation,
-            usage: {
-              promptTokens: notice.input,
-              completionTokens: notice.output,
-              totalTokens: notice.input + notice.output,
-              contextTokens: conversation.usage?.contextTokens ?? null,
-              generatedTokens: (conversation.usage?.generatedTokens ?? 0) + notice.output
-            }
-          }
-        })
-      )
-      return
-    }
-    if (notice.type === 'busy') {
-      const match = conversationsRef.current.find((item) => item.opencodeSessionId === notice.sessionID)
-      if (match) {
-        generatingConversation.current = match.id
-        setBusy(true)
-      }
-    }
-    if (notice.type === 'idle' || notice.type === 'error') {
-      const match = conversationsRef.current.find((item) => item.opencodeSessionId === notice.sessionID)
-      if (match && generatingConversation.current === match.id) {
-        generatingConversation.current = null
-        setBusy(false)
-      }
-      if (notice.type === 'idle') {
-        void window.api.opencodeDiff(notice.sessionID).then(
-          (files) => setOcDiffs((prev) => ({ ...prev, [notice.sessionID]: files })),
-          () => undefined
-        )
-      }
-    }
-    setConversations((prev) =>
-      prev.map((conversation) => {
-        if (!notice.sessionID || conversation.opencodeSessionId !== notice.sessionID) return conversation
-        const messages = [...conversation.messages]
-        if (notice.type === 'text-delta') {
-          const last = messages[messages.length - 1]
-          if (last?.kind === 'assistant' && last.streaming) {
-            messages[messages.length - 1] = { ...last, content: last.content + notice.delta }
-          } else {
-            messages.push({ kind: 'assistant', id: crypto.randomUUID(), content: notice.delta, streaming: true })
-          }
-        } else if (notice.type === 'text-ended') {
-          const last = messages[messages.length - 1]
-          if (last?.kind === 'assistant' && last.streaming) {
-            messages[messages.length - 1] = { ...last, content: notice.text || last.content, streaming: false }
-          }
-        } else if (notice.type === 'tool' && notice.state === 'start') {
-          messages.push({
-            kind: 'tool',
-            id: notice.callID,
-            callId: notice.callID,
-            toolName: notice.name,
-            serverName: 'OpenCode',
-            explanation: notice.name,
-            status: 'running'
-          })
-        } else if (notice.type === 'tool') {
-          const index = messages.findIndex((item) => item.kind === 'tool' && item.callId === notice.callID)
-          const current = messages[index]
-          if (current?.kind === 'tool') {
-            messages[index] = {
-              ...current,
-              status: notice.state === 'ok' ? 'ok' : 'error',
-              summary: notice.detail.slice(0, 400)
-            }
-          }
-        } else if (notice.type === 'error') {
-          const last = messages[messages.length - 1]
-          if (last?.kind === 'assistant' && last.streaming) messages[messages.length - 1] = { ...last, streaming: false }
-          messages.push({ kind: 'error', id: crypto.randomUUID(), content: notice.message })
-        } else if (notice.type === 'idle') {
-          const last = messages[messages.length - 1]
-          if (last?.kind === 'assistant' && last.streaming) messages[messages.length - 1] = { ...last, streaming: false }
-        }
-        return { ...conversation, messages, updatedAt: Date.now() }
-      })
-    )
-  }
-
-  useEffect(() => {
-    void window.api.opencodeStatus().then((status) => {
-      setOcOnline(status.online)
-      setOcStatus(status.message)
-    })
-    return window.api.onOpenCode(applyOpenCodeNotice)
-  }, [])
-
-  useEffect(() => {
-    if (tab !== 'opencode') return
-    let cancelled = false
-    void window.api.opencodeModels().then(
-      (result) => {
-        if (cancelled) return
-        setOcModels(result.models)
-        setOcDefaultModel(result.defaultModel)
-        setOcPreferredModel((current) => current ?? result.defaultModel)
-        if (result.models.length > 0) {
-          try {
-            localStorage.setItem('osvacode.opencode.ready', '1')
-          } catch {
-            // a introdução volta na próxima abertura
-          }
-          setOcIntroDone(true)
-        }
-      },
-      (err: unknown) => {
-        if (cancelled) return
-        setOcModels([])
-        setOcStatus(err instanceof Error ? err.message : String(err))
-      }
-    )
-    return () => {
-      cancelled = true
-    }
-  }, [tab, ocOnline])
-
   // carrega as conversas do usuário logado (e busca as remotas dele)
   useEffect(() => {
     if (!session) return
@@ -1355,7 +1296,35 @@ export default function App(): JSX.Element {
   }
 
   useEffect(() => {
-    const unsubscribe = window.api.onChatEvent(({ requestId, event }) => {
+    const handle = ({ requestId, event }: { requestId: string; event: StreamEvent }): void => {
+      // agente do bloco Multiagentes: ganha uma aba própria, que recebe tudo o que ele faz
+      if (event.type === 'subsession-start') {
+        const parent = conversationsRef.current.find((c) => c.id === chatTargets.current.get(requestId))
+        if (!parent) return
+        const id = crypto.randomUUID()
+        const created: Conversation = {
+          id,
+          title: event.title,
+          autoTitle: false,
+          messages: [{ kind: 'user', id: crypto.randomUUID(), content: event.task }],
+          updatedAt: Date.now(),
+          kind: 'dev',
+          folder: parent.folder,
+          ...(event.cliAgent ? { cliAgent: event.cliAgent } : {}),
+          ...(event.cliAgent && event.cliModel ? { cliModel: event.cliModel } : {})
+        }
+        const nextConversations = [created, ...conversationsRef.current]
+        conversationsRef.current = nextConversations
+        setConversations(nextConversations)
+        setOpenTabIds((prev) => (prev.includes(id) ? prev : [...prev, id]))
+        chatTargets.current.set(`${requestId}:${event.subId}`, id)
+        return
+      }
+      if (event.type === 'subsession') {
+        handle({ requestId: `${requestId}:${event.subId}`, event: event.event })
+        return
+      }
+
       const simplifyTarget = simplifyTargets.current.get(requestId)
       if (simplifyTarget) {
         patchConversation(
@@ -1444,9 +1413,48 @@ export default function App(): JSX.Element {
                 promptTokens: event.usage.promptTokens,
                 completionTokens: event.usage.completionTokens,
                 totalTokens: event.usage.totalTokens,
-                contextTokens: event.usage.contextTokens,
-                generatedTokens: (previous?.generatedTokens ?? 0) + event.usage.completionTokens
+                contextTokens: event.usage.contextTokens ?? previous?.contextTokens ?? null,
+                generatedTokens: (previous?.generatedTokens ?? 0) + event.usage.completionTokens,
+                ...(event.usage.estimated ? { estimated: true } : {})
               }
+            }
+          })
+        )
+        return
+      }
+
+      if (event.type === 'compacted') {
+        const marker: UiMessage = {
+          kind: 'compact',
+          id: crypto.randomUUID(),
+          summary: event.summary,
+          trigger: compactRequests.current.get(requestId) ? 'auto' : event.trigger,
+          preTokens: event.preTokens,
+          postTokens: event.postTokens
+        }
+        setConversations((prev) =>
+          prev.map((conversation) => {
+            if (conversation.id !== conversationId) return conversation
+            const messages = [
+              ...conversation.messages.map((m) =>
+                m.kind === 'assistant' && m.streaming ? { ...m, streaming: false } : m
+              ),
+              marker
+            ]
+            // Compactação do próprio CLI mantém a sessão dele; as outras recomeçam do resumo.
+            const kept = event.native && conversation.cliAgent ? conversation.cliSessions?.[conversation.cliAgent] : undefined
+            const cliSessions =
+              kept && conversation.cliAgent
+                ? { [conversation.cliAgent]: { sessionId: kept.sessionId, seen: toChatMessages(messages).length } }
+                : undefined
+            const previous = conversation.usage
+            return {
+              ...conversation,
+              messages,
+              cliSessions,
+              usage: previous
+                ? { ...previous, promptTokens: event.postTokens ?? 0, estimated: event.native ? previous.estimated : true }
+                : previous
             }
           })
         )
@@ -1634,7 +1642,18 @@ export default function App(): JSX.Element {
           generatingConversation.current = null
           setBusy(false)
         }
-        if (event.type === 'done') {
+        const wasCompact = compactRequests.current.has(requestId)
+        compactRequests.current.delete(requestId)
+        if (wasCompact) setCompactingId((current) => (current === conversationId ? null : current))
+        if (event.type === 'done' && !wasCompact) {
+          // contexto quase cheio: compacta sozinho antes da próxima mensagem
+          setTimeout(() => {
+            const done = conversationsRef.current.find((item) => item.id === conversationId)
+            const ratio = contextRatio(done?.usage)
+            if (autoCompactRef.current && ratio != null && ratio >= AUTO_COMPACT_RATIO) compactRef.current(conversationId, true)
+          }, 300)
+        }
+        if (event.type === 'done' && !wasCompact) {
           if (conversationId !== activeIdRef.current && typeof Notification !== 'undefined') {
             const title = conversationsRef.current.find((item) => item.id === conversationId)?.title
             if (title) {
@@ -1676,7 +1695,8 @@ export default function App(): JSX.Element {
           }
         }
       }
-    })
+    }
+    const unsubscribe = window.api.onChatEvent(handle)
     return unsubscribe
   }, [patchConversation, pushToOwui])
 
@@ -1684,10 +1704,6 @@ export default function App(): JSX.Element {
     scrollRef.current?.scrollTo({ top: scrollRef.current.scrollHeight })
   }, [conversations, activeId])
 
-  // Chat sem conversa aberta: o campo já fica pronto para digitar.
-  useEffect(() => {
-    if (session && tab === 'chat' && !activeId && !terminalModeActive) composerRef.current?.focus()
-  }, [session, tab, activeId, terminalModeActive])
 
   const addAttachment = useCallback(async (kind: 'image' | 'file' | 'folder') => {
     setAddOpen(false)
@@ -1748,15 +1764,13 @@ export default function App(): JSX.Element {
         setConversations(nextConversations)
       } else {
         targetConversationId = crypto.randomUUID()
-        const convKind: ConversationKind =
-          tab === 'dev' || (currentActive && conversationKind(currentActive) === 'dev') ? 'dev' : 'chat'
         const created: Conversation = {
           id: targetConversationId,
           title: titleFromContext(rawText),
           autoTitle: false,
           messages: [],
           updatedAt: Date.now(),
-          kind: convKind,
+          kind: 'dev',
           ...(folder ? { folder } : {}),
           cliTarget: target
         }
@@ -1778,12 +1792,12 @@ export default function App(): JSX.Element {
         ...(adoptSessionId ? { adoptSessionId } : {})
       })
     },
-    [tab, workbenchOpen, workbenchTab]
+    [workbenchOpen, workbenchTab]
   )
 
   const send = useCallback(async () => {
     const baseText = input.trim()
-    if (tab !== 'opencode' && activeKind !== 'opencode' && composerDestination !== 'model') {
+    if (composerDestination !== 'model') {
       if (!baseText) return
       const rawText = input.trimEnd()
       setInput('')
@@ -1791,9 +1805,8 @@ export default function App(): JSX.Element {
       return
     }
     if ((!baseText && attachments.length === 0) || busy) return
-    // Sem conversa aberta, o Chat cria uma na hora. DevMode ainda pede pasta.
-    if (!active && tab !== 'chat') return
-    if (active && conversationKind(active) !== 'chat' && !active.folder) return
+    // Toda conversa nova pede uma pasta; só as antigas de chat vivem sem ela.
+    if (!active || !activeReady) return
 
     setBusy(true)
     autoResumeCount.current = 0 // nova mensagem: reinicia o ciclo de retomada automática
@@ -1816,79 +1829,28 @@ export default function App(): JSX.Element {
       ...(images.length > 0 ? { images } : {})
     }
     const titleSource = baseText || attachments.map((file) => file.name).join(', ')
-    const conversationId = active?.id ?? crypto.randomUUID()
-    const priorMessages = active?.messages ?? []
-    const folder = active?.folder
-    const teamId = active?.teamId
+    const conversationId = active.id
+    const priorMessages = active.messages
+    const folder = active.folder
+    const teamId = active.teamId
 
-    const nextConversations = (() => {
-      const existing = conversationsRef.current.find((c) => c.id === conversationId)
-      if (!existing) {
-        return [
-          {
-            id: conversationId,
-            title: titleFromContext(titleSource),
-            autoTitle: false,
-            messages: [userMessage],
-            updatedAt: Date.now(),
-            kind: 'chat' as const,
-            ...(draftAgent ? { cliAgent: draftAgent } : {})
-          },
-          ...conversationsRef.current
-        ]
+    const nextConversations = conversationsRef.current.map((c) => {
+      if (c.id !== conversationId) return c
+      return {
+        ...c,
+        title: c.autoTitle ? titleFromContext(titleSource) : c.title,
+        autoTitle: c.autoTitle ? false : c.autoTitle,
+        messages: [...c.messages, userMessage],
+        updatedAt: Date.now()
       }
-      return conversationsRef.current.map((c) => {
-        if (c.id !== conversationId) return c
-        return {
-          ...c,
-          title: c.autoTitle ? titleFromContext(titleSource) : c.title,
-          autoTitle: c.autoTitle ? false : c.autoTitle,
-          messages: [...c.messages, userMessage],
-          updatedAt: Date.now()
-        }
-      })
-    })()
+    })
     conversationsRef.current = nextConversations
     setConversations(nextConversations)
-    if (!active) setActiveId(conversationId)
 
     setInput('')
     setAttachments([])
 
     const sent = nextConversations.find((item) => item.id === conversationId)
-    if (sent && conversationKind(sent) === 'opencode' && sent.folder) {
-      const directory = sent.folder
-      const title = sent.title
-      generatingConversation.current = conversationId
-      void window.api
-        .opencodeEnsure({
-          sessionID: sent.opencodeSessionId ?? null,
-          directory,
-          title,
-          model: sent.opencodeModel ?? ocPreferredModel ?? ocDefaultModel
-        })
-        .then(async (ensured) => {
-          const stored = conversationsRef.current.map((item) =>
-            item.id === conversationId ? { ...item, opencodeSessionId: ensured.sessionID } : item
-          )
-          conversationsRef.current = stored
-          setConversations(stored)
-          await window.api.opencodePrompt(ensured.sessionID, fullText)
-        })
-        .catch((err: unknown) => {
-          if (generatingConversation.current === conversationId) {
-            generatingConversation.current = null
-            setBusy(false)
-          }
-          const message = err instanceof Error ? err.message : String(err)
-          patchConversation(conversationId, (messages) => [
-            ...messages,
-            { kind: 'error', id: crypto.randomUUID(), content: message }
-          ])
-        })
-      return
-    }
-
     const history = toChatMessages([...priorMessages, userMessage])
     const flowId = settingsRef.current?.activeFlowId || undefined
 
@@ -1902,9 +1864,11 @@ export default function App(): JSX.Element {
       teamId: flowId || sent?.cliAgent ? null : teamId,
       flowId: sent?.cliAgent ? undefined : flowId,
       cliAgent: sent?.cliAgent,
+      cliModel: sent?.cliAgent ? sent.cliModel : null,
+      cliEffort: normalizeCliEffort(sent?.cliAgent, sent?.cliEffort),
       cliSession: sent?.cliAgent ? sent.cliSessions?.[sent.cliAgent] : null
     })
-  }, [input, busy, active, activeKind, attachments, mode, tab, patchConversation, ocPreferredModel, ocDefaultModel, composerDestination, sendToTerminal, draftAgent])
+  }, [input, busy, active, activeReady, attachments, mode, composerDestination, sendToTerminal])
 
   const toggleRecording = useCallback(() => {
     if (!recognitionRef.current) {
@@ -1926,18 +1890,12 @@ export default function App(): JSX.Element {
   }, [isRecording])
 
   const stop = useCallback(() => {
-    const current = conversationsRef.current.find((item) => item.id === generatingConversation.current)
-    if (current && conversationKind(current) === 'opencode' && current.opencodeSessionId) {
-      void window.api.opencodeInterrupt(current.opencodeSessionId)
-      return
-    }
     if (chatRequestId.current) void window.api.abort(chatRequestId.current)
   }, [])
 
   /** Reenvia a conversa a partir da última mensagem do usuário, descartando erros. */
   const retry = useCallback(() => {
     if (!active || busy) return
-    if (conversationKind(active) === 'opencode') return
     if (conversationKind(active) === 'dev' && !active.folder) return
     const kinds = active.messages.map((m) => m.kind)
     const lastUserIdx = kinds.lastIndexOf('user')
@@ -1960,9 +1918,48 @@ export default function App(): JSX.Element {
       teamId: flowId || active.cliAgent ? null : active.teamId,
       flowId: active.cliAgent ? undefined : flowId,
       cliAgent: active.cliAgent,
+      cliModel: active.cliAgent ? active.cliModel : null,
+      cliEffort: normalizeCliEffort(active.cliAgent, active.cliEffort),
       cliSession: active.cliAgent ? active.cliSessions?.[active.cliAgent] : null
     })
   }, [active, busy, patchConversation, mode])
+
+  /** Resume o contexto da conversa: o Claude usa o /compact dele; os outros escrevem um resumo. */
+  const compactConversation = useCallback(
+    (conversationId: string, auto = false) => {
+      const conversation = conversationsRef.current.find((item) => item.id === conversationId)
+      if (!conversation || chatRequestId.current) return
+      const history = toChatMessages(conversation.messages)
+      if (history.length < 2) return
+      setBusy(true)
+      setCompactingId(conversationId)
+      const requestId = crypto.randomUUID()
+      chatRequestId.current = requestId
+      chatTargets.current.set(requestId, conversationId)
+      compactRequests.current.set(requestId, auto)
+      generatingConversation.current = conversationId
+      void window.api.sendChat(requestId, history, {
+        folder: conversation.folder,
+        mode: 'propose',
+        cliAgent: conversation.cliAgent,
+        cliModel: conversation.cliAgent ? conversation.cliModel : null,
+        cliEffort: normalizeCliEffort(conversation.cliAgent, conversation.cliEffort),
+        cliSession: conversation.cliAgent ? conversation.cliSessions?.[conversation.cliAgent] : null,
+        compact: true
+      })
+    },
+    []
+  )
+  compactRef.current = compactConversation
+
+  const toggleAutoCompact = useCallback((on: boolean) => {
+    setAutoCompact(on)
+    try {
+      localStorage.setItem(AUTO_COMPACT_KEY, on ? 'on' : 'off')
+    } catch {
+      // sem localStorage a escolha vale só nesta janela
+    }
+  }, [])
 
   // mantém refs atualizadas para uso dentro do handler de eventos (evita closures velhas)
   useEffect(() => {
@@ -1971,29 +1968,8 @@ export default function App(): JSX.Element {
   }, [retry, activeId])
 
   const respondPermission = useCallback((permissionId: string, decision: Parameters<typeof window.api.respondPermission>[1]) => {
-    const conversation = conversationsRef.current.find((item) =>
-      item.messages.some((message) => message.kind === 'tool' && message.permissionId === permissionId)
-    )
-    if (conversation && conversationKind(conversation) === 'opencode' && conversation.opencodeSessionId) {
-      const reply = decision === 'allow' ? 'once' : decision === 'allow-always' ? 'always' : 'reject'
-      const sessionID = conversation.opencodeSessionId
-      void window.api.opencodePermission(sessionID, permissionId, reply).then(() => {
-        setOcPerms((prev) => ({
-          ...prev,
-          [sessionID]: (prev[sessionID] ?? []).filter((item) => item.id !== permissionId)
-        }))
-        patchConversation(conversation.id, (messages) =>
-          messages.map((message) =>
-            message.kind === 'tool' && message.permissionId === permissionId
-              ? { ...message, status: decision === 'deny' ? 'denied' : 'ok' }
-              : message
-          )
-        )
-      })
-      return
-    }
     void window.api.respondPermission(permissionId, decision)
-  }, [patchConversation])
+  }, [])
 
   const simplify = useCallback(
     (messageId: string, content: string) => {
@@ -2015,9 +1991,8 @@ export default function App(): JSX.Element {
     [activeId, patchConversation]
   )
 
-  const createConversation = useCallback((kind: ConversationKind, folder: string | null) => {
+  const createConversation = useCallback((folder: string) => {
     const id = crypto.randomUUID()
-    const model = kind === 'opencode' ? (ocPreferredModel ?? ocDefaultModel) : null
     setConversations((prev) => [
       {
         id,
@@ -2025,34 +2000,30 @@ export default function App(): JSX.Element {
         autoTitle: true,
         messages: [],
         updatedAt: Date.now(),
-        kind,
-        ...(folder ? { folder } : {}),
-        ...(model ? { opencodeModel: model } : {}),
-        ...(kind !== 'opencode' && draftAgent ? { cliAgent: draftAgent } : {})
+        kind: 'dev',
+        folder,
+        ...(draftAgent ? { cliAgent: draftAgent } : {}),
+        ...(draftAgent && draftModel ? { cliModel: draftModel } : {}),
+        ...(draftAgent && normalizeCliEffort(draftAgent, draftEffort) ? { cliEffort: draftEffort ?? undefined } : {})
       },
       ...prev
     ])
     setActiveId(id)
-  }, [ocPreferredModel, ocDefaultModel, draftAgent])
+    setOpenTabIds((prev) => (prev.includes(id) ? prev : [...prev, id]))
+  }, [draftAgent, draftModel, draftEffort])
 
-  // Nova conversa: no DevMode a pasta é o contexto (e o grupo); no Chat cria na hora.
-  // O título sai da primeira mensagem, sem pedir um nome.
+  // Nova conversa: a pasta é o contexto (e o grupo). O título sai da primeira mensagem.
   const startNewConversation = useCallback(async () => {
-    if (tab === 'dev' || tab === 'opencode') {
-      const picked = await window.api.pickFolder()
-      if (!picked) return
-      createConversation(tab, folderKey(picked))
-      return
-    }
-    createConversation('chat', null)
-  }, [tab, createConversation])
+    const picked = await window.api.pickFolder()
+    if (!picked) return
+    createConversation(folderKey(picked))
+  }, [createConversation])
 
   const selectConversation = useCallback(
     (id: string, bindCurrentCli: boolean) => {
       const chosen = conversationsRef.current.find((c) => c.id === id)
       setActiveId(id)
       setAgentTerminal(null)
-      if (chosen) setTab(conversationKind(chosen))
       setSection('chats')
       setOpenTabIds((prev) => (prev.includes(id) ? prev : [...prev, id]))
       // só uma conversa vazia pode passar a pertencer ao Shell aberto
@@ -2103,7 +2074,6 @@ export default function App(): JSX.Element {
       }
       const cliTarget = agent === 'same' ? source?.cliTarget : agent === 'shell' ? agent : undefined
       const cliAgent = agent === 'same' ? source?.cliAgent : agent === 'shell' ? undefined : agent
-      const kind = source && conversationKind(source) !== 'opencode' ? conversationKind(source) : 'dev'
       const agentName =
         cliAgent ? CLI_AGENT_LABEL[cliAgent] : cliTarget === 'shell' ? 'Shell' : 'Modelo'
       const slug = path.split(/[/\\]/).pop() || 'worktree'
@@ -2113,17 +2083,18 @@ export default function App(): JSX.Element {
         autoTitle: true,
         messages: [],
         updatedAt: Date.now(),
-        kind,
+        kind: 'dev',
         folder: folderKey(path),
         ...(cliTarget ? { cliTarget } : {}),
-        ...(cliAgent ? { cliAgent } : {})
+        ...(cliAgent ? { cliAgent } : {}),
+        ...(cliAgent && agent === 'same' && source?.cliModel ? { cliModel: source.cliModel } : {}),
+        ...(cliAgent && agent === 'same' && source?.cliEffort ? { cliEffort: source.cliEffort } : {})
       }
       const nextConversations = [createdConversation, ...conversationsRef.current]
       conversationsRef.current = nextConversations
       setConversations(nextConversations)
       setOpenTabIds((prev) => (prev.includes(id) ? prev : [...prev, id]))
       setActiveId(id)
-      setTab(kind)
       setSection('chats')
       if (cliTarget) {
         setTerminalTarget(cliTarget)
@@ -2149,14 +2120,6 @@ export default function App(): JSX.Element {
     },
     [activeId, openTabIds, selectConversation]
   )
-
-  // Trocar de aba: deseleciona a conversa (a lista passa a ser a da aba).
-  const changeTab = useCallback((next: ConversationKind) => {
-    setTab(next)
-    setActiveId(null)
-    setAgentTerminal(null)
-    setComposerDestination('model')
-  }, [])
 
   const changeActiveFolder = useCallback(async () => {
     if (!activeId) return
@@ -2313,10 +2276,7 @@ export default function App(): JSX.Element {
       const text = context ? `${automation.prompt.trim()}\n\n${context}` : automation.prompt.trim()
       const background = Boolean(scheduleTriggerId && !context)
       const userMessage: UiMessage = { kind: 'user', id: crypto.randomUUID(), content: text }
-      if (!background) {
-        setTab(automation.kind)
-        setSection('chats')
-      }
+      if (!background) setSection('chats')
       setConversations((prev) => [
         {
           id,
@@ -2410,37 +2370,22 @@ export default function App(): JSX.Element {
     if (!busy) drainHooks()
   }, [busy, drainHooks])
 
-  const chooseOpenCodeModel = useCallback(
-    (value: string) => {
-      const model = ocModels.find((item) => openCodeModelKey(item) === value)
-      if (!model) return
-      setOcPreferredModel(model)
-      if (!active || conversationKind(active) !== 'opencode') return
-      setConversations((prev) =>
-        prev.map((item) => (item.id === active.id ? { ...item, opencodeModel: model } : item))
-      )
-      if (!active.opencodeSessionId) return
-      void window.api.opencodeUseModel(active.opencodeSessionId, model).catch((err: unknown) => {
-        setOcStatus(err instanceof Error ? err.message : String(err))
-      })
-    },
-    [ocModels, active]
-  )
-
   const changeProvider = useCallback(
     (value: string) => {
       if (!settings) return
       const agent = parseCliChoice(value)
+      const model = parseCliModel(value)
       const current = conversationsRef.current.find((c) => c.id === activeIdRef.current)
-      if (current && conversationKind(current) !== 'opencode') {
+      if (current) {
         const updated = conversationsRef.current.map((c) =>
-          c.id === current.id ? { ...c, cliAgent: agent ?? undefined } : c
+          c.id === current.id ? { ...c, cliAgent: agent ?? undefined, cliModel: (agent && model) || undefined } : c
         )
         conversationsRef.current = updated
         setConversations(updated)
       }
       setDraftAgent(agent)
-      if (agent) localStorage.setItem(DRAFT_AGENT_KEY, `${CLI_PREFIX}${agent}`)
+      setDraftModel(agent ? model : null)
+      if (agent) localStorage.setItem(DRAFT_AGENT_KEY, cliChoiceValue(agent, model))
       else localStorage.removeItem(DRAFT_AGENT_KEY)
       if (agent) return
       const choice = parseModelChoice(value)
@@ -2456,39 +2401,48 @@ export default function App(): JSX.Element {
   )
 
   const activeAgent: CliAgentId | null = active ? (active.cliAgent ?? null) : draftAgent
+  const storedCliModel = activeAgent ? (active ? (active.cliModel ?? null) : draftModel) : null
+  // escolhas antigas guardavam só o apelido ('opus'): mostra a versão correspondente
+  const activeCliModel: string | null =
+    activeAgent && storedCliModel ? parseCliModel(cliChoiceValue(activeAgent, storedCliModel)) : null
+  const effortOptions = activeAgent ? (CLI_AGENT_EFFORTS[activeAgent] ?? []) : []
+  const activeCliEffort = normalizeCliEffort(activeAgent, active ? active.cliEffort : draftEffort)
+  const changeEffort = (effort: string): void => {
+    const value = effort || undefined
+    if (active) {
+      const updated = conversationsRef.current.map((c) => (c.id === active.id ? { ...c, cliEffort: value } : c))
+      conversationsRef.current = updated
+      setConversations(updated)
+    }
+    setDraftEffort(value ?? null)
+    if (value) localStorage.setItem(DRAFT_EFFORT_KEY, value)
+    else localStorage.removeItem(DRAFT_EFFORT_KEY)
+  }
   const modelValue = activeAgent
-    ? `${CLI_PREFIX}${activeAgent}`
+    ? cliChoiceValue(activeAgent, activeCliModel)
     : modelChoiceValue(settings?.activeProviderId ?? null, settings?.activeFlowId)
-  const agentStage = tab !== 'opencode' && activeKind !== 'opencode' ? agentTerminal : null
+  const agentStage = agentTerminal
   const exitAgentTerminal = (): void => {
     // com o login feito, o chat já abre falando com esse agente
     if (agentTerminal && agentLogged) changeProvider(`${CLI_PREFIX}${agentTerminal}`)
     setAgentTerminal(null)
   }
   const answererName = activeAgent
-    ? CLI_AGENT_LABEL[activeAgent]
+    ? cliAgentLabel(activeAgent, activeCliModel)
     : (settings?.providers.find((p) => p.id === settings.activeProviderId)?.name ?? 'seu modelo')
   const activeProvider = settings?.providers.find((p) => p.id === settings.activeProviderId)
   const activeFlow = settings?.activeFlowId
     ? ((settings.flows ?? []).find((item) => item.id === settings.activeFlowId) ?? null)
     : null
   const modelMenuLabel = activeAgent
-    ? CLI_AGENT_LABEL[activeAgent]
+    ? cliAgentLabel(activeAgent, activeCliModel)
     : activeFlow
-    ? activeFlow.name.trim() || 'Fluxo sem nome'
+    ? activeFlow.name.trim() || 'Orquestração sem nome'
     : activeProvider?.name || 'Modelo'
-  const openCodeModel =
-    (activeKind === 'opencode' ? active?.opencodeModel : null) ??
-    (tab === 'opencode' ? (ocPreferredModel ?? ocDefaultModel) : null)
-  const openCodeModelOptions =
-    openCodeModel && !ocModels.some((item) => openCodeModelKey(item) === openCodeModelKey(openCodeModel))
-      ? [openCodeModel, ...ocModels]
-      : ocModels
   const activeTeam = settings?.teams?.find((t) => t.id === active?.teamId) ?? null
   const messages = active?.messages ?? []
 
-  const documentsOpen =
-    section === 'chats' && workbenchOpen && tab !== 'opencode' && activeKind !== 'opencode'
+  const documentsOpen = section === 'chats' && workbenchOpen
 
   const startDocsResize = (event: ReactPointerEvent<HTMLDivElement>): void => {
     event.preventDefault()
@@ -2548,8 +2502,6 @@ export default function App(): JSX.Element {
           activeId={activeId}
           generatingId={busy ? generatingConversation.current : null}
           runningTerminals={runningTerminals}
-          tab={tab}
-          onTabChange={changeTab}
           remoteChats={remoteChats}
           onImportRemote={(remote) => void importRemoteChat(remote)}
           onSelect={(id) => selectConversation(id, true)}
@@ -2562,6 +2514,7 @@ export default function App(): JSX.Element {
           onDelete={deleteConversation}
           onChangeProvider={changeProvider}
           cliAgent={activeAgent}
+          cliModel={activeCliModel}
           agents={cliUsage}
           onOpenSettings={() => setSettingsOpen(true)}
           section={section}
@@ -2585,7 +2538,37 @@ export default function App(): JSX.Element {
           />
         )}
         <div className="chat-column">
-        {section === 'plugins' && settings ? (
+        {section === 'bots' && settings && (
+          <nav className="bots-inner-tabs auto-tabs" role="tablist">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={botsTab === 'chat'}
+              className={botsTab === 'chat' ? 'active' : ''}
+              onClick={() => setBotsTab('chat')}
+            >
+              <Bot size={14} /> Bots
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={botsTab === 'automations'}
+              className={botsTab === 'automations' ? 'active' : ''}
+              onClick={() => setBotsTab('automations')}
+            >
+              <Clock size={14} /> Automatização
+            </button>
+          </nav>
+        )}
+        {section === 'bots' && botsTab === 'chat' && settings ? (
+          <BotsPanel
+            config={settings.bots}
+            onOpenSettings={() => {
+              setSettingsTab('bots')
+              setSettingsOpen(true)
+            }}
+          />
+        ) : section === 'plugins' && settings ? (
           <PluginsPanel
             config={settings.plugins ?? { serverUrl: '', installed: [] }}
             onSaveConfig={(plugins) => persistSettings({ ...settings, plugins })}
@@ -2630,7 +2613,7 @@ export default function App(): JSX.Element {
             }}
             onStop={stop}
           />
-        ) : section === 'automations' && settings ? (
+        ) : section === 'bots' && botsTab === 'automations' && settings ? (
           <AutomationsPanel
             automations={settings.automations ?? []}
             providers={settings.providers}
@@ -2675,7 +2658,6 @@ export default function App(): JSX.Element {
         ) : active && (
           <div className="chat-header">
             <div className="chat-header-side">
-              {activeKind !== 'opencode' && (
                 <button
                   className={`folder-chip ${workbenchOpen ? 'active' : ''}`}
                   title="Alterações, artefatos e navegador"
@@ -2695,7 +2677,6 @@ export default function App(): JSX.Element {
                     )}
                   </span>
                 </button>
-              )}
             </div>
             <div className="chat-tabstrip" role="tablist">
               <div className="chat-tabs">
@@ -2762,12 +2743,12 @@ export default function App(): JSX.Element {
               </div>
             </div>
             <div className="chat-header-actions">
-              {activeKind !== 'opencode' && !activeAgent && activeFlow && (
-                <span className="team-path" title="O fluxo escolhido na lista de modelos">
-                  Fluxo · {activeFlow.name.trim() || 'Fluxo sem nome'}
+              {!activeAgent && activeFlow && (
+                <span className="team-path" title="A orquestração escolhida na lista de modelos">
+                  Orquestração · {activeFlow.name.trim() || 'Orquestração sem nome'}
                 </span>
               )}
-              {activeKind !== 'opencode' && !activeAgent && !activeFlow && (settings?.teams?.length ?? 0) > 0 && (
+              {!activeAgent && !activeFlow && (settings?.teams?.length ?? 0) > 0 && (
                 <label className="team-select">
                   Equipe
                   <select
@@ -2783,7 +2764,7 @@ export default function App(): JSX.Element {
                   </select>
                 </label>
               )}
-              {activeKind !== 'opencode' && !activeAgent && !activeFlow && activeTeam && activeTeam.steps.length > 0 && (
+              {!activeAgent && !activeFlow && activeTeam && activeTeam.steps.length > 0 && (
                 <span className="team-path" title="Ordem dos modelos nesta tarefa">
                   {activeTeam.steps.map((step, index) => {
                     const provider = settings?.providers.find((p) => p.id === step.providerId)
@@ -2841,7 +2822,7 @@ export default function App(): JSX.Element {
               login
             />
           </div>
-        ) : tab !== 'opencode' && activeKind !== 'opencode' && composerDestination !== 'model' ? (
+        ) : composerDestination !== 'model' ? (
           <div className="chat-terminal-stage">
             <IntegratedTerminal
               conversationKey={workbenchKey}
@@ -2861,43 +2842,11 @@ export default function App(): JSX.Element {
           </div>
         ) : (
         <div className="chat" ref={scrollRef}>
-          {activeKind === 'opencode' && (
-            <OpenCodeSections
-              view={ocView}
-              onView={setOcView}
-              online={ocOnline}
-              message={ocStatus}
-              diffCount={active?.opencodeSessionId ? (ocDiffs[active.opencodeSessionId]?.length ?? 0) : 0}
-              permissionCount={active?.opencodeSessionId ? (ocPerms[active.opencodeSessionId]?.length ?? 0) : 0}
-              shellCount={active?.opencodeSessionId ? (ocShell[active.opencodeSessionId]?.length ?? 0) : 0}
-            />
-          )}
-          {activeKind === 'opencode' && ocView !== 'session' ? (
-            <OpenCodePane
-              view={ocView}
-              files={active?.opencodeSessionId ? (ocDiffs[active.opencodeSessionId] ?? []) : []}
-              permissions={active?.opencodeSessionId ? (ocPerms[active.opencodeSessionId] ?? []) : []}
-              shell={active?.opencodeSessionId ? (ocShell[active.opencodeSessionId] ?? []) : []}
-              status={ocStatus}
-              onReply={(requestID, decision) => respondPermission(requestID, decision)}
-            />
-          ) : messages.length === 0 && (
+          {messages.length === 0 && (
             <div className="empty-state">
               <h1>Olá, {session.user.name.split(' ')[0] || 'você'}</h1>
               {active ? (
-                activeKind === 'opencode' ? (
-                  <>
-                    <p>
-                      Pasta <strong>{active.folder ? folderLabel(active.folder) : 'sem pasta'}</strong>.
-                      Esta conversa usa o agente do OpenCode
-                      {ocOnline ? '' : ', que ainda não respondeu neste computador'}.
-                    </p>
-                    <p className="hint">
-                      Sessão, alterações, permissões e terminal ficam nas seções desta conversa.
-                      {ocStatus ? ` ${ocStatus}` : ''}
-                    </p>
-                  </>
-                ) : activeKind === 'dev' ? (
+                activeKind === 'dev' ? (
                   <>
                     <p>
                       Pasta <strong>{active.folder ? folderLabel(active.folder) : 'sem pasta'}</strong>{' '}
@@ -2911,101 +2860,22 @@ export default function App(): JSX.Element {
                 ) : (
                   <>
                     <p>
-                      Conversa pronta. Fale com <strong>{answererName}</strong>.
-                      Sem pasta de trabalho nem ferramentas de arquivo. O título passa a ser o assunto
-                      da primeira mensagem.
+                      Conversa antiga, sem pasta de trabalho. Fale com <strong>{answererName}</strong> ou
+                      defina uma pasta para ele poder ler e editar arquivos.
                     </p>
                     <p className="hint">
                       As respostas chegam em tempo real. Artefatos e o navegador ficam no painel à direita.
                     </p>
                   </>
                 )
-              ) : tab === 'opencode' && !ocIntroDone ? (
-                <>
-                  <p>Para a lista de modelos aparecer, o OpenCode 2 precisa estar no ar neste computador.</p>
-                  <div className="opencode-setup">
-                    <ol>
-                      <li>
-                        Instale o OpenCode 2 e conecte um provedor com <code>/connect</code>. Sem um provedor, a lista
-                        fica vazia.
-                      </li>
-                      <li>
-                        Deixe o servidor rodando com <code>opencode serve</code>. O endereço padrão é{' '}
-                        <code>http://127.0.0.1:4096</code>.
-                      </li>
-                      <li>
-                        Se subir com <code>opencode pair</code>, a porta muda. Copie a URL que ele mostrar para
-                        Configurações → OpenCode.
-                      </li>
-                      <li>
-                        Se você definiu <code>OPENCODE_SERVER_PASSWORD</code>, coloque a mesma senha nessa tela.
-                      </li>
-                    </ol>
-                    <button type="button" onClick={() => setSettingsOpen(true)}>
-                      Abrir configurações
-                    </button>
-                  </div>
-                  {ocStatus && <p className="hint">{ocStatus}</p>}
-                </>
-              ) : tab === 'opencode' ? (
-                <>
-                  <p>
-                    Clique em <strong style={{ display: 'inline-flex', alignItems: 'center', gap: '4px' }}><Plus size={14} /> Nova conversa</strong> e
-                    escolha a pasta. O OpenCode conduz o agente, as alterações e o terminal dessa pasta.
-                  </p>
-                  <p className="hint">
-                    O seletor abaixo lista os modelos do servidor. O endereço fica em Configurações → OpenCode.
-                  </p>
-                </>
-              ) : tab === 'chat' ? (
-                <>
-                  <p>
-                    Escreva abaixo para começar. A conversa é criada na hora e o título sai do assunto
-                    da primeira mensagem.
-                  </p>
-                  <p className="hint">
-                    Dica: adicione modelos e servidores MCP em <em style={{ display: 'inline-flex', alignItems: 'center', gap: '4px' }}><Settings size={14} /> Configurações</em>, ou escolha Claude, Cursor, Copilot ou Gemini na lista de modelos.
-                  </p>
-                  <div className="empty-terminal-actions">
-                    <button
-                      type="button"
-                      className="folder-chip"
-                      onClick={() => {
-                        changeProvider('cli:claude')
-                      }}
-                    >
-                      <Sparkles size={14} /> Conversar com Claude
-                    </button>
-                    <button
-                      type="button"
-                      className="folder-chip"
-                      onClick={() => {
-                        changeProvider('cli:copilot')
-                      }}
-                    >
-                      <Sparkles size={14} /> Conversar com Copilot
-                    </button>
-                    <button
-                      type="button"
-                      className="folder-chip"
-                      onClick={() => {
-                        setTerminalTarget('shell')
-                        setComposerDestination('shell')
-                        if (workbenchOpen && workbenchTab === 'terminal') setWorkbenchOpen(false)
-                      }}
-                    >
-                      <TerminalSquare size={14} /> Abrir Shell
-                    </button>
-                  </div>
-                </>
               ) : (
                 <>
                   <p>
                     Clique em <strong style={{ display: 'inline-flex', alignItems: 'center', gap: '4px' }}><Plus size={14} /> Nova conversa</strong> no menu lateral
-                    e escolha a pasta. O modelo ganha ferramentas para ler e editar os arquivos dela.
+                    e escolha a pasta. O agente ganha ferramentas para ler e editar os arquivos dela.
                   </p>
                   <p className="hint">
-                    Dica: adicione modelos e servidores MCP em <em style={{ display: 'inline-flex', alignItems: 'center', gap: '4px' }}><Settings size={14} /> Configurações</em>, ou escolha Claude, Cursor, Copilot ou Gemini na lista de modelos.
+                    Dica: escolha Claude, Cursor, Copilot, Gemini ou OpenCode na lista de modelos, ou adicione modelos e servidores MCP em <em style={{ display: 'inline-flex', alignItems: 'center', gap: '4px' }}><Settings size={14} /> Configurações</em>.
                   </p>
                   <div className="empty-terminal-actions">
                     <button
@@ -3021,22 +2891,24 @@ export default function App(): JSX.Element {
                       type="button"
                       className="folder-chip"
                       onClick={() => {
-                        changeProvider('cli:copilot')
+                        changeProvider('cli:opencode')
                       }}
                     >
-                      <Sparkles size={14} /> Conversar com Copilot
+                      <Sparkles size={14} /> Conversar com OpenCode
                     </button>
                   </div>
                 </>
               )}
             </div>
           )}
-          {!(activeKind === 'opencode' && ocView !== 'session') && messages.map((m) => {
+          {messages.map((m) => {
             switch (m.kind) {
               case 'tool':
                 return <ToolCallCard key={m.id} message={m} onRespond={respondPermission} />
               case 'agent':
                 return <AgentCard key={m.id} message={m} />
+              case 'compact':
+                return <CompactMarker key={m.id} message={m} />
               case 'error':
                 return (
                   <ErrorBubble
@@ -3069,6 +2941,9 @@ export default function App(): JSX.Element {
                 (last?.kind === 'tool' && last.status !== 'running' && last.status !== 'awaiting'))
             return waitingModel ? <div className="thinking">Pensando…</div> : null
           })()}
+          {compactingId !== null && compactingId === activeId && (
+            <div className="thinking">Compactando o contexto…</div>
+          )}
           {resumingConv !== null && resumingConv === activeId && (
             <div className="thinking reconnecting">Conexão caiu — retomando automaticamente…</div>
           )}
@@ -3081,7 +2956,7 @@ export default function App(): JSX.Element {
             const additions = changes.reduce((sum, change) => sum + change.additions, 0)
             const deletions = changes.reduce((sum, change) => sum + change.deletions, 0)
             const activeTermId =
-              tab !== 'opencode' && activeKind !== 'opencode' && composerDestination !== 'model'
+              composerDestination !== 'model'
                 ? terminalSessionId(workbenchKey, composerDestination)
                 : null
             const showChips =
@@ -3260,26 +3135,7 @@ export default function App(): JSX.Element {
             />
 
             <div className="composer-right">
-              {tab === 'opencode' ? (
-                <label
-                  className="composer-model"
-                  title={openCodeModel ? `${openCodeModel.name} · ${openCodeModel.providerID}` : 'Modelo do OpenCode'}
-                >
-                  <span>{openCodeModel?.name ?? (ocModels.length ? 'Modelo' : 'Sem modelos')}</span>
-                  <ChevronDown size={14} />
-                  <select
-                    value={openCodeModel ? openCodeModelKey(openCodeModel) : ''}
-                    onChange={(e) => chooseOpenCodeModel(e.target.value)}
-                    disabled={busy || openCodeModelOptions.length === 0}
-                  >
-                    {openCodeModelOptions.map((model) => (
-                      <option key={openCodeModelKey(model)} value={openCodeModelKey(model)}>
-                        {model.providerID} · {model.name}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-              ) : terminalModeActive ? (
+              {terminalModeActive ? (
                 <span className="composer-terminal-badge">Shell</span>
               ) : (
                 settings && (settings.providers.length > 0 || (settings.flows ?? []).length > 0 || cliUsage.length > 0) && (
@@ -3306,6 +3162,22 @@ export default function App(): JSX.Element {
                   </select>
                 </label>
                 )
+              )}
+              {!terminalModeActive && effortOptions.length > 0 && (
+                <label className="composer-model" title="Esforço do raciocínio">
+                  <span>
+                    {effortOptions.find((item) => item.id === activeCliEffort)?.label ?? 'Esforço padrão'}
+                  </span>
+                  <ChevronDown size={14} />
+                  <select value={activeCliEffort ?? ''} onChange={(e) => changeEffort(e.target.value)} disabled={busy}>
+                    <option value="">Padrão do CLI</option>
+                    {effortOptions.map((item) => (
+                      <option key={item.id} value={item.id}>
+                        {item.label}
+                      </option>
+                    ))}
+                  </select>
+                </label>
               )}
 
               {busy ? (
@@ -3343,7 +3215,6 @@ export default function App(): JSX.Element {
 
           <div className="composer-meta">
             <div className="composer-meta-left">
-              {tab !== 'opencode' && activeKind !== 'opencode' && (
                 <label
                   className={`composer-meta-btn composer-dest ${composerDestination !== 'model' ? 'terminal-on' : ''}`}
                   title="Escolha se o que você digita vai para o chat ou direto para o Shell"
@@ -3376,7 +3247,6 @@ export default function App(): JSX.Element {
                     <option value="shell">Shell (Terminal)</option>
                   </select>
                 </label>
-              )}
               {activeKind === 'dev' && (
                 <button
                   type="button"
@@ -3403,24 +3273,25 @@ export default function App(): JSX.Element {
                   </select>
                 </label>
               )}
-              {activeKind !== 'dev' && tab === 'opencode' && (
-                <span className="composer-meta-quiet">OpenCode</span>
-              )}
             </div>
             <div className="composer-usage" ref={usageRef}>
               <UsageOrb
                 usage={active?.usage}
+                plan={activeAgent ? cliLimits.find((entry) => entry.agent === activeAgent) : undefined}
                 open={usageOpen}
-                modelName={tab === 'opencode' ? (openCodeModel?.name ?? 'OpenCode') : modelMenuLabel}
+                canCompact={!busy && !!active && toChatMessages(active.messages).length >= 2}
+                compacting={compactingId !== null && compactingId === activeId}
+                autoCompact={autoCompact}
+                onCompact={() => {
+                  if (active) compactConversation(active.id)
+                }}
+                onAutoCompact={toggleAutoCompact}
+                modelName={modelMenuLabel}
                 modelId={
-                  tab === 'opencode'
-                    ? openCodeModel
-                      ? `${openCodeModel.providerID}/${openCodeModel.id}`
-                      : ''
-                    : activeAgent
+                  activeAgent
                       ? 'agente deste computador'
                       : activeFlow
-                      ? 'fluxo'
+                      ? 'orquestração'
                       : (activeProvider?.model ?? '')
                 }
                 onToggle={() => setUsageOpen((open) => !open)}
@@ -3431,7 +3302,7 @@ export default function App(): JSX.Element {
         </>
         )}
         </div>
-        {section === 'chats' && workbenchOpen && tab !== 'opencode' && activeKind !== 'opencode' && (
+        {section === 'chats' && workbenchOpen && (
           <Workbench
             conversationKey={workbenchKey}
             folder={active?.folder ?? null}
@@ -3531,14 +3402,21 @@ export default function App(): JSX.Element {
           conversations={conversations}
           openTabIds={openTabIds}
           runningTerminals={runningTerminals}
+          canCompact={!busy}
+          compactingId={compactingId}
+          onCompact={compactConversation}
         />
       </footer>
 
       {settingsOpen && settings && (
         <SettingsModal
+          initialTab={settingsTab}
           settings={settings}
           mcpStatus={mcpStatus}
-          onClose={() => setSettingsOpen(false)}
+          onClose={() => {
+            setSettingsOpen(false)
+            setSettingsTab('modelos')
+          }}
           onSave={async (next) => {
             setSettings(next)
             const status = await window.api.saveSettings(next)

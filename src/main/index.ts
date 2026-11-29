@@ -12,11 +12,15 @@ import { mkdirSync } from 'fs'
 import { join } from 'path'
 import { randomUUID } from 'crypto'
 import { DEFAULT_OPENWEBUI_URL, loadSettings, saveSettings } from './config'
-import { cliAuthStatus, readCliLimits, closeAllCliAgents, isCliAgentRunning, runCliAgent } from './cliAgents'
+import { listSubagents } from './subagents'
+import { cliAuthStatus, readCliLimits, closeAllCliAgents, isCliAgentRunning, runCliAgent, COMPACT_PROMPT, compactEmit } from './cliAgents'
 import { McpManager } from './mcp'
 import { runTeam } from './agents'
 import { runFlow } from './flows'
 import { listModels, runChat, runSimplify, type PermissionRequest } from './chat'
+import { runDecision, testDecisionProvider } from './decisions'
+import { listBotMessages, listBots, openBotConversation, sendBotMessage, testOpenBot } from './openbot'
+import { normalizeBotsConfig } from '../shared/bots'
 import { owuiDeleteChat, owuiListChats, owuiPullChat, owuiPushChat, type OwuiAuth } from './sync'
 import { clearSessionFile, loadSessionFile, owuiSignin, owuiSignup, saveSessionFile } from './auth'
 import {
@@ -38,17 +42,6 @@ import { expandSlashCommands, listSlashCommands } from './slashCommands'
 import { readFileAttachment, readFolderAttachment, readImageAttachment } from './attach'
 import { startAutomationHooks } from './automationHooks'
 import { startTunnel, stopTunnel, tunnelUrl } from './tunnel'
-import {
-  ensureOpenCodeSession,
-  interruptOpenCode,
-  openCodeDiff,
-  listOpenCodeModels,
-  openCodeStatus,
-  promptOpenCode,
-  switchOpenCodeModel,
-  replyOpenCodePermission,
-  startOpenCodeStream
-} from './opencode'
 import {
   createWorkspaceWorktree,
   listWorkspaceFiles,
@@ -78,7 +71,7 @@ import { designInstructions } from '../shared/design'
 import type {
   CliAgentId,
   TerminalTarget,
- AutomationHookEvent, OpenCodeModel, OpenCodeNotice } from '../shared/types'
+ AutomationHookEvent } from '../shared/types'
 import type {
   AppSettings,
   AuthSession,
@@ -86,6 +79,9 @@ import type {
   ChatMessage,
   BrowserBounds,
   ChatSendOptions,
+  DecisionProviderConfig,
+  DecisionRequest,
+  OpenBotServerConfig,
   PermissionDecision,
   StreamEvent,
   SyncPushPayload
@@ -104,7 +100,6 @@ let settings: AppSettings = {
   flows: [],
   activeFlowId: null,
   automations: [],
-  opencode: { url: 'http://127.0.0.1:4096', username: 'opencode', password: '' },
   plugins: { serverUrl: '', installed: [] },
   terminal: { claudeCommand: 'claude', copilotCommand: '', shellCommand: '' }
 }
@@ -149,12 +144,15 @@ function syncAuth(): OwuiAuth | null {
 async function resolvePermission(
   requestId: string,
   request: PermissionRequest,
-  signal: AbortSignal
+  signal: AbortSignal,
+  /** Manda o pedido para outra aba (um agente do Multiagentes) em vez da conversa. */
+  via?: (event: StreamEvent) => void
 ): Promise<'allow' | 'deny'> {
   if (settings.toolPermissions[request.fullName] === 'always') return 'allow'
 
   const permissionId = randomUUID()
-  emitTo(requestId, {
+  const send = via ?? ((event: StreamEvent): void => emitTo(requestId, event))
+  send({
     type: 'tool-permission',
     callId: request.callId,
     permissionId,
@@ -220,10 +218,6 @@ function createWindow(): void {
   }
 }
 
-function publishOpenCode(notice: OpenCodeNotice): void {
-  mainWindow?.webContents.send('opencode:event', notice)
-}
-
 function emitTo(requestId: string, event: StreamEvent): void {
   const payload: ChatEventPayload = { requestId, event }
   mainWindow?.webContents.send('chat:event', payload)
@@ -237,13 +231,20 @@ function allMcpServers() {
   return [...settings.mcpServers, ...pluginMcpServers(settings.plugins?.installed)]
 }
 
+/** Sem pasta na conversa, o CLI fica numa pasta própria, nunca na home inteira. */
+function cliCwd(folder: string | null): string {
+  if (folder) return folder
+  const cwd = join(app.getPath('userData'), 'cli-chat')
+  mkdirSync(cwd, { recursive: true })
+  return cwd
+}
+
 function registerIpc(): void {
   ipcMain.handle('settings:get', () => settings)
 
   ipcMain.handle('settings:save', async (_event, next: AppSettings) => {
     settings = next
     saveSettings(settings)
-    startOpenCodeStream(settings.opencode, publishOpenCode)
     const servers = allMcpServers()
     await mcp.sync(servers)
     return mcp.status(servers)
@@ -252,26 +253,6 @@ function registerIpc(): void {
   ipcMain.handle('mcp:status', () => mcp.status(allMcpServers()))
   ipcMain.handle('hooks:port', () => hookPort)
 
-  ipcMain.handle('opencode:status', () => openCodeStatus(settings.opencode))
-  ipcMain.handle('opencode:models', () => listOpenCodeModels(settings.opencode))
-  ipcMain.handle('opencode:model', (_event, sessionID: string, model: OpenCodeModel) =>
-    switchOpenCodeModel(settings.opencode, sessionID, model)
-  )
-  ipcMain.handle(
-    'opencode:ensure',
-    (_event, input: { sessionID: string | null; directory: string; title: string; model?: OpenCodeModel | null }) =>
-      ensureOpenCodeSession(settings.opencode, input).then((sessionID) => ({ sessionID }))
-  )
-  ipcMain.handle('opencode:prompt', (_event, sessionID: string, text: string) =>
-    promptOpenCode(settings.opencode, sessionID, text)
-  )
-  ipcMain.handle('opencode:interrupt', (_event, sessionID: string) => interruptOpenCode(settings.opencode, sessionID))
-  ipcMain.handle(
-    'opencode:permission',
-    (_event, sessionID: string, requestID: string, decision: 'once' | 'always' | 'reject') =>
-      replyOpenCodePermission(settings.opencode, sessionID, requestID, decision)
-  )
-  ipcMain.handle('opencode:diff', (_event, sessionID: string) => openCodeDiff(settings.opencode, sessionID))
 
   const publishTunnel = (url: string | null): void => {
     mainWindow?.webContents.send('automation:tunnel', url)
@@ -330,6 +311,22 @@ function registerIpc(): void {
       return []
     }
   })
+
+  ipcMain.handle('decisions:run', (_event, req: DecisionRequest) => runDecision(settings, req))
+  // Testa a configuração que está na tela (pode ainda não ter sido salva).
+  ipcMain.handle('decisions:test', (_event, provider: DecisionProviderConfig) => testDecisionProvider(provider))
+
+  // Bots do OpenBot: o teste recebe o servidor ainda não salvo; o resto usa o salvo.
+  const botsServer = (): OpenBotServerConfig => normalizeBotsConfig(settings.bots).server
+  ipcMain.handle('bots:test', (_event, server: OpenBotServerConfig) => testOpenBot(server))
+  ipcMain.handle('bots:list', () => listBots(botsServer()))
+  ipcMain.handle('bots:open', (_event, botIds: string[]) => openBotConversation(botsServer(), botIds))
+  ipcMain.handle('bots:send', (_event, conversationId: string, text: string, botId: string | null) =>
+    sendBotMessage(botsServer(), conversationId, text, botId)
+  )
+  ipcMain.handle('bots:messages', (_event, conversationId: string, botId: string | null) =>
+    listBotMessages(botsServer(), conversationId, botId)
+  )
 
   ipcMain.handle('dialog:pickFolder', async () => {
     if (!mainWindow) return null
@@ -395,7 +392,7 @@ function registerIpc(): void {
       if (useFlow && !flow) {
         emitTo(requestId, {
           type: 'error',
-          message: 'Esse fluxo não existe mais. Abra Configurações → Fluxos.'
+          message: 'Essa orquestração não existe mais. Abra Configurações → Orquestração.'
         })
         return
       }
@@ -447,24 +444,47 @@ function registerIpc(): void {
       const controller = new AbortController()
       activeRequests.set(requestId, controller)
       const emit = (event: Parameters<typeof emitTo>[1]): void => emitTo(requestId, event)
-      const requestPermission = (request: PermissionRequest): Promise<'allow' | 'deny'> =>
-        resolvePermission(requestId, request, controller.signal)
+      const requestPermission = (
+        request: PermissionRequest,
+        via?: (event: StreamEvent) => void
+      ): Promise<'allow' | 'deny'> => resolvePermission(requestId, request, controller.signal, via)
       if (cliAgent) {
-        // Sem pasta na conversa, o CLI fica numa pasta própria, nunca na home inteira.
-        const cwd = folder ?? join(app.getPath('userData'), 'cli-chat')
-        if (!folder) mkdirSync(cwd, { recursive: true })
+        const cwd = cliCwd(folder)
         void runCliAgent({
           agent: cliAgent,
           config: settings.terminal,
           cwd,
           folder,
           systemPrompt,
+          model: options?.cliModel,
+          effort: options?.cliEffort,
           history,
           resume: options?.cliSession,
           allowFileWrites: mode !== 'propose',
+          compact: options?.compact,
           emit,
           requestPermission,
           signal: controller.signal
+        }).finally(() => activeRequests.delete(requestId))
+        return
+      }
+      if (options?.compact) {
+        // Modelo comum: o resumo vem do próprio modelo ativo, sem ferramentas que alterem arquivos.
+        if (!provider) {
+          emit({ type: 'error', message: 'Nenhum provedor de modelo configurado para compactar.' })
+          emit({ type: 'done' })
+          activeRequests.delete(requestId)
+          return
+        }
+        void runChat({
+          provider,
+          systemPrompt,
+          history: [...history, { role: 'user', content: COMPACT_PROMPT }],
+          mcp,
+          emit: compactEmit(emit, controller.signal),
+          requestPermission: async () => 'deny',
+          signal: controller.signal,
+          allowFileWrites: false
         }).finally(() => activeRequests.delete(requestId))
         return
       }
@@ -478,7 +498,10 @@ function registerIpc(): void {
             emit,
             requestPermission,
             signal: controller.signal,
-            allowFileWrites: mode !== 'propose'
+            allowFileWrites: mode !== 'propose',
+            cli: { cwd: cliCwd(folder), folder, config: settings.terminal },
+            decisionProviders: settings.decisions?.providers ?? [],
+            decide: (request) => runDecision(settings, request)
           })
         : useTeam && !options?.design
           ? runTeam({
@@ -685,6 +708,7 @@ function registerIpc(): void {
   ipcMain.handle('terminal:tools', () => detectTerminalTools())
   ipcMain.handle('cli:limits', (_event, fresh?: boolean) => readCliLimits(settings.terminal, fresh === true))
   ipcMain.handle('cli:auth', (_event, agent: CliAgentId) => cliAuthStatus(agent, settings.terminal))
+  ipcMain.handle('cli:subagents', (_event, folder: string | null) => listSubagents(folder || null))
   ipcMain.handle('cli:usage', () =>
     listCliUsage().map((item) => ({ ...item, running: item.running || isCliAgentRunning(item.id) }))
   )
@@ -850,7 +874,6 @@ app.whenReady().then(async () => {
   registerPowerHandlers()
   installTray()
   createWindow()
-  startOpenCodeStream(settings.opencode, publishOpenCode)
   await mcp.sync(allMcpServers())
 
   app.on('activate', () => {

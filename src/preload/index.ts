@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer } from 'electron'
-import type { AutomationHookEvent, BrowserState, ChatEventPayload, OpenCodeNotice, TerminalEvent } from '../shared/types'
+import type { AutomationHookEvent, BrowserState, ChatEventPayload, TerminalEvent } from '../shared/types'
 import type { OsvaCodeApi } from '../shared/api'
 
 const api: OsvaCodeApi = {
@@ -7,6 +7,13 @@ const api: OsvaCodeApi = {
   saveSettings: (settings) => ipcRenderer.invoke('settings:save', settings),
   getMcpStatus: () => ipcRenderer.invoke('mcp:status'),
   listModels: (providerId) => ipcRenderer.invoke('models:list', providerId),
+  runDecision: (req) => ipcRenderer.invoke('decisions:run', req),
+  testDecisionProvider: (provider) => ipcRenderer.invoke('decisions:test', provider),
+  testOpenBot: (server) => ipcRenderer.invoke('bots:test', server),
+  listBots: () => ipcRenderer.invoke('bots:list'),
+  openBotConversation: (botIds) => ipcRenderer.invoke('bots:open', botIds),
+  sendBotMessage: (conversationId, text, botId) => ipcRenderer.invoke('bots:send', conversationId, text, botId),
+  listBotMessages: (conversationId, botId) => ipcRenderer.invoke('bots:messages', conversationId, botId),
   pickFolder: () => ipcRenderer.invoke('dialog:pickFolder'),
   pickAttachment: (kind) => ipcRenderer.invoke('dialog:pickAttachment', kind),
   sendChat: (requestId, history, options) =>
@@ -83,22 +90,9 @@ const api: OsvaCodeApi = {
     ipcRenderer.on('browser:state', listener)
     return () => ipcRenderer.removeListener('browser:state', listener)
   },
-  opencodeStatus: () => ipcRenderer.invoke('opencode:status'),
-  opencodeEnsure: (input) => ipcRenderer.invoke('opencode:ensure', input),
-  opencodeModels: () => ipcRenderer.invoke('opencode:models'),
-  opencodeUseModel: (sessionID, model) => ipcRenderer.invoke('opencode:model', sessionID, model),
-  opencodePrompt: (sessionID, text) => ipcRenderer.invoke('opencode:prompt', sessionID, text),
-  opencodeInterrupt: (sessionID) => ipcRenderer.invoke('opencode:interrupt', sessionID),
-  opencodePermission: (sessionID, requestID, decision) =>
-    ipcRenderer.invoke('opencode:permission', sessionID, requestID, decision),
-  opencodeDiff: (sessionID) => ipcRenderer.invoke('opencode:diff', sessionID),
-  onOpenCode: (callback) => {
-    const listener = (_event: Electron.IpcRendererEvent, notice: OpenCodeNotice): void => callback(notice)
-    ipcRenderer.on('opencode:event', listener)
-    return () => ipcRenderer.removeListener('opencode:event', listener)
-  },
   cliLimits: (fresh) => ipcRenderer.invoke('cli:limits', fresh),
   cliAuth: (agent) => ipcRenderer.invoke('cli:auth', agent),
+  listSubagents: (folder) => ipcRenderer.invoke('cli:subagents', folder),
   terminalTools: () => ipcRenderer.invoke('terminal:tools'),
   terminalStart: (input) => ipcRenderer.invoke('terminal:start', input),
   terminalWrite: (sessionId, data) => ipcRenderer.invoke('terminal:write', sessionId, data),
