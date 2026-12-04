@@ -56,6 +56,10 @@ export interface OsvaCodeApi {
   sendBotMessage: (conversationId: string, text: string, botId: string | null) => Promise<void>
   listBotMessages: (conversationId: string, botId: string | null) => Promise<OpenBotMessage[]>
   pickFolder: () => Promise<string | null>
+  /** Salva o JSON de uma automatização compartilhada. False se o usuário cancelar. */
+  saveShareFile: (defaultName: string, content: string) => Promise<boolean>
+  /** Lê um JSON de automatização escolhido pelo usuário. Null se cancelar. */
+  openShareFile: () => Promise<string | null>
   /** Imagem, arquivo ou pasta para anexar na mensagem. Null se o usuário cancelar. */
   pickAttachment: (kind: 'image' | 'file' | 'folder') => Promise<PickedAttachment[] | null>
   sendChat: (requestId: string, history: ChatMessage[], options?: ChatSendOptions) => Promise<void>
