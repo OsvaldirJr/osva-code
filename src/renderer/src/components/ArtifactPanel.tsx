@@ -14,6 +14,7 @@ import {
   Eye,
   FolderDown,
   History,
+  LayoutGrid,
   MessageSquare,
   MousePointerClick,
   Save
@@ -41,7 +42,8 @@ export function ArtifactPanel({
   onSelectVersion,
   onCommit,
   onToggleChatLink,
-  onDraftPrompt
+  onDraftPrompt,
+  onSaveMiniApp
 }: {
   artifacts: Artifact[]
   activeId: string | null
@@ -54,6 +56,8 @@ export function ArtifactPanel({
   onToggleChatLink: () => void
   /** Escreve um pedido no campo de mensagem, para o usuário revisar e enviar. */
   onDraftPrompt: (text: string) => void
+  /** Leva o HTML para a galeria de Mini Apps. */
+  onSaveMiniApp?: (title: string, html: string) => void
 }): JSX.Element {
   const artifact = artifacts.find((item) => item.id === activeId) ?? artifacts[artifacts.length - 1] ?? null
 
@@ -91,6 +95,7 @@ export function ArtifactPanel({
         onCommit={(content, source) => onCommit(artifact.id, content, source)}
         onToggleChatLink={onToggleChatLink}
         onDraftPrompt={onDraftPrompt}
+        onSaveMiniApp={onSaveMiniApp}
       />
     </div>
   )
@@ -103,7 +108,8 @@ function ArtifactWorkspace({
   onSelectVersion,
   onCommit,
   onToggleChatLink,
-  onDraftPrompt
+  onDraftPrompt,
+  onSaveMiniApp
 }: {
   artifact: Artifact
   folder: string | null
@@ -112,6 +118,7 @@ function ArtifactWorkspace({
   onCommit: (content: string, source: ArtifactSource) => void
   onToggleChatLink: () => void
   onDraftPrompt: (text: string) => void
+  onSaveMiniApp?: (title: string, html: string) => void
 }): JSX.Element {
   const version = currentVersion(artifact)
   const isLatest = artifact.current === artifact.versions.length - 1
@@ -247,6 +254,11 @@ function ArtifactWorkspace({
           <button onClick={() => void saveToProject()} title={folder ? 'Salvar numa pasta do projeto' : 'Salvar em arquivo'}>
             <FolderDown size={13} />
           </button>
+          {artifact.kind === 'html' && onSaveMiniApp && (
+            <button onClick={() => onSaveMiniApp(artifact.title, text)} title="Salvar na galeria de Mini Apps">
+              <LayoutGrid size={13} /> Mini App
+            </button>
+          )}
         </div>
       </div>
 
