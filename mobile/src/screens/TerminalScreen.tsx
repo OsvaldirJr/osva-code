@@ -1,0 +1,187 @@
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { Alert, KeyboardAvoidingView, Platform, Pressable, StyleSheet, Text, TextInput, View } from 'react-native'
+import { useSafeAreaInsets } from 'react-native-safe-area-context'
+import { Button } from '../components/Button'
+import { ScreenHeader } from '../components/ScreenHeader'
+import { useRemote, useRemoteStore } from '../connection/RemoteContext'
+import { shortPath } from '../format'
+import { KeyBar, type KeyBarAction } from '../terminal/KeyBar'
+import { TerminalView, type TerminalHandle } from '../terminal/TerminalView'
+import { colors, mono } from '../theme'
+
+/** Um terminal do computador espelhado no celular. */
+export function TerminalScreen({ sessionId, onBack }: { sessionId: string; onBack: () => void }) {
+  const store = useRemoteStore()
+  const insets = useSafeAreaInsets()
+  const { terminals, connection } = useRemote()
+  const info = terminals.find((t) => t.sessionId === sessionId) ?? null
+  const online = connection === 'online'
+  const terminal = useRef<TerminalHandle>(null)
+  const size = useRef<{ cols: number; rows: number } | null>(null)
+  const closed = useRef(false)
+  const [exited, setExited] = useState(false)
+  const ended = exited || (info ? !info.running : false)
+  const [line, setLine] = useState('')
+
+  // Anexa ao abrir e desanexa ao sair. A conexão reanexa sozinha se cair.
+  useEffect(() => {
+    const off = store.connection.on('message', (message) => {
+      switch (message.type) {
+        case 'term-history':
+          if (message.sessionId === sessionId) terminal.current?.reset(message.buffer)
+          break
+        case 'term-data':
+          if (message.sessionId === sessionId) terminal.current?.write(message.data)
+          break
+        case 'term-exit':
+          if (message.sessionId === sessionId) {
+            setExited(true)
+            terminal.current?.note(message.code === null ? 'Processo encerrado.' : `Processo encerrado (código ${message.code}).`)
+          }
+          break
+        default:
+          break
+      }
+    })
+    store.connection.send({ type: 'term-attach', sessionId })
+    return () => {
+      off()
+      if (!closed.current) store.connection.send({ type: 'term-detach', sessionId })
+    }
+  }, [store, sessionId])
+
+  // Ao reconectar, manda o tamanho de novo (o host pode ter outro valor).
+  useEffect(() => {
+    if (online && size.current) {
+      store.connection.send({ type: 'term-resize', sessionId, ...size.current })
+    }
+  }, [online, store, sessionId])
+
+  const sendInput = useCallback(
+    (data: string) => {
+      if (ended) return
+      store.connection.send({ type: 'term-input', sessionId, data })
+    },
+    [store, sessionId, ended]
+  )
+
+  const onResize = useCallback(
+    (cols: number, rows: number) => {
+      if (size.current && size.current.cols === cols && size.current.rows === rows) return
+      size.current = { cols, rows }
+      store.connection.send({ type: 'term-resize', sessionId, cols, rows })
+    },
+    [store, sessionId]
+  )
+
+  const onKey = useCallback(
+    (action: KeyBarAction) => {
+      if (action.kind === 'arrow') terminal.current?.arrow(action.key)
+      else sendInput(action.data)
+    },
+    [sendInput]
+  )
+
+  const sendLine = () => {
+    if (!online || ended) return
+    sendInput(`${line}\r`)
+    setLine('')
+  }
+
+  const detach = () => {
+    onBack()
+  }
+
+  const close = () => {
+    Alert.alert('Encerrar terminal?', 'O processo será finalizado no computador.', [
+      { text: 'Cancelar', style: 'cancel' },
+      {
+        text: 'Encerrar',
+        style: 'destructive',
+        onPress: () => {
+          if (store.connection.send({ type: 'term-close', sessionId })) {
+            closed.current = true
+            onBack()
+          } else {
+            store.toast('Sem conexão com o computador.')
+          }
+        }
+      }
+    ])
+  }
+
+  const title = info ? info.command || info.target : 'Terminal'
+  const subtitle = info ? `${shortPath(info.cwd)} · ${info.owner}` : undefined
+
+  return (
+    <KeyboardAvoidingView style={styles.flex} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+      <ScreenHeader
+        title={title}
+        subtitle={subtitle}
+        onBack={detach}
+        right={
+          <View style={styles.headerActions}>
+            <Button small variant="secondary" label="Desanexar" onPress={detach} />
+            <Button small variant="danger" label="Encerrar" onPress={close} disabled={!online || ended} />
+          </View>
+        }
+      />
+      {!online ? (
+        <Pressable onPress={() => store.connection.retryNow()} style={styles.banner}>
+          <Text style={styles.bannerText}>Sem conexão. A saída volta quando reconectar.</Text>
+        </Pressable>
+      ) : ended ? (
+        <View style={styles.banner}>
+          <Text style={styles.bannerText}>Este terminal foi encerrado.</Text>
+        </View>
+      ) : null}
+      <TerminalView ref={terminal} onInput={sendInput} onResize={onResize} />
+      <KeyBar onKey={onKey} disabled={!online || ended} />
+      <View style={[styles.inputRow, { paddingBottom: Math.max(insets.bottom, 6) }]}>
+        <TextInput
+          value={line}
+          onChangeText={setLine}
+          placeholder="Digite um comando"
+          placeholderTextColor={colors.muted}
+          autoCapitalize="none"
+          autoCorrect={false}
+          spellCheck={false}
+          returnKeyType="send"
+          submitBehavior="submit"
+          onSubmitEditing={sendLine}
+          editable={!ended}
+          style={styles.input}
+        />
+        <Button label="Enviar" onPress={sendLine} disabled={!online || ended} small style={styles.send} />
+      </View>
+    </KeyboardAvoidingView>
+  )
+}
+
+const styles = StyleSheet.create({
+  flex: { flex: 1, backgroundColor: colors.bg },
+  headerActions: { flexDirection: 'row', gap: 6 },
+  banner: { backgroundColor: colors.panelAlt, paddingHorizontal: 12, paddingVertical: 6 },
+  bannerText: { color: colors.warning, fontSize: 12 },
+  inputRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    paddingHorizontal: 8,
+    paddingTop: 6,
+    backgroundColor: colors.panel
+  },
+  input: {
+    flex: 1,
+    height: 40,
+    color: colors.text,
+    backgroundColor: colors.bg,
+    borderRadius: 8,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: colors.border,
+    paddingHorizontal: 10,
+    fontFamily: mono,
+    fontSize: 14
+  },
+  send: { minWidth: 72, minHeight: 40 }
+})

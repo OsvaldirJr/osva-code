@@ -56,6 +56,14 @@ com suporte a **servidores MCP** (ferramentas/plugins), **terminal integrado** e
   cria e edita apresentações, documentos e posts no Canva, e o design aparece no painel de
   Artefatos com miniatura, link para abrir no Canva e exportação em PDF, PNG, JPG ou PPTX.
   Vale para os modelos do app; Claude, Cursor e os outros CLIs usam os MCPs deles.
+- 📱 **Acesso remoto (app do celular)** — em Configurações → Acesso remoto, **Parear celular**
+  mostra um QR de uso único (vale 2 minutos). O app OsvaCode do celular (pasta `mobile/`, em
+  React Native/Expo) lê o QR e passa a mostrar as conversas abertas neste computador ao vivo:
+  dá para mandar mensagem, parar a geração e aprovar ou negar ferramentas. A aba Terminal abre um
+  shell **neste computador** (ou se anexa aos terminais já abertos aqui), com Ctrl+C, Tab, setas e
+  Clear. Funciona na mesma Wi‑Fi ou, com o túnel ligado, de fora. Todo o tráfego vai cifrado de
+  ponta a ponta (NaCl secretbox, chave por dispositivo); o interruptor pausa tudo com um clique e
+  **Revogar** remove um aparelho na hora. Veja `mobile/README.md` para rodar o app.
 - 🧰 **Mini Apps** — ferramentas pequenas (conversores, geradores de mock, visualizadores de log…) que
   rodam dentro do app, 100% locais. Peça "crie um mini app de …" no chat e clique em **Mini App** no
   painel do artefato para salvar na galeria. Cada app roda isolado e pode ser exportado como `.osvaapp`

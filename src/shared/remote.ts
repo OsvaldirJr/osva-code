@@ -1,0 +1,255 @@
+// Acesso remoto: o app OsvaCode do celular conversa com o OsvaCode do computador (host).
+//
+// Este arquivo só tem tipos e constantes, sem dependências, para o app mobile
+// (mobile/) importar com `import type` sem puxar nada do Electron.
+//
+// Transporte: WebSocket em ws://<ip-da-rede>:<porta>/remote (ou wss://<túnel>/remote).
+// Criptografia: NaCl secretbox (XSalsa20-Poly1305, tweetnacl) em todo quadro depois do
+// aperto de mão. O servidor do túnel e quem estiver na rede só veem bytes cifrados.
+//
+// Aperto de mão
+// 1. host → app (claro):  { t: 'hello', v, challenge, hostName }
+// 2a. Pareamento — app → host (claro): { t: 'pair', offerId, nonce, box }
+//     box = secretbox(JSON RemotePairRequest, nonce, chave do QR). A chave do QR nunca
+//     passa pela rede: só o host e quem leu o QR a conhecem. A oferta vale uma vez e expira.
+//     host → app: { t: 'enc', n, b } cifrado com a chave do QR contendo RemotePairedMessage
+//     (deviceId + deviceKey novos). Daí em diante vale a chave da sessão (passo 3).
+// 2b. Reconexão — app → host (claro): { t: 'auth', deviceId, nonce, box, clientNonce }
+//     box = secretbox(JSON { challenge }, nonce, deviceKey)
+// 3. Chave da sessão = primeiros 32 bytes de SHA-512(deviceKey ‖ challenge ‖ clientNonce).
+//    Cada quadro: { t: 'enc', n: nonce(24 bytes), b: secretbox(JSON RemoteEnvelope) }.
+//    `s` (sequência) cresce 1 a 1 em cada direção; quadro fora de ordem derruba a conexão.
+//
+// Binários (challenge, nonce, box, chaves) vão em base64 padrão.
+
+export const REMOTE_PROTOCOL_VERSION = 1
+/** Porta padrão do acesso remoto; se estiver ocupada, o host tenta as 10 seguintes. */
+export const REMOTE_DEFAULT_PORT = 47400
+/** Caminho do WebSocket no host. */
+export const REMOTE_WS_PATH = '/remote'
+/** Esquema do link no QR: osvacode://pair?p=<base64url(JSON RemotePairingPayload)> */
+export const REMOTE_PAIR_URL_PREFIX = 'osvacode://pair?p='
+/** Quanto tempo o QR vale (ms). */
+export const REMOTE_PAIRING_TTL_MS = 2 * 60_000
+/** Cabeçalho que pula a tela de aviso do localtunnel. */
+export const REMOTE_TUNNEL_BYPASS_HEADER = 'bypass-tunnel-reminder'
+
+/** Conteúdo do QR (antes de virar base64url). */
+export interface RemotePairingPayload {
+  v: number
+  /** Nome do computador, para o app mostrar antes de conectar. */
+  host: string
+  /** Endereços para tentar, em ordem: ws://ip:porta/remote da rede local e, se houver, wss do túnel. */
+  urls: string[]
+  /** Id da oferta de pareamento (vai em claro no quadro 'pair'). */
+  offerId: string
+  /** Chave de 32 bytes, em base64, que cifra o pareamento. */
+  key: string
+  /** Validade em ms desde 1970. */
+  expiresAt: number
+}
+
+// ---------------------------------------------------------------------------
+// Quadros na conexão
+// ---------------------------------------------------------------------------
+
+export type RemoteClearFrame =
+  | { t: 'hello'; v: number; challenge: string; hostName: string }
+  | { t: 'pair'; offerId: string; nonce: string; box: string }
+  | { t: 'auth'; deviceId: string; nonce: string; box: string; clientNonce: string }
+  /** Recusa antes de cifrar (oferta vencida, dispositivo revogado, acesso pausado...). */
+  | { t: 'denied'; reason: RemoteDeniedReason; message: string }
+  | { t: 'enc'; n: string; b: string }
+
+export type RemoteDeniedReason = 'expired' | 'revoked' | 'paused' | 'invalid' | 'version'
+
+/** Corpo cifrado do quadro 'pair'. */
+export interface RemotePairRequest {
+  challenge: string
+  deviceName: string
+  platform: string
+  /** Nonce do app para derivar a chave da sessão, como no 'auth'. */
+  clientNonce: string
+}
+
+/** Primeira mensagem do host depois do pareamento, cifrada com a chave do QR. */
+export interface RemotePairedMessage {
+  type: 'paired'
+  deviceId: string
+  /** Chave de 32 bytes, base64, que o app guarda no armazenamento seguro. */
+  deviceKey: string
+  hostName: string
+}
+
+/** Texto claro dentro de cada quadro 'enc' (depois do pareamento/autenticação). */
+export interface RemoteEnvelope<M> {
+  s: number
+  m: M
+}
+
+// ---------------------------------------------------------------------------
+// Mensagens do app (celular) para o host
+// ---------------------------------------------------------------------------
+
+export type RemotePermissionDecision = 'allow' | 'allow-always' | 'deny'
+
+export type RemoteClientMessage =
+  /** O app mede a latência com o eco do `at`. */
+  | { type: 'ping'; at: number }
+  /** Passa a receber as mensagens desta conversa (null = nenhuma). */
+  | { type: 'subscribe'; conversationId: string | null }
+  | { type: 'prompt'; conversationId: string; text: string }
+  | { type: 'abort'; conversationId: string }
+  | { type: 'permission'; permissionId: string; decision: RemotePermissionDecision }
+  /** Abre um shell novo no computador. `ref` volta no 'term-opened' para o app casar a resposta. */
+  | { type: 'term-open'; ref: string; cols: number; rows: number; cwd?: string | null }
+  /** Passa a receber a saída de um terminal já aberto (do desktop ou de outro dispositivo). */
+  | { type: 'term-attach'; sessionId: string }
+  | { type: 'term-detach'; sessionId: string }
+  | { type: 'term-input'; sessionId: string; data: string }
+  | { type: 'term-resize'; sessionId: string; cols: number; rows: number }
+  /** Encerra o processo do terminal no computador. */
+  | { type: 'term-close'; sessionId: string }
+  | { type: 'term-list' }
+  /** O celular esqueceu este computador: o host remove o dispositivo e fecha a conexão. */
+  | { type: 'forget' }
+
+// ---------------------------------------------------------------------------
+// Mensagens do host para o app
+// ---------------------------------------------------------------------------
+
+export type RemoteHostMessage =
+  | RemotePairedMessage
+  | { type: 'pong'; at: number; hostTime: number }
+  | { type: 'status'; status: RemoteHostStatus }
+  | { type: 'sessions'; items: RemoteSessionSummary[] }
+  /** Estado inteiro da conversa assinada; chega de novo a cada mudança (com streaming, ~4 por segundo). */
+  | { type: 'conversation'; conversation: RemoteConversation }
+  | { type: 'terminals'; items: RemoteTerminalInfo[] }
+  | { type: 'term-opened'; ref: string; session: RemoteTerminalInfo }
+  /** Saída acumulada do terminal, enviada ao abrir/anexar antes dos 'term-data'. */
+  | { type: 'term-history'; sessionId: string; buffer: string }
+  | { type: 'term-data'; sessionId: string; data: string }
+  | { type: 'term-exit'; sessionId: string; code: number | null }
+  /** Erro de um pedido do app, em português para mostrar direto. */
+  | { type: 'error'; message: string; ref?: string }
+
+export interface RemoteHostStatus {
+  hostName: string
+  platform: 'darwin' | 'win32' | 'linux' | string
+  /** Pasta da conversa aberta no desktop agora, ou a home. */
+  cwd: string
+  activeConversationId: string | null
+  /** Endereços atuais do host (o túnel muda a cada abertura); o app guarda para reconectar. */
+  urls: string[]
+  appVersion: string
+}
+
+/** Uma conversa aberta no desktop, como aparece na lista do app. */
+export interface RemoteSessionSummary {
+  id: string
+  title: string
+  folder: string | null
+  /** Quem responde: nome do modelo, do CLI (Claude, Cursor...) ou 'Shell'. */
+  agentLabel: string
+  updatedAt: number
+  running: boolean
+  /** Há ferramenta esperando aprovação. */
+  awaitingPermission: boolean
+  /** Prévia da última mensagem. */
+  preview: string
+}
+
+export interface RemoteConversation extends RemoteSessionSummary {
+  messages: RemoteMessage[]
+  /** Quantas mensagens antigas ficaram de fora (o host manda só as últimas). */
+  truncated: number
+}
+
+/** Mensagem simplificada da conversa (sem imagens). */
+export type RemoteMessage =
+  | { kind: 'user'; id: string; content: string; images: number }
+  | { kind: 'assistant'; id: string; content: string; streaming: boolean }
+  | {
+      kind: 'tool'
+      id: string
+      toolName: string
+      serverName: string
+      explanation: string
+      status: 'awaiting' | 'running' | 'ok' | 'error' | 'denied'
+      /** Presente quando status = 'awaiting': responda com { type: 'permission' }. */
+      permissionId?: string
+      summary?: string
+    }
+  | { kind: 'error'; id: string; content: string }
+  | { kind: 'compact'; id: string; summary: string }
+  | { kind: 'agent'; id: string; name: string; role: string; status: 'running' | 'ok' | 'error'; summary?: string }
+
+export interface RemoteTerminalInfo {
+  sessionId: string
+  /** 'shell' ou o CLI (claude, copilot...). */
+  target: string
+  cwd: string
+  command: string
+  running: boolean
+  /** Quem abriu: o desktop ou um dispositivo (nome). */
+  owner: string
+}
+
+// ---------------------------------------------------------------------------
+// Ponte entre o processo principal e a janela do desktop (IPC)
+// ---------------------------------------------------------------------------
+
+/** Dispositivo pareado, como aparece em Configurações → Acesso remoto. */
+export interface RemoteDeviceInfo {
+  id: string
+  name: string
+  platform: string
+  pairedAt: number
+  lastSeenAt: number | null
+  connected: boolean
+  /** Latência do último ping, em ms. */
+  latencyMs: number | null
+}
+
+export interface RemoteHostState {
+  /** Acesso remoto ligado (servidor ouvindo). Desligado = pausado: ninguém conecta. */
+  enabled: boolean
+  port: number | null
+  /** Endereços da rede local (ws://ip:porta/remote). */
+  lanUrls: string[]
+  tunnelUrl: string | null
+  tunnelBusy: boolean
+  devices: RemoteDeviceInfo[]
+  /** Último erro do servidor ou do túnel, para mostrar na tela. */
+  error: string | null
+}
+
+export interface RemotePairingOffer {
+  offerId: string
+  /** Link osvacode://pair?p=... que vai no QR. */
+  link: string
+  /** QR em data URL (PNG) para mostrar na tela. */
+  qrDataUrl: string
+  expiresAt: number
+}
+
+/**
+ * O que a janela do desktop manda ao processo principal para espelhar no celular.
+ * Só vai quando há dispositivo conectado.
+ */
+export interface RemoteSnapshot {
+  activeConversationId: string | null
+  cwd: string | null
+  sessions: RemoteSessionSummary[]
+  /** Conversas assinadas por algum dispositivo (ids pedidos em 'watch'). */
+  conversations: RemoteConversation[]
+}
+
+/** Pedidos do processo principal para a janela do desktop executar. */
+export type RemoteRendererCommand =
+  /** Conversas que algum dispositivo está olhando; a janela manda as mensagens delas no snapshot. */
+  | { type: 'watch'; conversationIds: string[] }
+  /** A janela responde com remotePromptRejected quando não consegue mandar. */
+  | { type: 'prompt'; conversationId: string; text: string; deviceName: string }
+  | { type: 'abort'; conversationId: string }

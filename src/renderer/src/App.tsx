@@ -46,6 +46,7 @@ import { Workbench, type CommandRun, type ReviewHunk, type WorkbenchTab } from '
 import { IntegratedTerminal, terminalSessionId } from './components/IntegratedTerminal'
 import { MiniAppsPanel, type MiniAppDraft } from './components/MiniAppsPanel'
 import { PaneStatusBadge, SplitPane, paneStatus } from './components/SplitPane'
+import { useRemoteMirror } from './remoteMirror'
 import {
   artifactContextBlock,
   artifactFromCanva,
@@ -2073,6 +2074,17 @@ export default function App(): JSX.Element {
   }, [])
 
   const stop = useCallback(() => stopConversation(activeIdRef.current), [stopConversation])
+
+  // Acesso remoto: espelha as conversas no celular conectado e atende os pedidos dele.
+  useRemoteMirror({
+    conversations,
+    running,
+    activeId,
+    settings,
+    sendToConversation,
+    stopConversation,
+    modeFor: (conversationId) => modeForRef.current(conversationId)
+  })
 
   const stopDesign = useCallback(() => {
     for (const [key, requestId] of Object.entries(runningRef.current)) {

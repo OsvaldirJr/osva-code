@@ -44,6 +44,8 @@ import { startAutomationHooks } from './automationHooks'
 import { canvaExport, canvaStatus, downloadUrlTo, saveArtifactFile } from './artifacts'
 import type { CanvaExportFormat } from '../shared/canva'
 import { startTunnel, stopTunnel, tunnelUrl } from './tunnel'
+import { RemoteHost } from './remoteHost'
+import type { RemoteSnapshot } from '../shared/remote'
 import {
   callMiniApp,
   cancelMiniAppImport,
@@ -129,6 +131,7 @@ let session: AuthSession | null = null
 let hookPort = AUTOMATION_HOOK_PORT
 let tray: Tray | null = null
 let quitting = false
+let remoteHost: RemoteHost | null = null
 
 // Mini Apps rodam em osva-app://<id>/, uma origem própria fora do app.
 protocol.registerSchemesAsPrivileged([
@@ -202,6 +205,34 @@ async function resolvePermission(
     return 'allow'
   }
   return decision === 'allow' ? 'allow' : 'deny'
+}
+
+function respondPermission(permissionId: string, decision: PermissionDecision): void {
+  pendingPermissions.get(permissionId)?.(decision)
+}
+
+function sendToWindow(channel: string, payload: unknown): void {
+  if (!mainWindow || mainWindow.isDestroyed() || mainWindow.webContents.isDestroyed()) return
+  mainWindow.webContents.send(channel, payload)
+}
+
+function createRemoteHost(): RemoteHost {
+  return new RemoteHost({
+    appVersion: app.getVersion(),
+    terminals: {
+      start: ({ sessionId, cwd, cols, rows }) =>
+        startTerminalSession({ sessionId, target: 'shell', cwd, cols, rows, config: settings.terminal }),
+      write: (sessionId, data) => writeTerminalSession(sessionId, data),
+      resize: (sessionId, cols, rows) => resizeTerminalSession(sessionId, cols, rows),
+      stop: (sessionId) => stopTerminalSession(sessionId),
+      history: (sessionId) => getTerminalHistory(sessionId),
+      list: () => listTerminalSessions()
+    },
+    toRenderer: (command) => sendToWindow('remote:command', command),
+    respondPermission: (permissionId, decision) => respondPermission(permissionId, decision),
+    onState: (state) => sendToWindow('remote:state', state),
+    onPaired: (deviceName) => sendToWindow('remote:paired', deviceName)
+  })
 }
 
 function createWindow(): void {
@@ -670,7 +701,7 @@ function registerIpc(): void {
   ipcMain.handle(
     'chat:permission-response',
     (_event, permissionId: string, decision: PermissionDecision) => {
-      pendingPermissions.get(permissionId)?.(decision)
+      respondPermission(permissionId, decision)
     }
   )
 
@@ -839,8 +870,8 @@ function registerIpc(): void {
   })
 
   setTerminalEventSink((event) => {
-    if (!mainWindow || mainWindow.isDestroyed() || mainWindow.webContents.isDestroyed()) return
-    mainWindow.webContents.send('terminal:event', event)
+    remoteHost?.onTerminalEvent(event)
+    sendToWindow('terminal:event', event)
   })
   ipcMain.handle('terminal:tools', () => detectTerminalTools())
   ipcMain.handle('cli:limits', (_event, fresh?: boolean) => readCliLimits(settings.terminal, fresh === true))
@@ -890,6 +921,22 @@ function registerIpc(): void {
   })
   ipcMain.handle('terminal:history', (_event, sessionId: string) => getTerminalHistory(sessionId))
   ipcMain.handle('terminal:list', () => listTerminalSessions())
+
+  // Acesso remoto (app do celular)
+  const remote = (): RemoteHost => {
+    if (!remoteHost) throw new Error('O acesso remoto ainda está iniciando.')
+    return remoteHost
+  }
+  ipcMain.handle('remote:state', () => remote().state())
+  ipcMain.handle('remote:set-enabled', (_event, enabled: boolean) => remote().setEnabled(enabled === true))
+  ipcMain.handle('remote:start-pairing', () => remote().startPairing())
+  ipcMain.handle('remote:cancel-pairing', () => remote().cancelPairing())
+  ipcMain.handle('remote:revoke', (_event, deviceId: string) => remote().revoke(deviceId))
+  ipcMain.handle('remote:set-tunnel', (_event, on: boolean) => remote().setTunnel(on === true))
+  ipcMain.on('remote:publish', (_event, snapshot: RemoteSnapshot) => remoteHost?.updateSnapshot(snapshot))
+  ipcMain.on('remote:prompt-rejected', (_event, conversationId: string, message: string) =>
+    remoteHost?.promptRejected(String(conversationId), String(message))
+  )
 }
 
 /**
@@ -1002,12 +1049,18 @@ function deliverHook(event: AutomationHookEvent): void {
 app.whenReady().then(async () => {
   settings = loadSettings()
   session = loadSessionFile()
+  remoteHost = createRemoteHost()
   protocol.handle(MINI_APP_SCHEME, (request) => handleMiniAppRequest(request))
   registerIpc()
   try {
     hookPort = await startAutomationHooks(() => settings, deliverHook)
   } catch (err) {
     console.error('Não foi possível abrir o endereço das automações:', err)
+  }
+  try {
+    await remoteHost.init()
+  } catch (err) {
+    console.error('Não foi possível iniciar o acesso remoto:', err)
   }
   registerPowerHandlers()
   installTray()
@@ -1026,6 +1079,7 @@ app.on('window-all-closed', () => {
 app.on('before-quit', () => {
   quitting = true
   stopTunnel()
+  remoteHost?.shutdown()
   closeAllTerminals()
   closeAllCliAgents()
   flushMiniAppStores()
