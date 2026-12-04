@@ -11,6 +11,7 @@ import type { McpManager } from './mcp'
 import { beginFileChange } from './changes'
 import { applyWorkspaceEdit, normalizeWorkspacePath } from './fileEdit'
 import { runInFolder, searchWorkspace } from './workspaceActions'
+import { designsFromToolResult, isCanvaServer } from '../shared/canva'
 import { explainToolCall, summarizeToolResult, SIMPLIFY_SYSTEM_PROMPT } from './humanizer'
 
 /**
@@ -895,6 +896,13 @@ export async function runChat(options: {
 
         if (ok && finishChange) {
           for (const change of finishChange()) emit({ type: 'file-change', change })
+        }
+
+        const serverConfig = entry ? mcp.serverConfig(entry.serverId) : undefined
+        if (ok && serverConfig && isCanvaServer(serverConfig)) {
+          for (const design of designsFromToolResult(resultText)) {
+            emit({ type: 'canva-design', callId: tc.id, design })
+          }
         }
 
         const summary =

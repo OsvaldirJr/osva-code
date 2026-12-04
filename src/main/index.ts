@@ -41,6 +41,8 @@ import {
 import { expandSlashCommands, listSlashCommands } from './slashCommands'
 import { readFileAttachment, readFolderAttachment, readImageAttachment } from './attach'
 import { startAutomationHooks } from './automationHooks'
+import { canvaExport, canvaStatus, downloadUrlTo, saveArtifactFile } from './artifacts'
+import type { CanvaExportFormat } from '../shared/canva'
 import { startTunnel, stopTunnel, tunnelUrl } from './tunnel'
 import {
   createWorkspaceWorktree,
@@ -68,6 +70,7 @@ import {
 } from './terminal'
 import { AUTOMATION_HOOK_PORT } from '../shared/types'
 import { designInstructions } from '../shared/design'
+import { ARTIFACT_INSTRUCTIONS } from '../shared/artifactPrompt'
 import type {
   CliAgentId,
   TerminalTarget,
@@ -251,6 +254,18 @@ function registerIpc(): void {
   })
 
   ipcMain.handle('mcp:status', () => mcp.status(allMcpServers()))
+
+  ipcMain.handle('artifact:save', async (_event, folder: string | null, defaultName: string, content: string) => {
+    if (!mainWindow) return null
+    return saveArtifactFile(mainWindow, folder || null, defaultName, content, app.getPath('downloads'))
+  })
+  ipcMain.handle('artifact:download-url', async (_event, url: string, defaultName: string, folder: string | null) => {
+    if (!mainWindow) return null
+    return downloadUrlTo(mainWindow, url, defaultName, folder || null, app.getPath('downloads'))
+  })
+  ipcMain.handle('canva:export', (_event, designId: string, format: CanvaExportFormat) =>
+    canvaExport(mcp, allMcpServers(), designId, format)
+  )
   ipcMain.handle('hooks:port', () => hookPort)
 
 
@@ -466,6 +481,15 @@ function registerIpc(): void {
 
       if (options?.design) {
         systemPrompt += `\n\n${designInstructions(options.design)}`
+      } else {
+        systemPrompt += `\n\n${ARTIFACT_INSTRUCTIONS}`
+        // os CLIs (Claude, Cursor…) usam os MCPs deles, não os do app
+        if (!options?.cliAgent && canvaStatus(mcp, allMcpServers()).connected) {
+          systemPrompt +=
+            '\n\nCanva: as ferramentas do Canva estão conectadas. Quando o usuário pedir uma apresentação, ' +
+            'documento, banner ou post, crie o design no Canva com elas (não em HTML) e diga o título do design. ' +
+            'Para editar um design existente, use o design_id informado e as ferramentas de edição do Canva.'
+        }
       }
 
       const controller = new AbortController()

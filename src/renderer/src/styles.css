@@ -6219,3 +6219,310 @@ body.docs-resizing {
     transform: translateY(8px);
   }
 }
+
+/* ---------- Painel de artefatos ---------- */
+
+.artifact-panel {
+  overflow: hidden;
+}
+
+.artifact-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 8px;
+  flex-wrap: wrap;
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--border);
+  min-width: 0;
+}
+
+.artifact-title {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+  font-size: 12px;
+}
+
+.artifact-title strong {
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.artifact-title span {
+  color: var(--text-dim);
+  font-size: 11px;
+  flex-shrink: 0;
+}
+
+.artifact-segment,
+.artifact-actions,
+.artifact-versions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.artifact-segment {
+  padding: 2px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+}
+
+.artifact-segment button,
+.artifact-actions button,
+.artifact-versions button,
+.artifact-banner button,
+.canva-actions button,
+.canva-export button,
+.canva-links button,
+.artifact-chip-open {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+  border: 1px solid var(--border);
+  background: transparent;
+  color: var(--text-dim);
+  border-radius: 7px;
+  padding: 4px 8px;
+}
+
+.artifact-segment button {
+  border-color: transparent;
+}
+
+.artifact-segment button.active,
+.artifact-actions button.active,
+.canva-actions button.active {
+  background: var(--accent-soft);
+  border-color: rgba(139, 156, 255, 0.5);
+  color: var(--text);
+}
+
+.artifact-actions button:hover,
+.artifact-versions button:hover:not(:disabled),
+.artifact-banner button:hover,
+.canva-actions button:hover,
+.canva-export button:hover:not(:disabled),
+.canva-links button:hover {
+  color: var(--text);
+  border-color: var(--accent);
+}
+
+.artifact-versions button:disabled,
+.canva-export button:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.artifact-versions select,
+.canva-export select {
+  font: inherit;
+  font-size: 12px;
+  background: var(--bg-input);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  padding: 3px 6px;
+  max-width: 190px;
+}
+
+.artifact-banner {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px;
+  font-size: 12px;
+  color: var(--warn);
+  background: rgba(232, 184, 74, 0.08);
+  border-bottom: 1px solid var(--border);
+}
+
+.artifact-banner span {
+  flex: 1;
+  min-width: 0;
+}
+
+.artifact-banner button.primary,
+.canva-actions button.primary {
+  background: var(--accent-deep);
+  border-color: var(--accent-deep);
+  color: #fff;
+}
+
+.artifact-stage {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+}
+
+.artifact-stage.split > * {
+  flex: 1 1 50%;
+  min-width: 0;
+}
+
+.artifact-stage.split > .artifact-editor {
+  border-right: 1px solid var(--border);
+}
+
+.artifact-editor {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+}
+
+.artifact-preview {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.artifact-inspector {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding: 6px 10px;
+  font-size: 12px;
+  color: var(--text-dim);
+  border-bottom: 1px solid var(--border);
+}
+
+.artifact-inspector label {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.artifact-inspector input[type='color'] {
+  width: 26px;
+  height: 20px;
+  padding: 0;
+  border: 1px solid var(--border);
+  background: transparent;
+}
+
+.artifact-inspector input[type='number'] {
+  width: 58px;
+  font: inherit;
+  background: var(--bg-input);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 2px 4px;
+}
+
+.artifact-tag {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  color: var(--accent);
+}
+
+.artifact-status {
+  padding: 6px 10px;
+  font-size: 12px;
+  color: var(--text-dim);
+  border-top: 1px solid var(--border);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.canva-card {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 14px;
+}
+
+.canva-thumb {
+  width: 100%;
+  max-height: 360px;
+  object-fit: contain;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: #fff;
+}
+
+.canva-thumb-empty {
+  display: grid;
+  place-items: center;
+  min-height: 160px;
+  color: #555;
+  font-size: 13px;
+  text-align: center;
+  padding: 16px;
+}
+
+.canva-actions,
+.canva-export {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.canva-links {
+  list-style: none;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.canva-links li {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--text-dim);
+}
+
+.canva-links li span {
+  flex: 1;
+}
+
+.canva-hint {
+  font-size: 12px;
+  color: var(--text-dim);
+  line-height: 1.5;
+}
+
+.artifact-chip {
+  gap: 4px;
+}
+
+.artifact-chip-open {
+  border: 0;
+  padding: 0;
+  color: var(--text);
+  max-width: 260px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.artifact-frame {
+  container-type: inline-size;
+}
+
+@container (max-width: 560px) {
+  .artifact-stage.split {
+    flex-direction: column;
+  }
+
+  .artifact-stage.split > .artifact-editor {
+    border-right: 0;
+    border-bottom: 1px solid var(--border);
+  }
+}

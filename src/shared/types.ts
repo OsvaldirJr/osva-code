@@ -742,6 +742,8 @@ export type StreamEvent =
   | { type: 'file-change'; change: FileChange }
   /** Desenho pronto para o canvas da área Design. */
   | { type: 'design-update'; design: import('./design').DesignSnapshot }
+  /** Design do Canva criado ou citado por uma ferramenta do servidor MCP do Canva. */
+  | { type: 'canva-design'; callId: string; design: import('./canva').CanvaDesign }
   /** Saída de um comando rodado na pasta de trabalho. */
   | { type: 'command-output'; command: string; output: string; ok: boolean }
   /** Geração interrompida por algo externo (computador dormiu, conexão caiu): é retomável. */
@@ -785,4 +787,12 @@ export interface BrowserState {
 export interface ChatEventPayload {
   requestId: string
   event: StreamEvent
+}
+
+/** Estado do servidor MCP do Canva nas configurações. */
+export interface CanvaStatus {
+  configured: boolean
+  connected: boolean
+  error?: string
+  tools: string[]
 }

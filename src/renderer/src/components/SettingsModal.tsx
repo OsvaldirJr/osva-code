@@ -1,3 +1,4 @@
+import { CANVA_MCP_PRESET, isCanvaServer } from '../../../shared/canva'
 import { useEffect, useState } from 'react'
 import type { AppSettings, McpServerConfig, McpServerStatus, ProviderConfig, TerminalToolStatus } from '../../../shared/types'
 import { Plus, Brain, Plug, MessageSquare, Search, Key, Sparkles, X, Cloud, Users, Workflow, TerminalSquare, Scale, Bot } from 'lucide-react'
@@ -115,6 +116,16 @@ export function SettingsModal({
           model: 'gemini-2.5-flash'
         }
       ]
+    }))
+  }
+
+  const hasCanva = draft.mcpServers.some((server) => isCanvaServer(server))
+
+  /** Servidor oficial do Canva. O login (OAuth) abre no navegador quando o app conecta. */
+  const addCanva = (): void => {
+    setDraft((d) => ({
+      ...d,
+      mcpServers: [...d.mcpServers, { ...CANVA_MCP_PRESET, id: crypto.randomUUID(), args: [...CANVA_MCP_PRESET.args] }]
     }))
   }
 
@@ -386,6 +397,15 @@ export function SettingsModal({
               <button className="add" onClick={addServer} style={{ display: 'flex', alignItems: 'center', gap: '6px', justifyContent: 'center' }}>
                 <Plus size={16} /> Adicionar servidor MCP
               </button>
+              {!hasCanva && (
+                <button className="add" onClick={addCanva} style={{ display: 'flex', alignItems: 'center', gap: '6px', justifyContent: 'center' }}>
+                  <Plus size={16} /> Conectar Canva
+                </button>
+              )}
+              <p className="help">
+                O Canva cria, edita e exporta designs pelo chat. Ao salvar, o login do Canva abre no
+                navegador. Os designs aparecem no painel de Artefatos.
+              </p>
 
               {Object.keys(draft.toolPermissions).length > 0 && (
                 <div className="card">
