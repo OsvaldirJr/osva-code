@@ -7,7 +7,7 @@ import type {
 } from 'openai/resources/chat/completions'
 import type { ChatMessage, FileChange, ProviderConfig, StreamEvent } from '../shared/types'
 import { normalizeDesign, type DesignContext } from '../shared/design'
-import type { McpManager } from './mcp'
+import type { McpTools } from './mcp'
 import { beginFileChange } from './changes'
 import { applyWorkspaceEdit, normalizeWorkspacePath } from './fileEdit'
 import { runInFolder, searchWorkspace } from './workspaceActions'
@@ -204,7 +204,7 @@ const DESIGN_TOOL: ChatCompletionTool = {
   }
 }
 
-function buildTools(mcp: McpManager, design: boolean): ChatCompletionTool[] {
+function buildTools(mcp: McpTools, design: boolean): ChatCompletionTool[] {
   const all = mcp.listNamespacedTools()
   const hasReadText = all.some(
     (entry) => entry.serverId === '__workspace' && entry.tool.name === 'read_text_file'
@@ -471,7 +471,7 @@ function findJsonObjects(text: string): string[] {
  * (ex.: {"name": "tool", "arguments": {...}}) em vez de usar o mecanismo
  * nativo. Este fallback detecta esses casos e converte em chamadas reais.
  */
-function extractTextualToolCalls(text: string, mcp: McpManager): PendingToolCall[] {
+function extractTextualToolCalls(text: string, mcp: McpTools): PendingToolCall[] {
   const calls: PendingToolCall[] = []
   for (const candidate of findJsonObjects(text)) {
     try {
@@ -546,7 +546,7 @@ export async function runChat(options: {
   provider: ProviderConfig
   systemPrompt: string
   history: ChatMessage[]
-  mcp: McpManager
+  mcp: McpTools
   emit: (event: StreamEvent) => void
   requestPermission: (request: PermissionRequest) => Promise<'allow' | 'deny'>
   signal: AbortSignal

@@ -100,7 +100,8 @@ export function Sidebar({
   mcpStatus,
   conversations,
   activeId,
-  generatingId,
+  generatingIds,
+  secondaryId = null,
   runningTerminals,
   remoteChats,
   onImportRemote,
@@ -122,7 +123,10 @@ export function Sidebar({
   mcpStatus: McpServerStatus[]
   conversations: Conversation[]
   activeId: string | null
-  generatingId: string | null
+  /** Conversas gerando agora (podem ser várias). */
+  generatingIds: string[]
+  /** Conversa aberta no painel direito do modo dividido. */
+  secondaryId?: string | null
   runningTerminals?: string[]
   remoteChats: RemoteChatStub[]
   onImportRemote: (remote: RemoteChatStub) => void
@@ -298,12 +302,12 @@ export function Sidebar({
               return (
               <div
                 key={c.id}
-                className={`conversation-item ${c.id === activeId ? 'active' : ''}`}
+                className={`conversation-item ${c.id === activeId ? 'active' : ''} ${c.id === secondaryId ? 'split-active' : ''}`}
                 onClick={() => onSelect(c.id)}
               >
                 <div className="conversation-text">
                   <span className="conversation-title">
-                    {(c.id === generatingId || cliRunning) && <span className="generating-dot" />}
+                    {(generatingIds.includes(c.id) || cliRunning) && <span className="generating-dot" />}
                     {c.title}
                   </span>
                   <span className="conversation-meta-row">

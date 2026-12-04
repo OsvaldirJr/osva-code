@@ -519,24 +519,30 @@ function registerIpc(): void {
         }).finally(() => activeRequests.delete(requestId))
         return
       }
+      // cada geração fica presa à pasta da conversa dela, mesmo com outra rodando ao lado
+      const scope = await mcp.acquire(folder)
       if (options?.compact) {
         // Modelo comum: o resumo vem do próprio modelo ativo, sem ferramentas que alterem arquivos.
         if (!provider) {
           emit({ type: 'error', message: 'Nenhum provedor de modelo configurado para compactar.' })
           emit({ type: 'done' })
           activeRequests.delete(requestId)
+          scope.release()
           return
         }
         void runChat({
           provider,
           systemPrompt,
           history: [...history, { role: 'user', content: COMPACT_PROMPT }],
-          mcp,
+          mcp: scope,
           emit: compactEmit(emit, controller.signal),
           requestPermission: async () => 'deny',
           signal: controller.signal,
           allowFileWrites: false
-        }).finally(() => activeRequests.delete(requestId))
+        }).finally(() => {
+          activeRequests.delete(requestId)
+          scope.release()
+        })
         return
       }
       const run = useFlow
@@ -545,7 +551,7 @@ function registerIpc(): void {
             providers: settings.providers,
             systemPrompt,
             history,
-            mcp,
+            mcp: scope,
             emit,
             requestPermission,
             signal: controller.signal,
@@ -560,7 +566,7 @@ function registerIpc(): void {
               providers: settings.providers,
               systemPrompt,
               history,
-              mcp,
+              mcp: scope,
               emit,
               requestPermission,
               signal: controller.signal,
@@ -570,14 +576,17 @@ function registerIpc(): void {
             provider: provider!,
             systemPrompt,
             history,
-            mcp,
+            mcp: scope,
             emit,
             requestPermission,
             signal: controller.signal,
             allowFileWrites: mode !== 'propose',
             design: options?.design
           })
-      void run.finally(() => activeRequests.delete(requestId))
+      void run.finally(() => {
+        activeRequests.delete(requestId)
+        scope.release()
+      })
     }
   )
 
