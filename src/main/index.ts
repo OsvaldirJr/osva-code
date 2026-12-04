@@ -8,6 +8,17 @@ import {
   browserState,
   setBrowserBounds
 } from './browser'
+import {
+  attachGamePreview,
+  clearGameLogs,
+  detectGameSources,
+  gameCommand,
+  gameLogs,
+  gameState,
+  loadGame,
+  setGameAutoReload,
+  setGameBounds
+} from './gamePreview'
 import { mkdirSync, readFileSync, statSync, writeFileSync } from 'fs'
 import { join } from 'path'
 import { randomUUID } from 'crypto'
@@ -100,6 +111,8 @@ import type {
   ChatMessage,
   BrowserBounds,
   ChatSendOptions,
+  GameCommand,
+  GameSource,
   DecisionProviderConfig,
   DecisionRequest,
   OpenBotServerConfig,
@@ -265,6 +278,7 @@ function createWindow(): void {
   })
 
   attachEmbeddedBrowser(mainWindow, () => mcp.workspaceFolder())
+  attachGamePreview(mainWindow, join(__dirname, '../preload/game.js'))
 
   if (process.env.ELECTRON_RENDERER_URL) {
     mainWindow.loadURL(process.env.ELECTRON_RENDERER_URL)
@@ -867,6 +881,19 @@ function registerIpc(): void {
   ipcMain.handle('browser:state', () => browserState())
   ipcMain.handle('browser:external', () => {
     browserOpenExternal()
+  })
+
+  ipcMain.handle('game:detect', (_event, folder: string | null) => detectGameSources(folder))
+  ipcMain.handle('game:load', (_event, source: GameSource, folder: string | null) => loadGame(source, folder))
+  ipcMain.handle('game:command', (_event, command: GameCommand) => gameCommand(command))
+  ipcMain.handle('game:auto-reload', (_event, enabled: boolean) => setGameAutoReload(Boolean(enabled)))
+  ipcMain.handle('game:bounds', (_event, bounds: BrowserBounds | null) => {
+    setGameBounds(bounds)
+  })
+  ipcMain.handle('game:state', () => gameState())
+  ipcMain.handle('game:logs', () => gameLogs())
+  ipcMain.handle('game:clear-logs', () => {
+    clearGameLogs()
   })
 
   setTerminalEventSink((event) => {

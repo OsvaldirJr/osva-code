@@ -10,6 +10,7 @@ import {
   FileText,
   Folder,
   FolderOpen,
+  Gamepad2,
   Globe,
   RotateCw,
   Search,
@@ -28,13 +29,14 @@ import type {
 import { artifactFromChange, type Artifact, type ArtifactDraft, type ArtifactSource } from '../artifacts'
 import { ArtifactPanel } from './ArtifactPanel'
 import { FileEditor } from './FileEditor'
+import { GamePreview } from './GamePreview'
 import { IntegratedTerminal } from './IntegratedTerminal'
 
 function folderName(path: string): string {
   return path.split(/[/\\]/).filter(Boolean).pop() ?? path
 }
 
-export type WorkbenchTab = 'files' | 'changes' | 'artifacts' | 'browser' | 'terminal'
+export type WorkbenchTab = 'files' | 'changes' | 'artifacts' | 'browser' | 'game' | 'terminal'
 
 export interface CommandRun {
   command: string
@@ -328,6 +330,13 @@ export function Workbench({
           </button>
           <button className={tab === 'browser' ? 'active' : ''} onClick={() => leaveEditor(() => onTab('browser'))}>
             <Globe size={14} /> Navegador
+          </button>
+          <button
+            className={tab === 'game' ? 'active' : ''}
+            title="Rodar e testar o jogo do projeto aqui no painel"
+            onClick={() => leaveEditor(() => onTab('game'))}
+          >
+            <Gamepad2 size={14} /> Jogo
           </button>
           <button className={tab === 'terminal' ? 'active' : ''} onClick={() => leaveEditor(() => onTab('terminal'))}>
             <TerminalSquare size={14} /> Terminal
@@ -715,6 +724,10 @@ export function Workbench({
           onDraftPrompt={onDraftPrompt}
           onSaveMiniApp={onSaveMiniApp}
         />
+      )}
+
+      {tab === 'game' && (
+        <GamePreview folder={folder ?? null} active={!covered} onDraftPrompt={onDraftPrompt} />
       )}
 
       {tab === 'browser' && (

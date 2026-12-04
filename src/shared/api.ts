@@ -4,6 +4,11 @@ import type {
   AuthSession,
   BrowserBounds,
   BrowserState,
+  GameCommand,
+  GameLogEntry,
+  GameSource,
+  GameSourceScan,
+  GameState,
   AutomationHookEvent,
   ChatEventPayload,
   ChatMessage,
@@ -166,6 +171,19 @@ export interface OsvaCodeApi {
   /** Abre a URL atual no navegador do sistema. */
   openBrowserExternal: () => Promise<void>
   onBrowserState: (callback: (state: BrowserState) => void) => () => void
+  /** Procura servidores de dev no localhost e arquivos index.html na pasta. */
+  detectGameSources: (folder: string | null) => Promise<GameSourceScan>
+  /** Abre o jogo no painel: um servidor (URL) ou um HTML da pasta, servido por um servidor local. */
+  loadGame: (source: GameSource, folder: string | null) => Promise<GameState>
+  gameCommand: (command: GameCommand) => Promise<GameState>
+  setGameAutoReload: (enabled: boolean) => Promise<GameState>
+  /** null esconde a view nativa do jogo. */
+  setGameBounds: (bounds: BrowserBounds | null) => Promise<void>
+  getGameState: () => Promise<GameState>
+  getGameLogs: () => Promise<GameLogEntry[]>
+  clearGameLogs: () => Promise<void>
+  onGameState: (callback: (state: GameState) => void) => () => void
+  onGameLogs: (callback: (logs: GameLogEntry[]) => void) => () => void
   terminalTools: () => Promise<TerminalToolStatus>
   terminalStart: (input: {
     sessionId: string

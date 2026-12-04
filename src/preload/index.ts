@@ -1,5 +1,12 @@
 import { contextBridge, ipcRenderer } from 'electron'
-import type { AutomationHookEvent, BrowserState, ChatEventPayload, TerminalEvent } from '../shared/types'
+import type {
+  AutomationHookEvent,
+  BrowserState,
+  ChatEventPayload,
+  GameLogEntry,
+  GameState,
+  TerminalEvent
+} from '../shared/types'
 import type { OsvaCodeApi } from '../shared/api'
 import type { RemoteHostState, RemoteRendererCommand } from '../shared/remote'
 
@@ -95,6 +102,24 @@ const api: OsvaCodeApi = {
     const listener = (_event: Electron.IpcRendererEvent, state: BrowserState): void => callback(state)
     ipcRenderer.on('browser:state', listener)
     return () => ipcRenderer.removeListener('browser:state', listener)
+  },
+  detectGameSources: (folder) => ipcRenderer.invoke('game:detect', folder),
+  loadGame: (source, folder) => ipcRenderer.invoke('game:load', source, folder),
+  gameCommand: (command) => ipcRenderer.invoke('game:command', command),
+  setGameAutoReload: (enabled) => ipcRenderer.invoke('game:auto-reload', enabled),
+  setGameBounds: (bounds) => ipcRenderer.invoke('game:bounds', bounds),
+  getGameState: () => ipcRenderer.invoke('game:state'),
+  getGameLogs: () => ipcRenderer.invoke('game:logs'),
+  clearGameLogs: () => ipcRenderer.invoke('game:clear-logs'),
+  onGameState: (callback) => {
+    const listener = (_event: Electron.IpcRendererEvent, state: GameState): void => callback(state)
+    ipcRenderer.on('game:state', listener)
+    return () => ipcRenderer.removeListener('game:state', listener)
+  },
+  onGameLogs: (callback) => {
+    const listener = (_event: Electron.IpcRendererEvent, logs: GameLogEntry[]): void => callback(logs)
+    ipcRenderer.on('game:logs', listener)
+    return () => ipcRenderer.removeListener('game:logs', listener)
   },
   cliLimits: (fresh) => ipcRenderer.invoke('cli:limits', fresh),
   cliAuth: (agent) => ipcRenderer.invoke('cli:auth', agent),

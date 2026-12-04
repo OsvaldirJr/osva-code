@@ -796,3 +796,54 @@ export interface CanvaStatus {
   error?: string
   tools: string[]
 }
+
+/** Situação do jogo no painel de pré-visualização. */
+export type GameStatus = 'idle' | 'loading' | 'running' | 'paused' | 'crashed' | 'error'
+
+export interface GameState {
+  url: string
+  title: string
+  status: GameStatus
+  /** Rótulo curto do que está rodando (servidor detectado ou arquivo da pasta). */
+  sourceLabel: string
+  muted: boolean
+  paused: boolean
+  /** O teclado está com o jogo (o app não recebe as teclas). */
+  focused: boolean
+  /** Quadros por segundo medidos pelo requestAnimationFrame; null quando o jogo não usa rAF. */
+  fps: number | null
+  /** Recarrega sozinho quando um arquivo da pasta servida muda. */
+  autoReload: boolean
+  /** A pasta servida está sendo observada (só vale para arquivos, não para servidores de dev). */
+  watching: boolean
+  error?: string
+}
+
+export type GameLogLevel = 'log' | 'info' | 'warn' | 'error'
+
+export interface GameLogEntry {
+  id: number
+  level: GameLogLevel
+  message: string
+  /** Pilha ou origem (arquivo:linha) quando o jogo informa. */
+  detail?: string
+  at: number
+  /** Mensagens iguais em sequência viram uma linha só, com contador. */
+  count: number
+}
+
+export interface GameSource {
+  kind: 'server' | 'file'
+  /** URL do servidor (kind = server) ou caminho relativo do HTML na pasta (kind = file). */
+  target: string
+  label: string
+  detail?: string
+}
+
+export interface GameSourceScan {
+  sources: GameSource[]
+  /** Dica quando o projeto tem script de dev mas nenhum servidor respondeu. */
+  hint?: string
+}
+
+export type GameCommand = 'reload' | 'hard-reload' | 'pause' | 'resume' | 'mute' | 'unmute' | 'stop' | 'focus'

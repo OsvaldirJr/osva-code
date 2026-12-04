@@ -1680,7 +1680,7 @@ export default function App(): JSX.Element {
         })
         if (conversationId === activeIdRef.current) {
           setWorkbenchOpen(true)
-          setWorkbenchTab((current) => (current === 'browser' ? current : 'changes'))
+          setWorkbenchTab((current) => (current === 'browser' || current === 'game' ? current : 'changes'))
         }
         return
       }
