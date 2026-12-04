@@ -19,6 +19,8 @@ import {
   setGameAutoReload,
   setGameBounds
 } from './gamePreview'
+import { mobileDevicesPromptBlock, scanMobileDevices, startMobileDevice } from './devices'
+import type { MobilePlatform } from '../shared/devices'
 import { mkdirSync, readFileSync, statSync, writeFileSync } from 'fs'
 import { join } from 'path'
 import { randomUUID } from 'crypto'
@@ -597,6 +599,8 @@ function registerIpc(): void {
         systemPrompt += projectPromptBlock(folder, loadProjectContext(folder))
       }
 
+      systemPrompt += await mobileDevicesPromptBlock(folder)
+
       if (mode === 'propose') {
         systemPrompt += '\n\nATENÇÃO: Você está no modo "APENAS PROPOR". VOCÊ ESTÁ PROIBIDO DE MODIFICAR, ESCREVER OU CRIAR ARQUIVOS. Apenas sugira e mostre os códigos na resposta.'
       }
@@ -883,6 +887,10 @@ function registerIpc(): void {
     browserOpenExternal()
   })
 
+  ipcMain.handle('devices:scan', (_event, folder: string | null) => scanMobileDevices(folder))
+  ipcMain.handle('devices:start', (_event, platform: MobilePlatform, id: string) =>
+    startMobileDevice(platform, String(id))
+  )
   ipcMain.handle('game:detect', (_event, folder: string | null) => detectGameSources(folder))
   ipcMain.handle('game:load', (_event, source: GameSource, folder: string | null) => loadGame(source, folder))
   ipcMain.handle('game:command', (_event, command: GameCommand) => gameCommand(command))

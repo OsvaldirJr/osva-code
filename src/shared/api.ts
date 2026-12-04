@@ -171,6 +171,10 @@ export interface OsvaCodeApi {
   /** Abre a URL atual no navegador do sistema. */
   openBrowserExternal: () => Promise<void>
   onBrowserState: (callback: (state: BrowserState) => void) => () => void
+  /** Emuladores Android e simuladores iOS da máquina; vazio se não houver SDK/Xcode. */
+  scanMobileDevices: (folder: string | null) => Promise<import('./devices').MobileDeviceScan>
+  /** Liga o dispositivo em processo solto (não trava nem prende o app ao fechar). */
+  startMobileDevice: (platform: import('./devices').MobilePlatform, id: string) => Promise<void>
   /** Procura servidores de dev no localhost e arquivos index.html na pasta. */
   detectGameSources: (folder: string | null) => Promise<GameSourceScan>
   /** Abre o jogo no painel: um servidor (URL) ou um HTML da pasta, servido por um servidor local. */

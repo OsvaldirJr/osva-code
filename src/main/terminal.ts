@@ -336,6 +336,11 @@ function nvmBinDirs(home: string): string[] {
   }
 }
 
+/** PATH já resolvido, sem abrir o shell de login (null se ainda não foi calculado). */
+export function cachedShellPath(): string | null {
+  return cachedEnvPath
+}
+
 export function resolveShellPath(forceRefresh = false): string {
   if (cachedEnvPath && !forceRefresh) return cachedEnvPath
   const home = homedir()

@@ -103,6 +103,8 @@ const api: OsvaCodeApi = {
     ipcRenderer.on('browser:state', listener)
     return () => ipcRenderer.removeListener('browser:state', listener)
   },
+  scanMobileDevices: (folder) => ipcRenderer.invoke('devices:scan', folder),
+  startMobileDevice: (platform, id) => ipcRenderer.invoke('devices:start', platform, id),
   detectGameSources: (folder) => ipcRenderer.invoke('game:detect', folder),
   loadGame: (source, folder) => ipcRenderer.invoke('game:load', source, folder),
   gameCommand: (command) => ipcRenderer.invoke('game:command', command),
