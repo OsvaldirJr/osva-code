@@ -219,7 +219,7 @@ export function SplitPane(props: SplitPaneProps): JSX.Element {
                 value={input}
                 disabled={!ready}
                 rows={1}
-                placeholder={ready ? 'Mensagem para este painel  ·  / para ações e skills' : 'Defina a pasta desta conversa'}
+                placeholder={ready ? 'Mensagem para este painel' : 'Defina a pasta desta conversa'}
                 onChange={(e) => props.onInput(e.target.value)}
                 onKeyDown={(e) => {
                   if (e.key === 'Enter' && !e.shiftKey) {

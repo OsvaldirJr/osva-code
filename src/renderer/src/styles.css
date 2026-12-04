@@ -6559,7 +6559,31 @@ body.docs-resizing {
 }
 
 .main.split-on .chat-header {
+  grid-template-columns: auto minmax(90px, 1fr) auto;
   padding-right: 14px;
+}
+
+/* painéis estreitos: o texto ocupa a linha toda e os controles descem para baixo dele */
+.main.split-on .composer {
+  flex-wrap: wrap;
+  border-radius: 18px;
+}
+
+.main.split-on .composer textarea {
+  order: -1;
+  flex: 1 1 100%;
+  padding: 6px 6px 2px;
+}
+
+.main.split-on .composer-right {
+  margin-left: auto;
+  min-width: 0;
+  flex-shrink: 1;
+}
+
+.main.split-on .composer-model {
+  max-width: 150px;
+  min-width: 0;
 }
 
 .main.split-on .chat-terminal-stage {
