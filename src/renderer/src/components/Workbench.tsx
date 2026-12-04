@@ -109,6 +109,7 @@ export function Workbench({
   artifactChatLinked,
   onToggleArtifactChatLink,
   onDraftPrompt,
+  onSaveMiniApp,
   onClearChanges,
   commands,
   onAcceptChange,
@@ -140,6 +141,8 @@ export function Workbench({
   artifactChatLinked: boolean
   onToggleArtifactChatLink: () => void
   onDraftPrompt: (text: string) => void
+  /** Leva o HTML de um artefato para a galeria de Mini Apps. */
+  onSaveMiniApp?: (title: string, html: string) => void
   onClearChanges: () => void
   commands: CommandRun[]
   onAcceptChange: (path: string) => void
@@ -719,6 +722,7 @@ export function Workbench({
           onCommit={onCommitArtifact}
           onToggleChatLink={onToggleArtifactChatLink}
           onDraftPrompt={onDraftPrompt}
+          onSaveMiniApp={onSaveMiniApp}
         />
       )}
 

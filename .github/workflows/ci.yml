@@ -25,6 +25,11 @@ jobs:
       - run: npm ci
       - run: npm run typecheck
       - run: npm run build
+      # app do celular (Expo): só tipos, sem build nativo
+      - run: npm ci
+        working-directory: mobile
+      - run: npm run typecheck
+        working-directory: mobile
 
   # Empacota os instaladores. Roda em push na main, em tag (vX.Y.Z) ou disparo manual.
   # Só publica release em tag; nos demais casos os instaladores ficam como artefato da execução.

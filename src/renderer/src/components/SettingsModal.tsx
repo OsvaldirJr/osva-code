@@ -1,14 +1,15 @@
 import { CANVA_MCP_PRESET, isCanvaServer } from '../../../shared/canva'
 import { useEffect, useState } from 'react'
 import type { AppSettings, McpServerConfig, McpServerStatus, ProviderConfig, TerminalToolStatus } from '../../../shared/types'
-import { Plus, Brain, Plug, MessageSquare, Search, Key, Sparkles, X, Cloud, Users, Workflow, TerminalSquare, Scale, Bot } from 'lucide-react'
+import { Plus, Brain, Plug, MessageSquare, Search, Key, Sparkles, X, Cloud, Users, Workflow, TerminalSquare, Scale, Bot, Smartphone } from 'lucide-react'
 import { AgentTeamsPanel } from './AgentTeamsPanel'
 import { ModelFlowsPanel } from './ModelFlowsPanel'
 import { DecisionsPanel } from './DecisionsPanel'
 import { BotsSettingsPanel } from './BotsSettingsPanel'
+import { RemoteAccessPanel } from './RemoteAccessPanel'
 import { normalizeBotsConfig } from '../../../shared/bots'
 
-export type SettingsTab = 'modelos' | 'decisoes' | 'bots' | 'mcp' | 'comportamento' | 'sync' | 'equipes' | 'fluxos' | 'terminal'
+export type SettingsTab = 'modelos' | 'decisoes' | 'bots' | 'mcp' | 'comportamento' | 'sync' | 'equipes' | 'fluxos' | 'terminal' | 'remoto'
 
 type Tab = SettingsTab
 
@@ -21,7 +22,8 @@ const SETTINGS_TABS: { id: Tab; label: string; Icon: typeof Brain }[] = [
   { id: 'sync', label: 'Sincronizar', Icon: Cloud },
   { id: 'equipes', label: 'Equipes', Icon: Users },
   { id: 'fluxos', label: 'Orquestração', Icon: Workflow },
-  { id: 'terminal', label: 'Terminal', Icon: TerminalSquare }
+  { id: 'terminal', label: 'Terminal', Icon: TerminalSquare },
+  { id: 'remoto', label: 'Acesso remoto', Icon: Smartphone }
 ]
 
 const GEMINI_BASE_URL = 'https://generativelanguage.googleapis.com/v1beta/openai/'
@@ -514,6 +516,8 @@ export function SettingsModal({
               </div>
             </>
           )}
+
+          {tab === 'remoto' && <RemoteAccessPanel />}
 
           {tab === 'terminal' && (
             <div className="card">

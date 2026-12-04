@@ -23,6 +23,7 @@ directories:
 files:
   - '!**/.vscode/*'
   - '!src/**/*'
+  - '!mobile/**/*'
   - '!release/**/*'
   - '!electron.vite.config.{js,ts,mjs,cjs}'
   - '!electron-builder.yml'

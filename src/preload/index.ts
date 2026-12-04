@@ -8,6 +8,7 @@ import type {
   TerminalEvent
 } from '../shared/types'
 import type { OsvaCodeApi } from '../shared/api'
+import type { RemoteHostState, RemoteRendererCommand } from '../shared/remote'
 
 const api: OsvaCodeApi = {
   getSettings: () => ipcRenderer.invoke('settings:get'),
@@ -136,7 +137,43 @@ const api: OsvaCodeApi = {
     const listener = (_event: Electron.IpcRendererEvent, event: TerminalEvent): void => callback(event)
     ipcRenderer.on('terminal:event', listener)
     return () => ipcRenderer.removeListener('terminal:event', listener)
-  }
+  },
+  remoteState: () => ipcRenderer.invoke('remote:state'),
+  remoteSetEnabled: (enabled) => ipcRenderer.invoke('remote:set-enabled', enabled),
+  remoteStartPairing: () => ipcRenderer.invoke('remote:start-pairing'),
+  remoteCancelPairing: () => ipcRenderer.invoke('remote:cancel-pairing'),
+  remoteRevoke: (deviceId) => ipcRenderer.invoke('remote:revoke', deviceId),
+  remoteSetTunnel: (on) => ipcRenderer.invoke('remote:set-tunnel', on),
+  onRemoteState: (callback) => {
+    const listener = (_event: Electron.IpcRendererEvent, state: RemoteHostState): void => callback(state)
+    ipcRenderer.on('remote:state', listener)
+    return () => ipcRenderer.removeListener('remote:state', listener)
+  },
+  onRemotePaired: (callback) => {
+    const listener = (_event: Electron.IpcRendererEvent, deviceName: string): void => callback(deviceName)
+    ipcRenderer.on('remote:paired', listener)
+    return () => ipcRenderer.removeListener('remote:paired', listener)
+  },
+  remotePublish: (snapshot) => ipcRenderer.send('remote:publish', snapshot),
+  remotePromptRejected: (conversationId, message) =>
+    ipcRenderer.send('remote:prompt-rejected', conversationId, message),
+  onRemoteCommand: (callback) => {
+    const listener = (_event: Electron.IpcRendererEvent, command: RemoteRendererCommand): void => callback(command)
+    ipcRenderer.on('remote:command', listener)
+    return () => ipcRenderer.removeListener('remote:command', listener)
+  },
+  miniAppsList: () => ipcRenderer.invoke('miniapps:list'),
+  miniAppsCall: (id, method, args, folder) => ipcRenderer.invoke('miniapps:call', id, method, args, folder),
+  miniAppsCreateTemplate: () => ipcRenderer.invoke('miniapps:create-template'),
+  miniAppsCreateFromHtml: (input) => ipcRenderer.invoke('miniapps:create-from-html', input),
+  miniAppsRemove: (id) => ipcRenderer.invoke('miniapps:remove', id),
+  miniAppsReveal: (id) => ipcRenderer.invoke('miniapps:reveal', id),
+  miniAppsExport: (id) => ipcRenderer.invoke('miniapps:export', id),
+  miniAppsImportFile: () => ipcRenderer.invoke('miniapps:import-file'),
+  miniAppsImportFolder: () => ipcRenderer.invoke('miniapps:import-folder'),
+  miniAppsImportUrl: (url) => ipcRenderer.invoke('miniapps:import-url', url),
+  miniAppsInstall: (token, replace) => ipcRenderer.invoke('miniapps:install', token, replace),
+  miniAppsCancelImport: (token) => ipcRenderer.invoke('miniapps:cancel-import', token)
 }
 
 contextBridge.exposeInMainWorld('api', api)

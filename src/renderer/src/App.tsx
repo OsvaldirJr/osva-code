@@ -44,7 +44,9 @@ import { ProjectPanel } from './components/ProjectPanel'
 import { SlashMenu, filterSlashCommands, slashQuery } from './components/SlashMenu'
 import { Workbench, type CommandRun, type ReviewHunk, type WorkbenchTab } from './components/Workbench'
 import { IntegratedTerminal, terminalSessionId } from './components/IntegratedTerminal'
+import { MiniAppsPanel, type MiniAppDraft } from './components/MiniAppsPanel'
 import { PaneStatusBadge, SplitPane, paneStatus } from './components/SplitPane'
+import { useRemoteMirror } from './remoteMirror'
 import {
   artifactContextBlock,
   artifactFromCanva,
@@ -1002,7 +1004,11 @@ export default function App(): JSX.Element {
   const [artifactChatLinked, setArtifactChatLinked] = useState(false)
   const artifactSeen = useRef(new Set<string>())
   const artifactScanned = useRef(new Set<string>())
-  const [section, setSection] = useState<'chats' | 'design' | 'plugins' | 'bots'>('chats')
+  const [section, setSection] = useState<'chats' | 'design' | 'plugins' | 'bots' | 'miniapps'>('chats')
+  /** Mini App aberto na seção Mini Apps (null mostra a galeria). */
+  const [miniAppId, setMiniAppId] = useState<string | null>(null)
+  /** Artefato HTML esperando para ser salvo como Mini App. */
+  const [miniAppDraft, setMiniAppDraft] = useState<MiniAppDraft | null>(null)
   /** Aba interna do menu Bots: conversa com os Bots ou automações. */
   const [botsTab, setBotsTab] = useState<'chat' | 'automations'>('chat')
   const [designs, setDesigns] = useState<DesignDoc[]>([])
@@ -2069,6 +2075,17 @@ export default function App(): JSX.Element {
 
   const stop = useCallback(() => stopConversation(activeIdRef.current), [stopConversation])
 
+  // Acesso remoto: espelha as conversas no celular conectado e atende os pedidos dele.
+  useRemoteMirror({
+    conversations,
+    running,
+    activeId,
+    settings,
+    sendToConversation,
+    stopConversation,
+    modeFor: (conversationId) => modeForRef.current(conversationId)
+  })
+
   const stopDesign = useCallback(() => {
     for (const [key, requestId] of Object.entries(runningRef.current)) {
       if (key.startsWith('design:')) void window.api.abort(requestId)
@@ -3001,6 +3018,14 @@ export default function App(): JSX.Element {
             config={settings.plugins ?? { serverUrl: '', installed: [] }}
             onSaveConfig={(plugins) => persistSettings({ ...settings, plugins })}
           />
+        ) : section === 'miniapps' ? (
+          <MiniAppsPanel
+            folder={active?.folder ?? null}
+            openId={miniAppId}
+            onOpenChange={setMiniAppId}
+            draft={miniAppDraft}
+            onDraftDone={() => setMiniAppDraft(null)}
+          />
         ) : section === 'design' ? (
           <DesignPanel
             designs={designs}
@@ -3879,6 +3904,11 @@ export default function App(): JSX.Element {
             onDraftPrompt={(text) => {
               setArtifactChatLinked(false)
               setInput(text)
+            }}
+            onSaveMiniApp={(title, html) => {
+              setMiniAppDraft({ title, html })
+              setMiniAppId(null)
+              setSection('miniapps')
             }}
             onClearChanges={() => {
               if (activeId) setFileChanges((prev) => ({ ...prev, [activeId]: [] }))
