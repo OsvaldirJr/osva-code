@@ -26,11 +26,12 @@ jobs:
       - run: npm run typecheck
       - run: npm run build
 
-  # Empacota os instaladores. Só roda em tag (vX.Y.Z) ou disparo manual.
+  # Empacota os instaladores. Roda em push na main, em tag (vX.Y.Z) ou disparo manual.
+  # Só publica release em tag; nos demais casos os instaladores ficam como artefato da execução.
   release:
     name: Empacotar (${{ matrix.platform }})
     needs: check
-    if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
+    if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/main')
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
