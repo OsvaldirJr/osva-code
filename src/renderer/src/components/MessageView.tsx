@@ -3,7 +3,7 @@ import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import { AppWindow, ChevronRight, Copy, Lightbulb } from 'lucide-react'
 import type { UiMessage } from '../App'
-import { artifactFromMessage, type Artifact } from '../artifacts'
+import { artifactFromMessage, type ArtifactDraft } from '../artifacts'
 
 type ChatBubble = Extract<UiMessage, { kind: 'user' | 'assistant' }>
 
@@ -17,10 +17,10 @@ export function MessageView({
   /** No DevMode o código da resposta fica recolhido, como uma alteração. */
   collapseCode?: boolean
   onSimplify: (messageId: string, content: string) => void
-  onOpenArtifact: (artifact: Artifact) => void
+  onOpenArtifact: (artifact: ArtifactDraft) => void
 }): JSX.Element {
   if (message.kind === 'user') {
-    const attachmentAt = message.content.search(/(?:^|\n)--- (Arquivo anexado|Pasta anexada)/)
+    const attachmentAt = message.content.search(/(?:^|\n)--- (Arquivo anexado|Pasta anexada|Artefato ativo)/)
     const spoken = (attachmentAt >= 0 ? message.content.slice(0, attachmentAt) : message.content)
       .replace(/^\[Imagem anexada:.*\]$/gm, '')
       .trim()

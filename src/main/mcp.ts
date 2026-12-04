@@ -142,6 +142,11 @@ export class McpManager {
     }
   }
 
+  /** Configuração do servidor conectado com este id. */
+  serverConfig(id: string): McpServerConfig | undefined {
+    return this.servers.get(id)?.config
+  }
+
   listNamespacedTools(): NamespacedTool[] {
     return [...this.toolIndex.values()]
   }

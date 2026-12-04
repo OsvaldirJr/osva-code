@@ -44,6 +44,18 @@ com suporte a **servidores MCP** (ferramentas/plugins), **terminal integrado** e
 - 🎨 **Design** — área de canvas abaixo de Automatização. O modelo desenha apresentação, tela,
   interface a partir do código, sistema de design ou motion com a ferramenta `design_canvas`.
   Dá para baixar o quadro em PNG.
+- 🧩 **Artefatos** — quando o modelo entrega uma página, protótipo ou SVG (bloco
+  ` ```html artifact id="…" `), o painel lateral abre sozinho com **Preview**, **Código** e
+  **Dividido**. O HTML roda num `iframe` com sandbox, sem acesso ao app. Cada alteração vira uma
+  versão (v1, v2, …) e dá para voltar ou restaurar uma anterior. Com **Pelo chat** ligado, a
+  próxima mensagem altera o artefato aberto. Dá para editar o código ou clicar em **Visual** para
+  mudar texto, cor e tamanho direto na página. Copiar, baixar o `.html` ou salvar numa pasta do
+  projeto ficam na barra do painel.
+- 🖌️ **Canva** — em Configurações → MCP, **Conectar Canva** adiciona o servidor oficial
+  (`npx -y mcp-remote@latest https://mcp.canva.com/mcp`); o login abre no navegador. O modelo
+  cria e edita apresentações, documentos e posts no Canva, e o design aparece no painel de
+  Artefatos com miniatura, link para abrir no Canva e exportação em PDF, PNG, JPG ou PPTX.
+  Vale para os modelos do app; Claude, Cursor e os outros CLIs usam os MCPs deles.
 - ⌘ **Comandos /** — no campo de mensagem, `/` abre ações e skills do projeto (por exemplo
   `/revisar` e `/explicar`).
 - 🔌 **MCP e plugins** — adicione servidores MCP nas Configurações; as ferramentas deles ficam

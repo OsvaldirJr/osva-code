@@ -18,6 +18,9 @@ const api: OsvaCodeApi = {
   saveShareFile: (defaultName, content) => ipcRenderer.invoke('dialog:saveShareFile', defaultName, content),
   openShareFile: () => ipcRenderer.invoke('dialog:openShareFile'),
   pickAttachment: (kind) => ipcRenderer.invoke('dialog:pickAttachment', kind),
+  saveArtifact: (folder, defaultName, content) => ipcRenderer.invoke('artifact:save', folder, defaultName, content),
+  downloadUrl: (url, defaultName, folder) => ipcRenderer.invoke('artifact:download-url', url, defaultName, folder),
+  canvaExport: (designId, format) => ipcRenderer.invoke('canva:export', designId, format),
   sendChat: (requestId, history, options) =>
     ipcRenderer.invoke('chat:send', requestId, history, options),
   simplify: (requestId, text) => ipcRenderer.invoke('chat:simplify', requestId, text),

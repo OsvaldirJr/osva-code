@@ -43,7 +43,17 @@ import { ProjectPanel } from './components/ProjectPanel'
 import { SlashMenu, filterSlashCommands, slashQuery } from './components/SlashMenu'
 import { Workbench, type CommandRun, type ReviewHunk, type WorkbenchTab } from './components/Workbench'
 import { IntegratedTerminal, terminalSessionId } from './components/IntegratedTerminal'
-import type { Artifact } from './artifacts'
+import {
+  artifactContextBlock,
+  artifactFromCanva,
+  artifactFromMessage,
+  contextArtifactId,
+  upsertArtifact,
+  type Artifact,
+  type ArtifactDraft,
+  type ArtifactSource
+} from './artifacts'
+import type { CanvaDesign } from '../../shared/canva'
 import {
   Plus, Settings, AlertTriangle, Folder, Image, FileText, Mic, Square, ArrowUp, ChevronDown, ChevronRight, X, NotebookPen, PanelLeft, RefreshCw, Sparkles, TerminalSquare, Bot, Clock
 } from 'lucide-react'
@@ -68,6 +78,8 @@ export type UiMessage =
       status: 'awaiting' | 'running' | 'ok' | 'error' | 'denied'
       permissionId?: string
       summary?: string
+      /** Designs do Canva que esta ferramenta criou ou citou. */
+      canva?: CanvaDesign[]
     }
   | { kind: 'error'; id: string; content: string; resumable?: boolean; loginAgent?: CliAgentId }
   /** Fronteira de compactação: o que vem antes vai ao modelo só como este resumo. */
@@ -913,6 +925,10 @@ export default function App(): JSX.Element {
   const [tunnelMessage, setTunnelMessage] = useState('')
   const [artifacts, setArtifacts] = useState<Record<string, Artifact[]>>({})
   const [activeArtifactId, setActiveArtifactId] = useState<string | null>(null)
+  /** O artefato aberto vai junto com a próxima mensagem, para o modelo alterá-lo. */
+  const [artifactChatLinked, setArtifactChatLinked] = useState(false)
+  const artifactSeen = useRef(new Set<string>())
+  const artifactScanned = useRef(new Set<string>())
   const [section, setSection] = useState<'chats' | 'design' | 'plugins' | 'bots'>('chats')
   /** Aba interna do menu Bots: conversa com os Bots ou automações. */
   const [botsTab, setBotsTab] = useState<'chat' | 'automations'>('chat')
@@ -981,6 +997,64 @@ export default function App(): JSX.Element {
 
   const active = conversations.find((c) => c.id === activeId) ?? null
   const activeKind = active ? conversationKind(active) : null
+
+  // Respostas com HTML/SVG (ou blocos marcados "artifact") e designs do Canva viram
+  // artefatos. Na primeira leitura de uma conversa só reconstrói o histórico; depois,
+  // cada artefato novo abre o painel sozinho.
+  useEffect(() => {
+    if (!active) return
+    const conversationId = active.id
+    const firstScan = !artifactScanned.current.has(conversationId)
+    artifactScanned.current.add(conversationId)
+    const found: { draft: ArtifactDraft; source: ArtifactSource }[] = []
+    let contextId: string | null = null
+    for (const message of active.messages) {
+      if (message.kind === 'user') {
+        contextId = contextArtifactId(message.content)
+        continue
+      }
+      const key = `${conversationId}:${message.id}`
+      if (message.kind === 'assistant') {
+        if (message.streaming || artifactSeen.current.has(key)) continue
+        artifactSeen.current.add(key)
+        const draft = artifactFromMessage(message.id, message.content, {
+          fallbackId: contextId ?? undefined,
+          previewOnly: true
+        })
+        if (draft && (draft.kind === 'html' || draft.kind === 'svg' || draft.explicit)) {
+          found.push({ draft, source: 'model' })
+        }
+        continue
+      }
+      if (message.kind === 'tool' && message.canva) {
+        for (const design of message.canva) {
+          const designKey = `${key}:${design.designId}:${design.thumbnailUrl ?? ''}:${design.title}`
+          if (artifactSeen.current.has(designKey)) continue
+          artifactSeen.current.add(designKey)
+          found.push({ draft: artifactFromCanva(design, message.id), source: 'canva' })
+        }
+      }
+    }
+    if (found.length === 0) return
+    setArtifacts((prev) => {
+      let list = prev[conversationId] ?? []
+      for (const item of found) list = upsertArtifact(list, item.draft, item.source).list
+      return { ...prev, [conversationId]: list }
+    })
+    if (!firstScan) {
+      setActiveArtifactId(found[found.length - 1].draft.id)
+      setWorkbenchTab('artifacts')
+      setWorkbenchOpen(true)
+      setArtifactChatLinked(true)
+    }
+  }, [active])
+
+  const conversationArtifacts = activeId ? (artifacts[activeId] ?? []) : []
+  const linkedArtifact = artifactChatLinked
+    ? (conversationArtifacts.find((item) => item.id === activeArtifactId) ??
+      conversationArtifacts[conversationArtifacts.length - 1] ??
+      null)
+    : null
   const workbenchKey = activeId ?? '__global__'
   const terminalModeActive = composerDestination !== 'model'
   // pronta para conversar: precisa de pasta (só conversas antigas de chat não têm).
@@ -1632,6 +1706,15 @@ export default function App(): JSX.Element {
             )
           case 'design-update':
             return next
+          case 'canva-design':
+            return next.map((m) =>
+              m.kind === 'tool' && m.callId === event.callId
+                ? {
+                    ...m,
+                    canva: [...(m.canva ?? []).filter((item) => item.designId !== event.design.designId), event.design]
+                  }
+                : m
+            )
         }
       })
 
@@ -1822,6 +1905,10 @@ export default function App(): JSX.Element {
       }
     }
 
+    if (linkedArtifact && baseText) {
+      fullText += `\n\n${artifactContextBlock(linkedArtifact)}`
+    }
+
     const userMessage: UiMessage = {
       kind: 'user',
       id: crypto.randomUUID(),
@@ -1868,7 +1955,7 @@ export default function App(): JSX.Element {
       cliEffort: normalizeCliEffort(sent?.cliAgent, sent?.cliEffort),
       cliSession: sent?.cliAgent ? sent.cliSessions?.[sent.cliAgent] : null
     })
-  }, [input, busy, active, activeReady, attachments, mode, composerDestination, sendToTerminal])
+  }, [input, busy, active, activeReady, attachments, mode, composerDestination, sendToTerminal, linkedArtifact])
 
   const toggleRecording = useCallback(() => {
     if (!recognitionRef.current) {
@@ -2170,16 +2257,62 @@ export default function App(): JSX.Element {
     [activeId]
   )
 
+  const showArtifact = useCallback((id: string) => {
+    setActiveArtifactId(id)
+    setWorkbenchTab('artifacts')
+    setWorkbenchOpen(true)
+  }, [])
+
+  /** Abre um bloco de resposta ou arquivo no painel. Se ele já é uma versão de um artefato, mostra essa versão. */
   const openArtifact = useCallback(
-    (artifact: Artifact) => {
+    (draft: ArtifactDraft) => {
+      if (!activeId) return
+      const list = artifacts[activeId] ?? []
+      const owner = draft.messageId
+        ? list.find((item) => item.versions.some((version) => version.messageId === draft.messageId))
+        : undefined
+      if (owner) {
+        const index = owner.versions.findIndex((version) => version.messageId === draft.messageId)
+        setArtifacts((prev) => ({
+          ...prev,
+          [activeId]: (prev[activeId] ?? []).map((item) => (item.id === owner.id ? { ...item, current: index } : item))
+        }))
+        showArtifact(owner.id)
+        return
+      }
+      const source: ArtifactSource = draft.id.startsWith('file:') ? 'file' : draft.kind === 'canva' ? 'canva' : 'model'
+      setArtifacts((prev) => ({ ...prev, [activeId]: upsertArtifact(prev[activeId] ?? [], draft, source).list }))
+      showArtifact(draft.id)
+    },
+    [activeId, artifacts, showArtifact]
+  )
+
+  const selectArtifactVersion = useCallback(
+    (id: string, index: number) => {
+      if (!activeId) return
+      setArtifacts((prev) => ({
+        ...prev,
+        [activeId]: (prev[activeId] ?? []).map((item) =>
+          item.id === id ? { ...item, current: Math.max(0, Math.min(index, item.versions.length - 1)) } : item
+        )
+      }))
+    },
+    [activeId]
+  )
+
+  const commitArtifact = useCallback(
+    (id: string, content: string, source: ArtifactSource) => {
       if (!activeId) return
       setArtifacts((prev) => {
         const list = prev[activeId] ?? []
-        return { ...prev, [activeId]: [...list.filter((item) => item.id !== artifact.id), artifact] }
+        const artifact = list.find((item) => item.id === id)
+        if (!artifact) return prev
+        const versions = [...artifact.versions, { content, at: Date.now(), source }]
+        return {
+          ...prev,
+          [activeId]: list.map((item) => (item.id === id ? { ...item, versions, current: versions.length - 1 } : item))
+        }
       })
-      setActiveArtifactId(artifact.id)
-      setWorkbenchTab('artifacts')
-      setWorkbenchOpen(true)
     },
     [activeId]
   )
@@ -2961,6 +3094,7 @@ export default function App(): JSX.Element {
                 : null
             const showChips =
               Boolean(activeTermId) ||
+              (Boolean(linkedArtifact) && composerDestination === 'model') ||
               attachments.length > 0 ||
               changes.length > 0 ||
               (activeKind === 'dev' && !active?.folder)
@@ -3029,6 +3163,19 @@ export default function App(): JSX.Element {
                     <span className="add">+{additions}</span>
                     <span className="del">-{deletions}</span>
                   </button>
+                )}
+                {linkedArtifact && composerDestination === 'model' && (
+                  <span
+                    className="composer-chip artifact-chip"
+                    title="A próxima mensagem altera este artefato. Clique no x para conversar sem ele."
+                  >
+                    <button type="button" className="artifact-chip-open" onClick={() => showArtifact(linkedArtifact.id)}>
+                      ✎ Alterando “{linkedArtifact.title}” v{linkedArtifact.current + 1}
+                    </button>
+                    <button type="button" title="Não enviar o artefato" onClick={() => setArtifactChatLinked(false)}>
+                      <X size={12} />
+                    </button>
+                  </span>
                 )}
                 {attachments.map((file) => (
                   <span key={file.id} className="composer-chip">
@@ -3336,14 +3483,25 @@ export default function App(): JSX.Element {
               setWorkbenchTab('terminal')
             }}
             changes={activeId ? (fileChanges[activeId] ?? []) : []}
-            artifacts={activeId ? (artifacts[activeId] ?? []) : []}
+            artifacts={conversationArtifacts}
             activeArtifactId={activeArtifactId}
             tab={workbenchTab}
             covered={settingsOpen || projectPanelOpen}
             onTab={setWorkbenchTab}
             onClose={() => setWorkbenchOpen(false)}
-            onSelectArtifact={setActiveArtifactId}
+            onSelectArtifact={(id) => {
+              setActiveArtifactId(id)
+              setArtifactChatLinked(true)
+            }}
             onOpenArtifact={openArtifact}
+            onSelectArtifactVersion={selectArtifactVersion}
+            onCommitArtifact={commitArtifact}
+            artifactChatLinked={artifactChatLinked}
+            onToggleArtifactChatLink={() => setArtifactChatLinked((value) => !value)}
+            onDraftPrompt={(text) => {
+              setArtifactChatLinked(false)
+              setInput(text)
+            }}
             onClearChanges={() => {
               if (activeId) setFileChanges((prev) => ({ ...prev, [activeId]: [] }))
             }}

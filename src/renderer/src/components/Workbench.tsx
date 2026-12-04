@@ -1,6 +1,4 @@
 import { useEffect, useRef, useState } from 'react'
-import ReactMarkdown from 'react-markdown'
-import remarkGfm from 'remark-gfm'
 import {
   ArrowLeft,
   ArrowRight,
@@ -27,7 +25,8 @@ import type {
   WorkspaceDocument,
   WorkspaceFileContent
 } from '../../../shared/types'
-import { artifactFromChange, type Artifact } from '../artifacts'
+import { artifactFromChange, type Artifact, type ArtifactDraft, type ArtifactSource } from '../artifacts'
+import { ArtifactPanel } from './ArtifactPanel'
 import { FileEditor } from './FileEditor'
 import { IntegratedTerminal } from './IntegratedTerminal'
 
@@ -103,6 +102,11 @@ export function Workbench({
   onClose,
   onSelectArtifact,
   onOpenArtifact,
+  onSelectArtifactVersion,
+  onCommitArtifact,
+  artifactChatLinked,
+  onToggleArtifactChatLink,
+  onDraftPrompt,
   onClearChanges,
   commands,
   onAcceptChange,
@@ -128,7 +132,12 @@ export function Workbench({
   onTab: (tab: WorkbenchTab) => void
   onClose: () => void
   onSelectArtifact: (id: string) => void
-  onOpenArtifact: (artifact: Artifact) => void
+  onOpenArtifact: (artifact: ArtifactDraft) => void
+  onSelectArtifactVersion: (id: string, index: number) => void
+  onCommitArtifact: (id: string, content: string, source: ArtifactSource) => void
+  artifactChatLinked: boolean
+  onToggleArtifactChatLink: () => void
+  onDraftPrompt: (text: string) => void
   onClearChanges: () => void
   commands: CommandRun[]
   onAcceptChange: (path: string) => void
@@ -283,8 +292,6 @@ export function Workbench({
   }, [embedded, tab, covered])
 
   const selected = changes.find((change) => change.path === selectedPath) ?? null
-  const artifact =
-    artifacts.find((item) => item.id === activeArtifactId) ?? artifacts[artifacts.length - 1] ?? null
 
   const go = (url: string): void => {
     if (!embedded) return
@@ -693,37 +700,17 @@ export function Workbench({
       )}
 
       {tab === 'artifacts' && (
-        <div className="workbench-body">
-          {artifacts.length === 0 || !artifact ? (
-            <div className="workbench-empty">
-              Abra um bloco de HTML, SVG ou Markdown de uma resposta, ou pré-visualize um arquivo
-              alterado.
-            </div>
-          ) : (
-            <>
-              {artifacts.length > 1 && (
-                <div className="artifact-list">
-                  {artifacts.map((item) => (
-                    <button
-                      key={item.id}
-                      className={item.id === artifact.id ? 'active' : ''}
-                      onClick={() => onSelectArtifact(item.id)}
-                    >
-                      {item.title}
-                    </button>
-                  ))}
-                </div>
-              )}
-              <div className="artifact-frame">
-                <div className="artifact-caption">
-                  {artifact.title}
-                  <span>{artifact.language}</span>
-                </div>
-                <ArtifactView artifact={artifact} />
-              </div>
-            </>
-          )}
-        </div>
+        <ArtifactPanel
+          artifacts={artifacts}
+          activeId={activeArtifactId}
+          folder={folder ?? null}
+          chatLinked={artifactChatLinked}
+          onSelect={onSelectArtifact}
+          onSelectVersion={onSelectArtifactVersion}
+          onCommit={onCommitArtifact}
+          onToggleChatLink={onToggleArtifactChatLink}
+          onDraftPrompt={onDraftPrompt}
+        />
       )}
 
       {tab === 'browser' && (
@@ -793,33 +780,6 @@ export function Workbench({
       )}
     </aside>
   )
-}
-
-function ArtifactView({ artifact }: { artifact: Artifact }): JSX.Element {
-  if (artifact.kind === 'markdown') {
-    return (
-      <div className="artifact-markdown markdown">
-        <ReactMarkdown remarkPlugins={[remarkGfm]}>{artifact.content}</ReactMarkdown>
-      </div>
-    )
-  }
-  if (artifact.kind === 'html' || artifact.kind === 'svg') {
-    return (
-      <iframe
-        className="artifact-iframe"
-        title={artifact.title}
-        sandbox="allow-scripts"
-        srcDoc={frameDocument(artifact)}
-      />
-    )
-  }
-  return <pre className="artifact-code">{artifact.content}</pre>
-}
-
-function frameDocument(artifact: Artifact): string {
-  if (artifact.kind === 'svg') return artifact.content
-  if (/<html[\s>]/i.test(artifact.content)) return artifact.content
-  return `<!doctype html><html><head><meta charset="utf-8"><style>body{margin:16px;font-family:sans-serif;color:#1c1c1c}</style></head><body>${artifact.content}</body></html>`
 }
 
 function renderDiff(change: FileChange, onRevertHunk: (change: FileChange, hunk: ReviewHunk) => void): JSX.Element {

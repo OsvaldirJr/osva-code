@@ -62,6 +62,14 @@ export interface OsvaCodeApi {
   openShareFile: () => Promise<string | null>
   /** Imagem, arquivo ou pasta para anexar na mensagem. Null se o usuário cancelar. */
   pickAttachment: (kind: 'image' | 'file' | 'folder') => Promise<PickedAttachment[] | null>
+  /** Salva um artefato onde o usuário escolher, começando na pasta do projeto. Caminho ou null. */
+  saveArtifact: (folder: string | null, defaultName: string, content: string) => Promise<string | null>
+  /** Baixa um link https (exportação do Canva) para um arquivo escolhido. Caminho ou null. */
+  downloadUrl: (url: string, defaultName: string, folder: string | null) => Promise<string | null>
+  canvaExport: (
+    designId: string,
+    format: import('./canva').CanvaExportFormat
+  ) => Promise<{ urls: string[]; text: string }>
   sendChat: (requestId: string, history: ChatMessage[], options?: ChatSendOptions) => Promise<void>
   simplify: (requestId: string, text: string) => Promise<void>
   respondPermission: (permissionId: string, decision: PermissionDecision) => Promise<void>
