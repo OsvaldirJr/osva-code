@@ -35,6 +35,12 @@ import type {
   TerminalTarget,
   TerminalToolStatus
 } from './types'
+import type {
+  RemoteHostState,
+  RemotePairingOffer,
+  RemoteRendererCommand,
+  RemoteSnapshot
+} from './remote'
 
 /** API exposta pelo preload em window.api. */
 export interface OsvaCodeApi {
@@ -180,4 +186,23 @@ export interface OsvaCodeApi {
   /** Agentes do Claude e do Cursor: os pessoais e os da pasta informada. */
   listSubagents: (folder: string | null) => Promise<CliSubagent[]>
   onTerminalEvent: (callback: (event: TerminalEvent) => void) => () => void
+  /** Estado do acesso remoto: ligado, endereços, túnel e dispositivos pareados. */
+  remoteState: () => Promise<RemoteHostState>
+  /** Liga ou pausa o acesso remoto. Pausar derruba todas as conexões na hora. */
+  remoteSetEnabled: (enabled: boolean) => Promise<RemoteHostState>
+  /** Gera um QR de pareamento de uso único (liga o acesso remoto se estiver pausado). */
+  remoteStartPairing: () => Promise<RemotePairingOffer>
+  remoteCancelPairing: () => Promise<void>
+  /** Remove o dispositivo e derruba a conexão dele. */
+  remoteRevoke: (deviceId: string) => Promise<RemoteHostState>
+  /** Abre ou fecha o túnel público até o acesso remoto. */
+  remoteSetTunnel: (on: boolean) => Promise<RemoteHostState>
+  onRemoteState: (callback: (state: RemoteHostState) => void) => () => void
+  /** O par acabou de usar o QR: a tela de pareamento fecha. */
+  onRemotePaired: (callback: (deviceName: string) => void) => () => void
+  /** Estado das conversas para espelhar no celular. */
+  remotePublish: (snapshot: RemoteSnapshot) => void
+  onRemoteCommand: (callback: (command: RemoteRendererCommand) => void) => () => void
+  /** O prompt vindo do celular não entrou na conversa; o host avisa quem está olhando. */
+  remotePromptRejected: (conversationId: string, message: string) => void
 }
