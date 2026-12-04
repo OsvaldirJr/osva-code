@@ -1,6 +1,6 @@
-import { execFile, spawn, type ChildProcessWithoutNullStreams } from 'child_process'
+import { execFile, execFileSync, spawn, type ChildProcessWithoutNullStreams } from 'child_process'
 import { randomUUID } from 'crypto'
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'fs'
+import { existsSync, mkdtempSync, rmSync, statSync, writeFileSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
 import { StringDecoder } from 'string_decoder'
@@ -10,7 +10,7 @@ import { beginFileChange } from './changes'
 import type { PermissionRequest } from './chat'
 import { summarizeToolResult } from './humanizer'
 import { subagentPrompt } from './subagents'
-import { findBinary, findOpenCode, resolveShellPath, SESSION_ENV } from './terminal'
+import { findAllBinaries, findBinary, findOpenCode, resolveShellPath, SESSION_ENV } from './terminal'
 
 /**
  * Conduz os CLIs de agente (Claude, Cursor, Copilot, Gemini, OpenCode) sem terminal: cada um
@@ -73,8 +73,79 @@ export function findCliAgent(agent: CliAgentId, config?: TerminalCliConfig): str
     const found = findOpenCode(path)
     return found ? [found] : null
   }
+  if (agent === 'claude') {
+    const found = newestClaude(path)
+    return found ? [found] : null
+  }
   const found = findBinary(agent, path)
   return found ? [found] : null
+}
+
+/** Saída de um comando curto do CLI (`--version`, `--help`), guardada por binário e data de modificação. */
+const probeCache = new Map<string, string>()
+
+function probeCli(command: string[], flag: string): string {
+  const [file, ...rest] = command
+  let stamp = ''
+  try {
+    stamp = String(statSync(file).mtimeMs)
+  } catch {
+    // binário fora do disco (ex.: resolvido pelo shell): sem carimbo
+  }
+  const key = `${command.join('\0')}\0${flag}\0${stamp}`
+  const cached = probeCache.get(key)
+  if (cached !== undefined) return cached
+  let out = ''
+  try {
+    const viaShell = process.platform === 'win32' && /\.(cmd|bat)$/i.test(file)
+    out = execFileSync(viaShell ? `"${file}"` : file, [...rest, flag], {
+      encoding: 'utf8',
+      timeout: 8000,
+      stdio: ['ignore', 'pipe', 'ignore'],
+      env: { ...process.env, PATH: resolveShellPath(), NO_COLOR: '1' },
+      shell: viaShell,
+      windowsHide: true
+    })
+  } catch {
+    out = ''
+  }
+  probeCache.set(key, out)
+  return out
+}
+
+function parseVersion(text: string): number[] | null {
+  const match = /(\d+)\.(\d+)\.(\d+)/.exec(text)
+  return match ? match.slice(1).map(Number) : null
+}
+
+function compareVersions(a: number[] | null, b: number[] | null): number {
+  if (!a || !b) return a ? 1 : b ? -1 : 0
+  for (let i = 0; i < 3; i++) if (a[i] !== b[i]) return a[i] - b[i]
+  return 0
+}
+
+/**
+ * Pode haver mais de um `claude` no PATH (Homebrew, nvm, instalador nativo). Uma cópia velha
+ * esquecida não aceita flags que o app usa, então vale a versão mais nova.
+ */
+function newestClaude(path: string): string | null {
+  const all = findAllBinaries('claude', path)
+  if (all.length <= 1) return all[0] ?? null
+  let best = all[0]
+  let bestVersion = parseVersion(probeCli([best], '--version'))
+  for (const candidate of all.slice(1)) {
+    const version = parseVersion(probeCli([candidate], '--version'))
+    if (compareVersions(version, bestVersion) > 0) {
+      best = candidate
+      bestVersion = version
+    }
+  }
+  return best
+}
+
+/** `--append-system-prompt-file` só existe nas versões mais novas do Claude Code. */
+function supportsPromptFile(command: string[]): boolean {
+  return /--append-system-prompt(-file|\[-file\])/.test(probeCli(command, '--help'))
 }
 
 const INSTALL_HINT: Record<CliAgentId, string> = {
@@ -661,9 +732,11 @@ async function runClaude(command: string[], options: CliRunOptions, cards: ToolC
     '--verbose',
     '--include-partial-messages',
     '--permission-prompt-tool', 'stdio',
-    '--append-system-prompt-file', promptFile,
     '--disallowedTools', blocked.join(',')
   ]
+  // Versões antigas não conhecem o `-file`; aí o texto vai direto no argumento.
+  if (supportsPromptFile(command)) args.push('--append-system-prompt-file', promptFile)
+  else args.push('--append-system-prompt', options.systemPrompt)
   if (options.model && /^[\w.-]+$/.test(options.model)) args.push('--model', options.model)
   if (options.effort && /^[a-z]+$/.test(options.effort)) args.push('--effort', options.effort)
   if (resume && /^[\w-]+$/.test(resume.sessionId)) args.push('--resume', resume.sessionId)

@@ -405,16 +405,22 @@ function binaryExtensions(): string[] {
 }
 
 export function findBinary(name: string, envPath: string): string | null {
+  return findAllBinaries(name, envPath)[0] ?? null
+}
+
+/** Todas as cópias executáveis de `name` no PATH, na ordem em que aparecem. */
+export function findAllBinaries(name: string, envPath: string): string[] {
   const extensions = binaryExtensions()
+  const found: string[] = []
   for (const dir of envPath.split(pathDelimiter())) {
     if (!dir) continue
     for (const ext of extensions) {
       const suffix = ext && name.toLowerCase().endsWith(ext.toLowerCase()) ? '' : ext
       const candidate = join(dir, name + suffix)
-      if (isExecutable(candidate)) return candidate
+      if (!found.includes(candidate) && isExecutable(candidate)) found.push(candidate)
     }
   }
-  return null
+  return found
 }
 
 /** O instalador oficial do OpenCode põe o binário em ~/.opencode/bin, que nem sempre está no PATH. */
