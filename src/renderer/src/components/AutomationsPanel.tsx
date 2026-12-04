@@ -127,7 +127,7 @@ export function AutomationsPanel({
   tunnelBusy,
   tunnelMessage,
   onToggleTunnel,
-  busy,
+  runningIds,
   onSave,
   onDelete,
   onRun,
@@ -145,7 +145,8 @@ export function AutomationsPanel({
   tunnelBusy: boolean
   tunnelMessage: string
   onToggleTunnel: () => void
-  busy: boolean
+  /** Automações rodando agora: cada uma espera a própria execução terminar. */
+  runningIds: string[]
   onSave: (automation: Automation) => void
   onDelete: (id: string) => void
   onRun: (automation: Automation) => void
@@ -385,7 +386,7 @@ export function AutomationsPanel({
   const hasManual = (draft.triggers ?? []).some((trigger) => trigger.kind === 'manual')
   const hasSchedule = (schedule: AutomationSchedule): boolean =>
     (draft.triggers ?? []).some((trigger) => trigger.schedule === schedule)
-  const canRun = draft.enabled !== false && draft.prompt.trim().length > 0 && !busy
+  const canRun = draft.enabled !== false && draft.prompt.trim().length > 0 && !runningIds.includes(draft.id)
 
   return (
     <div className="automations auto-editor">

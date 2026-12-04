@@ -4,7 +4,7 @@ import { cliAgentLabel, parseCliChoice, parseCliModel } from '../shared/types'
 import { decisionProblem } from '../shared/flowChecks'
 import { runChat, type PermissionRequest } from './chat'
 import { runCliAgent } from './cliAgents'
-import type { McpManager } from './mcp'
+import type { McpTools } from './mcp'
 
 const HANDOFF_LIMIT = 8000
 
@@ -86,7 +86,7 @@ export async function runFlow(options: {
   providers: ProviderConfig[]
   systemPrompt: string
   history: ChatMessage[]
-  mcp: McpManager
+  mcp: McpTools
   emit: (event: StreamEvent) => void
   requestPermission: AskPermission
   signal: AbortSignal

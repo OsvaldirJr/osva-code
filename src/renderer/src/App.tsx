@@ -12,6 +12,7 @@ import type {
   AutomationHookEvent,
   AuthSession,
   ChatMessage,
+  ChatSendOptions,
   CliAgentId,
   CliLimits,
   CliUsageStatus,
@@ -43,6 +44,7 @@ import { ProjectPanel } from './components/ProjectPanel'
 import { SlashMenu, filterSlashCommands, slashQuery } from './components/SlashMenu'
 import { Workbench, type CommandRun, type ReviewHunk, type WorkbenchTab } from './components/Workbench'
 import { IntegratedTerminal, terminalSessionId } from './components/IntegratedTerminal'
+import { PaneStatusBadge, SplitPane, paneStatus } from './components/SplitPane'
 import {
   artifactContextBlock,
   artifactFromCanva,
@@ -55,7 +57,7 @@ import {
 } from './artifacts'
 import type { CanvaDesign } from '../../shared/canva'
 import {
-  Plus, Settings, AlertTriangle, Folder, Image, FileText, Mic, Square, ArrowUp, ChevronDown, ChevronRight, X, NotebookPen, PanelLeft, RefreshCw, Sparkles, TerminalSquare, Bot, Clock
+  Plus, Settings, AlertTriangle, Folder, Image, FileText, Mic, Square, ArrowUp, ChevronDown, ChevronRight, X, NotebookPen, PanelLeft, Columns2, RefreshCw, Sparkles, TerminalSquare, Bot, Clock
 } from 'lucide-react'
 
 export type UiMessage =
@@ -131,6 +133,33 @@ function plainChatMessages(messages: UiMessage[]): ChatMessage[] {
     }))
 }
 
+/** Modelo/orquestração da conversa: o dela, ou o padrão do app. */
+export function conversationModelChoice(conversation: Conversation | null, settings: AppSettings | null): string {
+  return conversation?.modelChoice ?? modelChoiceValue(settings?.activeProviderId ?? null, settings?.activeFlowId)
+}
+
+/** Opções da geração tiradas da própria conversa: cada painel manda o seu modelo, pasta e sessão. */
+function chatOptionsFor(
+  conversation: Conversation,
+  mode: 'edit' | 'propose',
+  settings: AppSettings | null
+): ChatSendOptions {
+  const agent = conversation.cliAgent
+  const choice = parseModelChoice(conversationModelChoice(conversation, settings))
+  const flowId = agent ? undefined : choice.flowId || undefined
+  return {
+    folder: conversation.folder,
+    mode,
+    teamId: flowId || agent ? null : conversation.teamId,
+    providerId: agent || flowId ? undefined : choice.providerId,
+    flowId,
+    cliAgent: agent,
+    cliModel: agent ? conversation.cliModel : null,
+    cliEffort: normalizeCliEffort(agent, conversation.cliEffort),
+    cliSession: agent ? conversation.cliSessions?.[agent] : null
+  }
+}
+
 function shrinkImage(dataUrl: string): Promise<string> {
   if (dataUrl.startsWith('data:image/svg')) return Promise.resolve(dataUrl)
   return new Promise((resolve) => {
@@ -181,6 +210,8 @@ export interface Conversation {
   cliSessions?: Partial<Record<CliAgentId, { sessionId: string; seen: number }>>
   /** Equipe usada nesta conversa. Ausente = só o modelo ativo. */
   teamId?: string | null
+  /** Modelo ou orquestração escolhido nesta conversa (valor da lista de modelos). Ausente = o do app. */
+  modelChoice?: string
   /** id da conversa correspondente no Open WebUI, quando sincronizada */
   owuiId?: string
   /** true até o título ser tirado da primeira mensagem */
@@ -305,8 +336,8 @@ function UsageFooter({
   conversations,
   openTabIds,
   runningTerminals,
-  canCompact,
-  compactingId,
+  runningIds,
+  compactingIds,
   onCompact
 }: {
   items: CliUsageStatus[]
@@ -316,8 +347,9 @@ function UsageFooter({
   conversations: Conversation[]
   openTabIds: string[]
   runningTerminals: string[]
-  canCompact: boolean
-  compactingId: string | null
+  /** Conversas gerando agora: essas não compactam até terminar. */
+  runningIds: string[]
+  compactingIds: string[]
   onCompact: (conversationId: string) => void
 }): JSX.Element {
   const [open, setOpen] = useState(false)
@@ -574,10 +606,10 @@ function UsageFooter({
                   <button
                     type="button"
                     className="usage-compact-btn"
-                    disabled={!canCompact}
+                    disabled={runningIds.includes(hoveredSession.id)}
                     onClick={() => onCompact(hoveredSession.id)}
                   >
-                    {compactingId === hoveredSession.id ? 'Compactando…' : 'Compactar contexto'}
+                    {compactingIds.includes(hoveredSession.id) ? 'Compactando…' : 'Compactar contexto'}
                   </button>
                 </>
               ) : (
@@ -890,6 +922,35 @@ function readDocsWidth(): number {
   return 420
 }
 
+const SPLIT_KEY = 'osvacode.split'
+
+interface SplitPrefs {
+  on: boolean
+  secondaryId: string | null
+  /** Fração da largura que fica com o painel esquerdo. */
+  ratio: number
+}
+
+function clampRatio(value: number): number {
+  return Math.min(Math.max(value, 0.2), 0.8)
+}
+
+function readSplit(): SplitPrefs {
+  try {
+    const saved = JSON.parse(localStorage.getItem(SPLIT_KEY) ?? 'null') as Partial<SplitPrefs> | null
+    if (saved) {
+      return {
+        on: saved.on === true,
+        secondaryId: typeof saved.secondaryId === 'string' ? saved.secondaryId : null,
+        ratio: typeof saved.ratio === 'number' && Number.isFinite(saved.ratio) ? clampRatio(saved.ratio) : 0.5
+      }
+    }
+  } catch {
+    // preferência ilegível: começa com uma tela só
+  }
+  return { on: false, secondaryId: null, ratio: 0.5 }
+}
+
 export default function App(): JSX.Element {
   const [settings, setSettings] = useState<AppSettings | null>(null)
   const [mcpStatus, setMcpStatus] = useState<McpServerStatus[]>([])
@@ -898,13 +959,25 @@ export default function App(): JSX.Element {
   const [conversations, setConversations] = useState<Conversation[]>([])
   const [activeId, setActiveId] = useState<string | null>(null)
   const [input, setInput] = useState('')
-  const [busy, setBusy] = useState(false)
+  /** Gerações em andamento: conversa (ou `design:<id>`) → requestId. Cada conversa roda sem esperar as outras. */
+  const [running, setRunning] = useState<Record<string, string>>({})
+  const runningRef = useRef<Record<string, string>>({})
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [settingsTab, setSettingsTab] = useState<SettingsTab>('modelos')
   const [projectPanelOpen, setProjectPanelOpen] = useState(false)
   const [workbenchOpen, setWorkbenchOpen] = useState(false)
   const [workbenchTab, setWorkbenchTab] = useState<WorkbenchTab>('files')
   const [docsWidth, setDocsWidth] = useState(readDocsWidth)
+  // ---------- modo dividido: duas sessões lado a lado ----------
+  const [splitPrefs] = useState(readSplit)
+  const [splitOn, setSplitOn] = useState(splitPrefs.on)
+  const [secondaryId, setSecondaryId] = useState<string | null>(splitPrefs.secondaryId)
+  const [splitRatio, setSplitRatio] = useState(splitPrefs.ratio)
+  const [focusedPane, setFocusedPane] = useState<'left' | 'right'>('left')
+  const [secondaryInput, setSecondaryInput] = useState('')
+  const [secondaryMode, setSecondaryMode] = useState<'edit' | 'propose'>('edit')
+  const secondaryComposerRef = useRef<HTMLTextAreaElement>(null)
+  const chatColumnRef = useRef<HTMLDivElement>(null)
   const docsWidthRef = useRef(docsWidth)
   docsWidthRef.current = docsWidth
   const [terminalTarget, setTerminalTarget] = useState<TerminalTarget>('shell')
@@ -964,7 +1037,6 @@ export default function App(): JSX.Element {
 
   const [remoteChats, setRemoteChats] = useState<RemoteChatStub[]>([])
 
-  const chatRequestId = useRef<string | null>(null)
   // requestId do chat -> conversa que está recebendo os tokens
   const chatTargets = useRef(new Map<string, string>())
   const designTargets = useRef(new Map<string, string>())
@@ -979,24 +1051,44 @@ export default function App(): JSX.Element {
   const conversationsOwner = useRef<string | null>(null)
   // requestId de simplificação -> conversa e mensagem sendo reescrita
   const simplifyTargets = useRef(new Map<string, { conversationId: string; messageId: string }>())
-  const generatingConversation = useRef<string | null>(null)
   const scrollRef = useRef<HTMLDivElement>(null)
   // retomada automática após interrupção (ex.: o computador dormiu)
-  const autoResumeCount = useRef(0)
-  const retryRef = useRef<() => void>(() => {})
+  const autoResumeCount = useRef(new Map<string, number>())
+  const retryRef = useRef<(conversationId: string) => void>(() => {})
   /** Pedidos de compactação em andamento: não notificam nem disparam outra compactação. */
   const compactRequests = useRef(new Map<string, boolean>())
   const compactRef = useRef<(conversationId: string, auto?: boolean) => void>(() => {})
-  const [compactingId, setCompactingId] = useState<string | null>(null)
+  const [compactingIds, setCompactingIds] = useState<string[]>([])
   const [autoCompact, setAutoCompact] = useState(readAutoCompact)
   const autoCompactRef = useRef(autoCompact)
   autoCompactRef.current = autoCompact
   const activeIdRef = useRef<string | null>(null)
+  /** Conversas à vista agora (um ou dois painéis). */
+  const visibleIdsRef = useRef<string[]>([])
+  /** Modo (editar/propor) de cada painel: o direito tem o seu. */
+  const modeForRef = useRef<(conversationId: string) => 'edit' | 'propose'>(() => 'edit')
   // conversa mostrando "retomando automaticamente…" (indicador transitório)
-  const [resumingConv, setResumingConv] = useState<string | null>(null)
+  const [resumingIds, setResumingIds] = useState<string[]>([])
+
+  const beginRun = useCallback((key: string, requestId: string) => {
+    runningRef.current = { ...runningRef.current, [key]: requestId }
+    setRunning(runningRef.current)
+  }, [])
+  const endRun = useCallback((requestId: string) => {
+    const key = Object.keys(runningRef.current).find((item) => runningRef.current[item] === requestId)
+    if (!key) return
+    const next = { ...runningRef.current }
+    delete next[key]
+    runningRef.current = next
+    setRunning(next)
+  }, [])
 
   const active = conversations.find((c) => c.id === activeId) ?? null
   const activeKind = active ? conversationKind(active) : null
+  /** A conversa da tela (painel esquerdo) está gerando. */
+  const busy = activeId ? Boolean(running[activeId]) : false
+  const anyBusy = Object.keys(running).length > 0
+  const designBusy = Object.keys(running).some((key) => key.startsWith('design:'))
 
   // Respostas com HTML/SVG (ou blocos marcados "artifact") e designs do Canva viram
   // artefatos. Na primeira leitura de uma conversa só reconstrói o histórico; depois,
@@ -1163,9 +1255,9 @@ export default function App(): JSX.Element {
 
   const limitsWereBusy = useRef(false)
   useEffect(() => {
-    if (limitsWereBusy.current && !busy) void refreshLimits(true)
-    limitsWereBusy.current = busy
-  }, [busy, refreshLimits])
+    if (limitsWereBusy.current && !anyBusy) void refreshLimits(true)
+    limitsWereBusy.current = anyBusy
+  }, [anyBusy, refreshLimits])
 
   // login concluído: os números aparecem na hora
   useEffect(() => {
@@ -1464,11 +1556,7 @@ export default function App(): JSX.Element {
             )
           }
           designText.current = ''
-          if (chatRequestId.current === requestId) {
-            chatRequestId.current = null
-            generatingConversation.current = null
-            setBusy(false)
-          }
+          endRun(requestId)
         }
         return
       }
@@ -1584,8 +1672,10 @@ export default function App(): JSX.Element {
           const next = [...current.filter((item) => item.path !== event.change.path), event.change]
           return { ...prev, [conversationId]: next }
         })
-        setWorkbenchOpen(true)
-        setWorkbenchTab((current) => (current === 'browser' ? current : 'changes'))
+        if (conversationId === activeIdRef.current) {
+          setWorkbenchOpen(true)
+          setWorkbenchTab((current) => (current === 'browser' ? current : 'changes'))
+        }
         return
       }
 
@@ -1720,14 +1810,10 @@ export default function App(): JSX.Element {
 
       if (event.type === 'done' || event.type === 'error' || event.type === 'interrupted') {
         chatTargets.current.delete(requestId)
-        if (chatRequestId.current === requestId) {
-          chatRequestId.current = null
-          generatingConversation.current = null
-          setBusy(false)
-        }
+        endRun(requestId)
         const wasCompact = compactRequests.current.has(requestId)
         compactRequests.current.delete(requestId)
-        if (wasCompact) setCompactingId((current) => (current === conversationId ? null : current))
+        if (wasCompact) setCompactingIds((current) => current.filter((item) => item !== conversationId))
         if (event.type === 'done' && !wasCompact) {
           // contexto quase cheio: compacta sozinho antes da próxima mensagem
           setTimeout(() => {
@@ -1737,7 +1823,7 @@ export default function App(): JSX.Element {
           }, 300)
         }
         if (event.type === 'done' && !wasCompact) {
-          if (conversationId !== activeIdRef.current && typeof Notification !== 'undefined') {
+          if (!visibleIdsRef.current.includes(conversationId) && typeof Notification !== 'undefined') {
             const title = conversationsRef.current.find((item) => item.id === conversationId)?.title
             if (title) {
               try {
@@ -1747,7 +1833,7 @@ export default function App(): JSX.Element {
               }
             }
           }
-          autoResumeCount.current = 0 // sucesso: zera as tentativas automáticas
+          autoResumeCount.current.delete(conversationId) // sucesso: zera as tentativas automáticas
           // adia para o estado da conversa terminar de atualizar antes de enviar
           setTimeout(() => pushToOwui(conversationId), 150)
         }
@@ -1762,14 +1848,15 @@ export default function App(): JSX.Element {
               ],
               false
             )
-          if (autoResumeCount.current < MAX_AUTO_CONTINUE) {
+          const attempts = autoResumeCount.current.get(conversationId) ?? 0
+          if (attempts < MAX_AUTO_CONTINUE) {
             // retoma sozinho após um instante (deixa a rede/modelo voltarem)
-            autoResumeCount.current += 1
-            setResumingConv(conversationId)
+            autoResumeCount.current.set(conversationId, attempts + 1)
+            setResumingIds((current) => [...current, conversationId])
             setTimeout(() => {
-              setResumingConv(null)
-              // só retoma se o usuário ainda está na mesma conversa; senão deixa o botão
-              if (activeIdRef.current === conversationId) retryRef.current()
+              setResumingIds((current) => current.filter((item) => item !== conversationId))
+              // só retoma se a conversa ainda está à vista (num dos painéis); senão deixa o botão
+              if (visibleIdsRef.current.includes(conversationId)) retryRef.current(conversationId)
               else showResumeButton()
             }, AUTO_RESUME_DELAY_MS)
           } else {
@@ -1781,7 +1868,7 @@ export default function App(): JSX.Element {
     }
     const unsubscribe = window.api.onChatEvent(handle)
     return unsubscribe
-  }, [patchConversation, pushToOwui])
+  }, [patchConversation, pushToOwui, endRun])
 
   useEffect(() => {
     scrollRef.current?.scrollTo({ top: scrollRef.current.scrollHeight })
@@ -1878,6 +1965,50 @@ export default function App(): JSX.Element {
     [workbenchOpen, workbenchTab]
   )
 
+  /**
+   * Põe a mensagem na conversa e pede a resposta. Cada conversa tem a própria
+   * geração, então os dois painéis do modo dividido rodam juntos.
+   */
+  const sendToConversation = useCallback(
+    (
+      conversationId: string,
+      payload: { text: string; images?: { dataUrl: string }[]; titleSource: string; mode: 'edit' | 'propose' }
+    ): boolean => {
+      const conversation = conversationsRef.current.find((c) => c.id === conversationId)
+      if (!conversation || runningRef.current[conversationId]) return false
+      if (conversationKind(conversation) === 'dev' && !conversation.folder) return false
+      autoResumeCount.current.delete(conversationId) // nova mensagem: reinicia o ciclo de retomada automática
+
+      const userMessage: UiMessage = {
+        kind: 'user',
+        id: crypto.randomUUID(),
+        content: payload.text,
+        ...(payload.images && payload.images.length > 0 ? { images: payload.images } : {})
+      }
+      const sent: Conversation = {
+        ...conversation,
+        title: conversation.autoTitle ? titleFromContext(payload.titleSource) : conversation.title,
+        autoTitle: conversation.autoTitle ? false : conversation.autoTitle,
+        messages: [...conversation.messages, userMessage],
+        updatedAt: Date.now()
+      }
+      const nextConversations = conversationsRef.current.map((c) => (c.id === conversationId ? sent : c))
+      conversationsRef.current = nextConversations
+      setConversations(nextConversations)
+
+      const requestId = crypto.randomUUID()
+      beginRun(conversationId, requestId)
+      chatTargets.current.set(requestId, conversationId)
+      void window.api.sendChat(
+        requestId,
+        toChatMessages(sent.messages),
+        chatOptionsFor(sent, payload.mode, settingsRef.current)
+      )
+      return true
+    },
+    [beginRun]
+  )
+
   const send = useCallback(async () => {
     const baseText = input.trim()
     if (composerDestination !== 'model') {
@@ -1890,9 +2021,6 @@ export default function App(): JSX.Element {
     if ((!baseText && attachments.length === 0) || busy) return
     // Toda conversa nova pede uma pasta; só as antigas de chat vivem sem ela.
     if (!active || !activeReady) return
-
-    setBusy(true)
-    autoResumeCount.current = 0 // nova mensagem: reinicia o ciclo de retomada automática
 
     let fullText = baseText
     const images: { dataUrl: string }[] = []
@@ -1909,53 +2037,11 @@ export default function App(): JSX.Element {
       fullText += `\n\n${artifactContextBlock(linkedArtifact)}`
     }
 
-    const userMessage: UiMessage = {
-      kind: 'user',
-      id: crypto.randomUUID(),
-      content: fullText,
-      ...(images.length > 0 ? { images } : {})
-    }
     const titleSource = baseText || attachments.map((file) => file.name).join(', ')
-    const conversationId = active.id
-    const priorMessages = active.messages
-    const folder = active.folder
-    const teamId = active.teamId
-
-    const nextConversations = conversationsRef.current.map((c) => {
-      if (c.id !== conversationId) return c
-      return {
-        ...c,
-        title: c.autoTitle ? titleFromContext(titleSource) : c.title,
-        autoTitle: c.autoTitle ? false : c.autoTitle,
-        messages: [...c.messages, userMessage],
-        updatedAt: Date.now()
-      }
-    })
-    conversationsRef.current = nextConversations
-    setConversations(nextConversations)
-
+    if (!sendToConversation(active.id, { text: fullText, images, titleSource, mode })) return
     setInput('')
     setAttachments([])
-
-    const sent = nextConversations.find((item) => item.id === conversationId)
-    const history = toChatMessages([...priorMessages, userMessage])
-    const flowId = settingsRef.current?.activeFlowId || undefined
-
-    const requestId = crypto.randomUUID()
-    chatRequestId.current = requestId
-    chatTargets.current.set(requestId, conversationId)
-    generatingConversation.current = conversationId
-    void window.api.sendChat(requestId, history, {
-      folder,
-      mode,
-      teamId: flowId || sent?.cliAgent ? null : teamId,
-      flowId: sent?.cliAgent ? undefined : flowId,
-      cliAgent: sent?.cliAgent,
-      cliModel: sent?.cliAgent ? sent.cliModel : null,
-      cliEffort: normalizeCliEffort(sent?.cliAgent, sent?.cliEffort),
-      cliSession: sent?.cliAgent ? sent.cliSessions?.[sent.cliAgent] : null
-    })
-  }, [input, busy, active, activeReady, attachments, mode, composerDestination, sendToTerminal, linkedArtifact])
+  }, [input, busy, active, activeReady, attachments, mode, composerDestination, sendToTerminal, linkedArtifact, sendToConversation])
 
   const toggleRecording = useCallback(() => {
     if (!recognitionRef.current) {
@@ -1976,55 +2062,61 @@ export default function App(): JSX.Element {
     }
   }, [isRecording])
 
-  const stop = useCallback(() => {
-    if (chatRequestId.current) void window.api.abort(chatRequestId.current)
+  const stopConversation = useCallback((conversationId: string | null) => {
+    const requestId = conversationId ? runningRef.current[conversationId] : undefined
+    if (requestId) void window.api.abort(requestId)
+  }, [])
+
+  const stop = useCallback(() => stopConversation(activeIdRef.current), [stopConversation])
+
+  const stopDesign = useCallback(() => {
+    for (const [key, requestId] of Object.entries(runningRef.current)) {
+      if (key.startsWith('design:')) void window.api.abort(requestId)
+    }
   }, [])
 
   /** Reenvia a conversa a partir da última mensagem do usuário, descartando erros. */
+  const retryConversation = useCallback(
+    (conversationId: string) => {
+      const conversation = conversationsRef.current.find((c) => c.id === conversationId)
+      if (!conversation || runningRef.current[conversationId]) return
+      if (conversationKind(conversation) === 'dev' && !conversation.folder) return
+      const lastUserIdx = conversation.messages.map((m) => m.kind).lastIndexOf('user')
+      if (lastUserIdx < 0) return
+
+      const updated: Conversation = { ...conversation, messages: conversation.messages.slice(0, lastUserIdx + 1) }
+      const nextConversations = conversationsRef.current.map((c) => (c.id === conversationId ? updated : c))
+      conversationsRef.current = nextConversations
+      setConversations(nextConversations)
+
+      const requestId = crypto.randomUUID()
+      beginRun(conversationId, requestId)
+      chatTargets.current.set(requestId, conversationId)
+      void window.api.sendChat(
+        requestId,
+        toChatMessages(updated.messages),
+        chatOptionsFor(updated, modeForRef.current(conversationId), settingsRef.current)
+      )
+    },
+    [beginRun]
+  )
+
   const retry = useCallback(() => {
-    if (!active || busy) return
-    if (conversationKind(active) === 'dev' && !active.folder) return
-    const kinds = active.messages.map((m) => m.kind)
-    const lastUserIdx = kinds.lastIndexOf('user')
-    if (lastUserIdx < 0) return
-
-    const trimmed = active.messages.slice(0, lastUserIdx + 1)
-    patchConversation(active.id, () => trimmed, false)
-
-    const history = toChatMessages(trimmed)
-    const flowId = settingsRef.current?.activeFlowId || undefined
-
-    setBusy(true)
-    const requestId = crypto.randomUUID()
-    chatRequestId.current = requestId
-    chatTargets.current.set(requestId, active.id)
-    generatingConversation.current = active.id
-    void window.api.sendChat(requestId, history, {
-      folder: active.folder,
-      mode,
-      teamId: flowId || active.cliAgent ? null : active.teamId,
-      flowId: active.cliAgent ? undefined : flowId,
-      cliAgent: active.cliAgent,
-      cliModel: active.cliAgent ? active.cliModel : null,
-      cliEffort: normalizeCliEffort(active.cliAgent, active.cliEffort),
-      cliSession: active.cliAgent ? active.cliSessions?.[active.cliAgent] : null
-    })
-  }, [active, busy, patchConversation, mode])
+    if (activeIdRef.current) retryConversation(activeIdRef.current)
+  }, [retryConversation])
 
   /** Resume o contexto da conversa: o Claude usa o /compact dele; os outros escrevem um resumo. */
   const compactConversation = useCallback(
     (conversationId: string, auto = false) => {
       const conversation = conversationsRef.current.find((item) => item.id === conversationId)
-      if (!conversation || chatRequestId.current) return
+      if (!conversation || runningRef.current[conversationId]) return
       const history = toChatMessages(conversation.messages)
       if (history.length < 2) return
-      setBusy(true)
-      setCompactingId(conversationId)
+      setCompactingIds((current) => [...current.filter((item) => item !== conversationId), conversationId])
       const requestId = crypto.randomUUID()
-      chatRequestId.current = requestId
+      beginRun(conversationId, requestId)
       chatTargets.current.set(requestId, conversationId)
       compactRequests.current.set(requestId, auto)
-      generatingConversation.current = conversationId
       void window.api.sendChat(requestId, history, {
         folder: conversation.folder,
         mode: 'propose',
@@ -2035,7 +2127,7 @@ export default function App(): JSX.Element {
         compact: true
       })
     },
-    []
+    [beginRun]
   )
   compactRef.current = compactConversation
 
@@ -2050,21 +2142,20 @@ export default function App(): JSX.Element {
 
   // mantém refs atualizadas para uso dentro do handler de eventos (evita closures velhas)
   useEffect(() => {
-    retryRef.current = retry
+    retryRef.current = retryConversation
     activeIdRef.current = activeId
-  }, [retry, activeId])
+  }, [retryConversation, activeId])
 
   const respondPermission = useCallback((permissionId: string, decision: Parameters<typeof window.api.respondPermission>[1]) => {
     void window.api.respondPermission(permissionId, decision)
   }, [])
 
-  const simplify = useCallback(
-    (messageId: string, content: string) => {
-      if (!activeId) return
+  const simplifyIn = useCallback(
+    (conversationId: string, messageId: string, content: string) => {
       const requestId = crypto.randomUUID()
-      simplifyTargets.current.set(requestId, { conversationId: activeId, messageId })
+      simplifyTargets.current.set(requestId, { conversationId, messageId })
       patchConversation(
-        activeId,
+        conversationId,
         (messages) =>
           messages.map((m) =>
             m.id === messageId && m.kind === 'assistant'
@@ -2075,7 +2166,14 @@ export default function App(): JSX.Element {
       )
       void window.api.simplify(requestId, content)
     },
-    [activeId, patchConversation]
+    [patchConversation]
+  )
+
+  const simplify = useCallback(
+    (messageId: string, content: string) => {
+      if (activeId) simplifyIn(activeId, messageId, content)
+    },
+    [activeId, simplifyIn]
   )
 
   const createConversation = useCallback((folder: string) => {
@@ -2264,9 +2362,9 @@ export default function App(): JSX.Element {
   }, [])
 
   /** Abre um bloco de resposta ou arquivo no painel. Se ele já é uma versão de um artefato, mostra essa versão. */
-  const openArtifact = useCallback(
-    (draft: ArtifactDraft) => {
-      if (!activeId) return
+  const openArtifactIn = useCallback(
+    (conversationId: string, draft: ArtifactDraft) => {
+      const activeId = conversationId
       const list = artifacts[activeId] ?? []
       const owner = draft.messageId
         ? list.find((item) => item.versions.some((version) => version.messageId === draft.messageId))
@@ -2284,7 +2382,14 @@ export default function App(): JSX.Element {
       setArtifacts((prev) => ({ ...prev, [activeId]: upsertArtifact(prev[activeId] ?? [], draft, source).list }))
       showArtifact(draft.id)
     },
-    [activeId, artifacts, showArtifact]
+    [artifacts, showArtifact]
+  )
+
+  const openArtifact = useCallback(
+    (draft: ArtifactDraft) => {
+      if (activeId) openArtifactIn(activeId, draft)
+    },
+    [activeId, openArtifactIn]
   )
 
   const selectArtifactVersion = useCallback(
@@ -2344,7 +2449,7 @@ export default function App(): JSX.Element {
 
   const askDesign = useCallback(
     (id: string, prompt: string) => {
-      if (busy) return
+      if (Object.keys(runningRef.current).some((key) => key.startsWith('design:'))) return
       const design = designsRef.current.find((item) => item.id === id)
       if (!design || !prompt.trim()) return
       const withNote = designsRef.current.map((item) =>
@@ -2375,8 +2480,7 @@ export default function App(): JSX.Element {
       designTargets.current.set(requestId, id)
       designText.current = ''
       designApplied.current = false
-      chatRequestId.current = requestId
-      setBusy(true)
+      beginRun(`design:${id}`, requestId)
       setDesignStatus('Pedindo o desenho ao modelo…')
       void window.api.sendChat(requestId, history, {
         folder: design.folder,
@@ -2384,7 +2488,7 @@ export default function App(): JSX.Element {
         design: { id: design.id, kind: design.kind, title: design.title }
       })
     },
-    [busy]
+    [beginRun]
   )
 
   const saveAutomations = useCallback(
@@ -2395,9 +2499,16 @@ export default function App(): JSX.Element {
     [settings, persistSettings]
   )
 
+  /** Automação → conversa da última execução. A mesma automação não roda duas vezes ao mesmo tempo. */
+  const automationRuns = useRef(new Map<string, string>())
+  const automationRunning = (automationId: string): boolean => {
+    const conversationId = automationRuns.current.get(automationId)
+    return Boolean(conversationId && runningRef.current[conversationId])
+  }
+
   const runAutomation = useCallback(
     async (automation: Automation, scheduleTriggerId?: string, context?: string) => {
-      if (busy || automation.enabled === false || !automation.prompt.trim()) return
+      if (automationRunning(automation.id) || automation.enabled === false || !automation.prompt.trim()) return
       let folder: string | null = null
       if (automation.kind === 'dev') {
         if (scheduleTriggerId && !automation.folder) return
@@ -2423,11 +2534,10 @@ export default function App(): JSX.Element {
         ...prev
       ])
       if (!background) setActiveId(id)
-      setBusy(true)
       const requestId = crypto.randomUUID()
-      chatRequestId.current = requestId
+      automationRuns.current.set(automation.id, id)
+      beginRun(id, requestId)
       chatTargets.current.set(requestId, id)
-      generatingConversation.current = id
       void window.api.sendChat(requestId, [{ role: 'user', content: text }], {
         folder: folder ?? undefined,
         mode,
@@ -2450,18 +2560,18 @@ export default function App(): JSX.Element {
         persistSettings({ ...current, automations })
       }
     },
-    [busy, mode, persistSettings]
+    [beginRun, mode, persistSettings]
   )
 
   useEffect(() => {
     const timer = window.setInterval(() => {
-      if (busy) return
       const current = settingsRef.current
       if (!current) return
       const now = Date.now()
       for (const automation of current.automations ?? []) {
         if (automation.enabled === false || !automation.prompt.trim()) continue
         if (automation.kind === 'dev' && !automation.folder) continue
+        if (automationRunning(automation.id)) continue
         const trigger = (automation.triggers ?? []).find(
           (item) => item.kind === 'schedule' && scheduleIsDue(item, now)
         )
@@ -2471,25 +2581,28 @@ export default function App(): JSX.Element {
       }
     }, 30_000)
     return () => window.clearInterval(timer)
-  }, [busy, runAutomation])
+  }, [runAutomation])
 
   const pendingHooks = useRef<AutomationHookEvent[]>([])
-  const busyRef = useRef(busy)
-  busyRef.current = busy
 
+  /** Roda os eventos na fila; o de uma automação que ainda está rodando espera ela terminar. */
   const drainHooks = useCallback(() => {
-    if (busyRef.current) return
     const current = settingsRef.current
-    while (pendingHooks.current.length > 0) {
-      const event = pendingHooks.current[0]
+    const waiting: AutomationHookEvent[] = []
+    const started = new Set<string>()
+    for (const event of pendingHooks.current) {
       const automation = current?.automations?.find((item) => item.id === event.automationId)
-      pendingHooks.current.shift()
       if (!automation || automation.enabled === false || !automation.prompt.trim()) continue
       if (automation.kind === 'dev' && !automation.folder) continue
+      if (started.has(automation.id) || automationRunning(automation.id)) {
+        waiting.push(event)
+        continue
+      }
+      started.add(automation.id)
       const label = HOOK_SOURCES.find((item) => item.source === event.source)?.label ?? event.source
       void runAutomation(automation, event.triggerId, `--- Evento ${label} ---\n${event.summary}`)
-      return
     }
+    pendingHooks.current = waiting
   }, [runAutomation])
 
   useEffect(() => {
@@ -2500,22 +2613,32 @@ export default function App(): JSX.Element {
   }, [drainHooks])
 
   useEffect(() => {
-    if (!busy) drainHooks()
-  }, [busy, drainHooks])
+    drainHooks()
+  }, [running, drainHooks])
 
+  /** Troca o modelo de uma conversa (a da tela por padrão). Vira também o padrão das conversas novas. */
   const changeProvider = useCallback(
-    (value: string) => {
+    (value: string, conversationId: string | null = activeIdRef.current) => {
       if (!settings) return
       const agent = parseCliChoice(value)
       const model = parseCliModel(value)
-      const current = conversationsRef.current.find((c) => c.id === activeIdRef.current)
+      const current = conversationsRef.current.find((c) => c.id === conversationId)
       if (current) {
         const updated = conversationsRef.current.map((c) =>
-          c.id === current.id ? { ...c, cliAgent: agent ?? undefined, cliModel: (agent && model) || undefined } : c
+          c.id === current.id
+            ? {
+                ...c,
+                cliAgent: agent ?? undefined,
+                cliModel: (agent && model) || undefined,
+                ...(agent ? {} : { modelChoice: value })
+              }
+            : c
         )
         conversationsRef.current = updated
         setConversations(updated)
       }
+      // o painel direito troca só a própria conversa; o padrão do app segue o painel esquerdo
+      if (conversationId !== activeIdRef.current) return
       setDraftAgent(agent)
       setDraftModel(agent ? model : null)
       if (agent) localStorage.setItem(DRAFT_AGENT_KEY, cliChoiceValue(agent, model))
@@ -2532,6 +2655,165 @@ export default function App(): JSX.Element {
     },
     [settings]
   )
+
+  // ---------- modo dividido ----------
+  const secondary = splitOn && section === 'chats' ? (conversations.find((c) => c.id === secondaryId) ?? null) : null
+  const splitVisible = splitOn && section === 'chats'
+  visibleIdsRef.current = [activeId, splitVisible ? secondaryId : null].filter((id): id is string => Boolean(id))
+  modeForRef.current = (conversationId) => (splitOn && conversationId === secondaryId ? secondaryMode : mode)
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(SPLIT_KEY, JSON.stringify({ on: splitOn, secondaryId, ratio: splitRatio }))
+    } catch {
+      // sem armazenamento o modo dividido vale só nesta janela
+    }
+  }, [splitOn, secondaryId, splitRatio])
+
+  // a mesma conversa não fica nos dois lados: se a da direita vier para a esquerda, a antiga vai para a direita
+  const previousActive = useRef(activeId)
+  useEffect(() => {
+    if (splitOn && activeId && activeId === secondaryId) {
+      const previous = previousActive.current
+      // a aba anterior só vai para a direita se ainda estiver aberta (fechar uma aba não a traz de volta)
+      setSecondaryId(previous && previous !== activeId && openTabIds.includes(previous) ? previous : null)
+    }
+    previousActive.current = activeId
+  }, [activeId, secondaryId, splitOn, openTabIds])
+
+  // conversa apagada some do painel direito (o painel fica pedindo outra)
+  useEffect(() => {
+    if (secondaryId && conversations.length > 0 && !conversations.some((c) => c.id === secondaryId)) setSecondaryId(null)
+  }, [conversations, secondaryId])
+
+  const focusPane = useCallback((pane: 'left' | 'right') => {
+    setFocusedPane(pane)
+    requestAnimationFrame(() => (pane === 'left' ? composerRef : secondaryComposerRef).current?.focus())
+  }, [])
+
+  const toggleSplit = useCallback(() => {
+    if (splitOn) {
+      // sair não perde nada: a sessão da direita continua aberta numa aba (e rodando, se estava)
+      if (secondaryId) setOpenTabIds((prev) => (prev.includes(secondaryId) ? prev : [...prev, secondaryId]))
+      setSplitOn(false)
+      setFocusedPane('left')
+      return
+    }
+    setSection('chats')
+    const current = activeIdRef.current
+    const keep = secondaryId && secondaryId !== current && conversationsRef.current.some((c) => c.id === secondaryId)
+    if (!keep) {
+      const folder = conversationsRef.current.find((c) => c.id === current)?.folder
+      const others = [...conversationsRef.current]
+        .filter((c) => c.id !== current)
+        .sort((a, b) => b.updatedAt - a.updatedAt)
+      // de preferência, outro projeto
+      const pick = others.find((c) => c.folder && c.folder !== folder) ?? others[0]
+      setSecondaryId(pick?.id ?? null)
+    }
+    setSplitOn(true)
+    focusPane('right')
+  }, [splitOn, secondaryId, focusPane])
+
+  const openInSecondary = useCallback(
+    (id: string) => {
+      if (id === activeIdRef.current) {
+        focusPane('left')
+        return
+      }
+      setSecondaryId(id)
+      setFocusedPane('right')
+    },
+    [focusPane]
+  )
+
+  const swapPanes = useCallback(() => {
+    const left = activeIdRef.current
+    if (!secondaryId) return
+    selectConversation(secondaryId, false)
+    setSecondaryId(left)
+    setInput(secondaryInput)
+    setSecondaryInput(input)
+    setMode(secondaryMode)
+    setSecondaryMode(mode)
+  }, [secondaryId, selectConversation, secondaryInput, input, secondaryMode, mode])
+
+  const closeLeftPane = useCallback(() => {
+    if (secondaryId) {
+      selectConversation(secondaryId, false)
+      setInput(secondaryInput)
+      setMode(secondaryMode)
+      setSecondaryInput('')
+    }
+    setSplitOn(false)
+    setFocusedPane('left')
+  }, [secondaryId, selectConversation, secondaryInput, secondaryMode])
+
+  const sendSecondary = useCallback(() => {
+    const text = secondaryInput.trim()
+    if (!secondaryId || !text) return
+    if (sendToConversation(secondaryId, { text, titleSource: text, mode: secondaryMode })) setSecondaryInput('')
+  }, [secondaryId, secondaryInput, secondaryMode, sendToConversation])
+
+  const changeEffortIn = useCallback((conversationId: string, effort: string) => {
+    const updated = conversationsRef.current.map((c) => (c.id === conversationId ? { ...c, cliEffort: effort || undefined } : c))
+    conversationsRef.current = updated
+    setConversations(updated)
+  }, [])
+
+  // atalhos: ⌘\ divide/junta, ⌘⇧\ troca os lados, ⌘⌥←/→ passa o foco
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent): void => {
+      if (!(event.metaKey || event.ctrlKey)) return
+      if (event.code === 'Backslash' && !event.altKey) {
+        event.preventDefault()
+        if (event.shiftKey) {
+          if (splitOn) swapPanes()
+        } else toggleSplit()
+        return
+      }
+      if (splitOn && event.altKey && (event.key === 'ArrowLeft' || event.key === 'ArrowRight')) {
+        event.preventDefault()
+        focusPane(event.key === 'ArrowLeft' ? 'left' : 'right')
+      }
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [splitOn, swapPanes, toggleSplit, focusPane])
+
+  const startSplitResize = (event: ReactPointerEvent<HTMLDivElement>): void => {
+    const left = chatColumnRef.current
+    const right = event.currentTarget.nextElementSibling as HTMLElement | null
+    if (!left || !right) return
+    event.preventDefault()
+    const start = left.getBoundingClientRect().left
+    const total = right.getBoundingClientRect().right - start
+    const move = (ev: PointerEvent): void => {
+      const next = clampRatio((ev.clientX - start) / total)
+      setSplitRatio(next)
+    }
+    const stopResize = (): void => {
+      window.removeEventListener('pointermove', move)
+      window.removeEventListener('pointerup', stopResize)
+      document.body.classList.remove('docs-resizing')
+    }
+    document.body.classList.add('docs-resizing')
+    window.addEventListener('pointermove', move)
+    window.addEventListener('pointerup', stopResize)
+  }
+
+  const secondaryAgent: CliAgentId | null = secondary?.cliAgent ?? null
+  const secondaryCliModel =
+    secondaryAgent && secondary?.cliModel ? parseCliModel(cliChoiceValue(secondaryAgent, secondary.cliModel)) : null
+  const secondaryChoice = parseModelChoice(conversationModelChoice(secondary, settings))
+  const secondaryFlow = secondaryChoice.flowId
+    ? ((settings?.flows ?? []).find((item) => item.id === secondaryChoice.flowId) ?? null)
+    : null
+  const secondaryModelLabel = secondaryAgent
+    ? cliAgentLabel(secondaryAgent, secondaryCliModel)
+    : secondaryFlow
+      ? secondaryFlow.name.trim() || 'Orquestração sem nome'
+      : (settings?.providers.find((p) => p.id === (secondaryChoice.providerId ?? settings.activeProviderId))?.name ?? 'Modelo')
 
   const activeAgent: CliAgentId | null = active ? (active.cliAgent ?? null) : draftAgent
   const storedCliModel = activeAgent ? (active ? (active.cliModel ?? null) : draftModel) : null
@@ -2551,22 +2833,25 @@ export default function App(): JSX.Element {
     if (value) localStorage.setItem(DRAFT_EFFORT_KEY, value)
     else localStorage.removeItem(DRAFT_EFFORT_KEY)
   }
+  const activeChoice = parseModelChoice(conversationModelChoice(active, settings))
   const modelValue = activeAgent
     ? cliChoiceValue(activeAgent, activeCliModel)
-    : modelChoiceValue(settings?.activeProviderId ?? null, settings?.activeFlowId)
+    : conversationModelChoice(active, settings)
   const agentStage = agentTerminal
   const exitAgentTerminal = (): void => {
     // com o login feito, o chat já abre falando com esse agente
     if (agentTerminal && agentLogged) changeProvider(`${CLI_PREFIX}${agentTerminal}`)
     setAgentTerminal(null)
   }
+  const activeProvider =
+    settings?.providers.find((p) => p.id === (activeChoice.providerId ?? settings.activeProviderId)) ??
+    settings?.providers.find((p) => p.id === settings.activeProviderId)
+  const activeFlow = activeChoice.flowId
+    ? ((settings?.flows ?? []).find((item) => item.id === activeChoice.flowId) ?? null)
+    : null
   const answererName = activeAgent
     ? cliAgentLabel(activeAgent, activeCliModel)
-    : (settings?.providers.find((p) => p.id === settings.activeProviderId)?.name ?? 'seu modelo')
-  const activeProvider = settings?.providers.find((p) => p.id === settings.activeProviderId)
-  const activeFlow = settings?.activeFlowId
-    ? ((settings.flows ?? []).find((item) => item.id === settings.activeFlowId) ?? null)
-    : null
+    : (activeProvider?.name ?? 'seu modelo')
   const modelMenuLabel = activeAgent
     ? cliAgentLabel(activeAgent, activeCliModel)
     : activeFlow
@@ -2633,11 +2918,15 @@ export default function App(): JSX.Element {
           mcpStatus={mcpStatus}
           conversations={conversations}
           activeId={activeId}
-          generatingId={busy ? generatingConversation.current : null}
+          generatingIds={Object.keys(running)}
+          secondaryId={splitVisible ? secondaryId : null}
           runningTerminals={runningTerminals}
           remoteChats={remoteChats}
           onImportRemote={(remote) => void importRemoteChat(remote)}
-          onSelect={(id) => selectConversation(id, true)}
+          onSelect={(id) => {
+            if (splitVisible && focusedPane === 'right') openInSecondary(id)
+            else selectConversation(id, true)
+          }}
           onNew={() => {
             setSection('chats')
             setComposerDestination('model')
@@ -2657,7 +2946,7 @@ export default function App(): JSX.Element {
       )}
 
       <main
-        className={`main${documentsOpen ? ' docs-on-left' : ''}`}
+        className={`main${documentsOpen ? ' docs-on-left' : ''}${splitVisible ? ' split-on' : ''}`}
         style={documentsOpen ? ({ '--docs-width': `${docsWidth}px` } as CSSProperties) : undefined}
       >
         {documentsOpen && (
@@ -2670,7 +2959,13 @@ export default function App(): JSX.Element {
             onPointerDown={startDocsResize}
           />
         )}
-        <div className="chat-column">
+        <div
+          ref={chatColumnRef}
+          className={`chat-column${splitVisible && focusedPane === 'left' ? ' pane-focused' : ''}`}
+          style={splitVisible ? { flex: `${splitRatio} 1 0` } : undefined}
+          onMouseDownCapture={splitVisible ? () => setFocusedPane('left') : undefined}
+          onFocusCapture={splitVisible ? () => setFocusedPane('left') : undefined}
+        >
         {section === 'bots' && settings && (
           <nav className="bots-inner-tabs auto-tabs" role="tablist">
             <button
@@ -2710,7 +3005,7 @@ export default function App(): JSX.Element {
           <DesignPanel
             designs={designs}
             activeId={designId}
-            busy={busy}
+            busy={designBusy}
             status={designStatus}
             onOpen={(id) => {
               setDesignId(id)
@@ -2744,7 +3039,7 @@ export default function App(): JSX.Element {
                 )
               })
             }}
-            onStop={stop}
+            onStop={stopDesign}
           />
         ) : section === 'bots' && botsTab === 'automations' && settings ? (
           <AutomationsPanel
@@ -2771,7 +3066,7 @@ export default function App(): JSX.Element {
                   })
               void task.then((url) => setTunnelUrl(url)).finally(() => setTunnelBusy(false))
             }}
-            busy={busy}
+            runningIds={(settings.automations ?? []).filter((item) => automationRunning(item.id)).map((item) => item.id)}
             onSave={(automation) => {
               const next = {
                 ...automation,
@@ -2876,6 +3171,21 @@ export default function App(): JSX.Element {
               </div>
             </div>
             <div className="chat-header-actions">
+              {splitVisible && <PaneStatusBadge status={paneStatus(active, busy)} />}
+              <button
+                type="button"
+                className={`folder-chip split-toggle ${splitVisible ? 'active' : ''}`}
+                title={splitVisible ? 'Voltar a uma tela só (⌘\\)' : 'Dividir a tela com outra sessão (⌘\\)'}
+                aria-pressed={splitVisible}
+                onClick={toggleSplit}
+              >
+                <Columns2 size={14} />
+              </button>
+              {splitVisible && (
+                <button type="button" className="folder-chip" title="Fechar este painel (a outra sessão fica em tela cheia)" onClick={closeLeftPane}>
+                  <X size={14} />
+                </button>
+              )}
               {!activeAgent && activeFlow && (
                 <span className="team-path" title="A orquestração escolhida na lista de modelos">
                   Orquestração · {activeFlow.name.trim() || 'Orquestração sem nome'}
@@ -3069,15 +3379,14 @@ export default function App(): JSX.Element {
             const last = messages[messages.length - 1]
             const waitingModel =
               busy &&
-              generatingConversation.current === activeId &&
               (last?.kind === 'user' ||
                 (last?.kind === 'tool' && last.status !== 'running' && last.status !== 'awaiting'))
             return waitingModel ? <div className="thinking">Pensando…</div> : null
           })()}
-          {compactingId !== null && compactingId === activeId && (
+          {activeId !== null && compactingIds.includes(activeId) && (
             <div className="thinking">Compactando o contexto…</div>
           )}
-          {resumingConv !== null && resumingConv === activeId && (
+          {activeId !== null && resumingIds.includes(activeId) && (
             <div className="thinking reconnecting">Conexão caiu — retomando automaticamente…</div>
           )}
         </div>
@@ -3427,7 +3736,7 @@ export default function App(): JSX.Element {
                 plan={activeAgent ? cliLimits.find((entry) => entry.agent === activeAgent) : undefined}
                 open={usageOpen}
                 canCompact={!busy && !!active && toChatMessages(active.messages).length >= 2}
-                compacting={compactingId !== null && compactingId === activeId}
+                compacting={activeId !== null && compactingIds.includes(activeId)}
                 autoCompact={autoCompact}
                 onCompact={() => {
                   if (active) compactConversation(active.id)
@@ -3449,6 +3758,75 @@ export default function App(): JSX.Element {
         </>
         )}
         </div>
+        {splitVisible && (
+          <>
+            <div
+              className="split-divider"
+              role="separator"
+              aria-orientation="vertical"
+              aria-label="Arrastar para mudar a proporção entre os painéis"
+              aria-valuemin={20}
+              aria-valuemax={80}
+              aria-valuenow={Math.round(splitRatio * 100)}
+              tabIndex={0}
+              onPointerDown={startSplitResize}
+              onDoubleClick={() => setSplitRatio(0.5)}
+              onKeyDown={(event) => {
+                if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return
+                event.preventDefault()
+                setSplitRatio((value) => clampRatio(value + (event.key === 'ArrowLeft' ? -0.05 : 0.05)))
+              }}
+            />
+            <SplitPane
+              style={{ flex: `${1 - splitRatio} 1 0` }}
+              conversation={secondary}
+              choices={[...conversations]
+                .filter((c) => c.id !== activeId)
+                .sort((a, b) => b.updatedAt - a.updatedAt)}
+              status={paneStatus(secondary, Boolean(secondary && running[secondary.id]))}
+              running={Boolean(secondary && running[secondary.id])}
+              compacting={Boolean(secondary && compactingIds.includes(secondary.id))}
+              resuming={Boolean(secondary && resumingIds.includes(secondary.id))}
+              focused={focusedPane === 'right'}
+              ready={!!secondary && (conversationKind(secondary) === 'chat' || !!secondary.folder)}
+              isDev={!!secondary && conversationKind(secondary) === 'dev'}
+              renderCompact={(message) => <CompactMarker message={message} />}
+              input={secondaryInput}
+              onInput={setSecondaryInput}
+              mode={secondaryMode}
+              onMode={setSecondaryMode}
+              modelValue={
+                secondaryAgent ? cliChoiceValue(secondaryAgent, secondaryCliModel) : conversationModelChoice(secondary, settings)
+              }
+              modelLabel={secondaryModelLabel}
+              modelOptions={
+                settings ? <ModelChoiceOptions providers={settings.providers} flows={settings.flows ?? []} agents={cliUsage} /> : null
+              }
+              onModel={(value) => secondary && changeProvider(value, secondary.id)}
+              effortOptions={secondaryAgent ? (CLI_AGENT_EFFORTS[secondaryAgent] ?? []) : []}
+              effort={normalizeCliEffort(secondaryAgent, secondary?.cliEffort) ?? null}
+              onEffort={(value) => secondary && changeEffortIn(secondary.id, value)}
+              composerRef={secondaryComposerRef}
+              onFocus={() => setFocusedPane('right')}
+              onPick={openInSecondary}
+              onSwap={swapPanes}
+              onClose={toggleSplit}
+              onSend={sendSecondary}
+              onStop={() => stopConversation(secondaryId)}
+              onRetry={() => secondaryId && retryConversation(secondaryId)}
+              onRespondPermission={respondPermission}
+              onSimplify={(messageId, content) => secondaryId && simplifyIn(secondaryId, messageId, content)}
+              onOpenArtifact={(draft) => {
+                // o painel de artefatos é do lado esquerdo: a sessão passa para lá e abre o artefato
+                const id = secondaryId
+                if (!id) return
+                swapPanes()
+                openArtifactIn(id, draft)
+              }}
+              onLogin={(agent) => setAgentTerminal(agent)}
+            />
+          </>
+        )}
         {section === 'chats' && workbenchOpen && (
           <Workbench
             conversationKey={workbenchKey}
@@ -3560,8 +3938,8 @@ export default function App(): JSX.Element {
           conversations={conversations}
           openTabIds={openTabIds}
           runningTerminals={runningTerminals}
-          canCompact={!busy}
-          compactingId={compactingId}
+          runningIds={Object.keys(running)}
+          compactingIds={compactingIds}
           onCompact={compactConversation}
         />
       </footer>
