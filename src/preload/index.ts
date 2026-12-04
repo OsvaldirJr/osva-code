@@ -15,6 +15,8 @@ const api: OsvaCodeApi = {
   sendBotMessage: (conversationId, text, botId) => ipcRenderer.invoke('bots:send', conversationId, text, botId),
   listBotMessages: (conversationId, botId) => ipcRenderer.invoke('bots:messages', conversationId, botId),
   pickFolder: () => ipcRenderer.invoke('dialog:pickFolder'),
+  saveShareFile: (defaultName, content) => ipcRenderer.invoke('dialog:saveShareFile', defaultName, content),
+  openShareFile: () => ipcRenderer.invoke('dialog:openShareFile'),
   pickAttachment: (kind) => ipcRenderer.invoke('dialog:pickAttachment', kind),
   sendChat: (requestId, history, options) =>
     ipcRenderer.invoke('chat:send', requestId, history, options),

@@ -1,5 +1,5 @@
-import { useEffect, useState } from 'react'
-import { ChevronLeft, Plus, Trash2, Play, Plug, Copy } from 'lucide-react'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { ChevronLeft, Plus, Trash2, Play, Plug, Copy, Share2, Download, FileUp, X, Check, AlertCircle } from 'lucide-react'
 import type {
   Automation,
   AutomationHookSource,
@@ -14,6 +14,21 @@ import { parseModelChoice, FLOW_PREFIX } from '../../../shared/types'
 import { ModelChoiceOptions } from './ModelChoice'
 import { automationHookUrl } from '../../../shared/types'
 import { folderLabel } from '../App'
+import {
+  automationFromShared,
+  exportAutomation,
+  parseShared,
+  shareFileName,
+  ShareImportError,
+  toShareCode,
+  toShareJson
+} from '../../../shared/automationShare'
+
+type Toast = { id: number; kind: 'ok' | 'err'; text: string }
+
+function removedNote(removed: string[]): string {
+  return removed.length ? ` Removido por segurança: ${removed.join(', ')}.` : ''
+}
 
 export const HOOK_SOURCES: { source: AutomationHookSource; label: string; hint: string }[] = [
   { source: 'github', label: 'GitHub', hint: 'Cole a URL em Webhooks do repositório.' },
@@ -141,10 +156,147 @@ export function AutomationsPanel({
   const [draft, setDraft] = useState<Automation | null>(null)
   const [tab, setTab] = useState<'settings' | 'history'>('settings')
   const [addingTrigger, setAddingTrigger] = useState(false)
+  const [shareOpen, setShareOpen] = useState(false)
+  const [importOpen, setImportOpen] = useState(false)
+  const [importText, setImportText] = useState('')
+  const [importError, setImportError] = useState('')
+  const [toast, setToast] = useState<Toast | null>(null)
+  const toastTimer = useRef<ReturnType<typeof setTimeout>>()
+
+  const notify = useCallback((kind: Toast['kind'], text: string) => {
+    clearTimeout(toastTimer.current)
+    setToast({ id: Date.now(), kind, text })
+    toastTimer.current = setTimeout(() => setToast(null), kind === 'err' ? 6000 : 4500)
+  }, [])
+
+  useEffect(() => () => clearTimeout(toastTimer.current), [])
+
+  const share = async (automation: Automation, how: 'code' | 'json' | 'file'): Promise<void> => {
+    setShareOpen(false)
+    try {
+      const { data, removed } = exportAutomation(automation, providers, flows)
+      if (how === 'file') {
+        const saved = await window.api.saveShareFile(shareFileName(data.automation.name), toShareJson(data))
+        if (saved) notify('ok', `Arquivo exportado.${removedNote(removed)}`)
+        return
+      }
+      await navigator.clipboard.writeText(how === 'code' ? toShareCode(data) : toShareJson(data))
+      notify('ok', `${how === 'code' ? 'Código' : 'JSON'} copiado para a área de transferência.${removedNote(removed)}`)
+    } catch (error) {
+      notify('err', `Não deu para exportar: ${error instanceof Error ? error.message : String(error)}`)
+    }
+  }
+
+  const closeImport = (): void => {
+    setImportOpen(false)
+    setImportText('')
+    setImportError('')
+  }
+
+  const runImport = (text: string): void => {
+    try {
+      const shared = parseShared(text)
+      const automation = ready(
+        automationFromShared(shared, {
+          providers,
+          flows,
+          activeProviderId,
+          activeFlowId,
+          newId: () => crypto.randomUUID()
+        })
+      )
+      onSave(automation)
+      closeImport()
+      setDraft(automation)
+      setEditingId(automation.id)
+      notify('ok', `"${automation.name}" importada. Ela entra desligada: revise e ative quando quiser.`)
+    } catch (error) {
+      const message =
+        error instanceof ShareImportError ? error.message : 'Não deu para ler a automatização.'
+      setImportError(message)
+      notify('err', message)
+    }
+  }
+
+  const pickImportFile = (): void => {
+    void window.api
+      .openShareFile()
+      .then((content) => {
+        if (content === null) return
+        setImportText(content)
+        runImport(content)
+      })
+      .catch((error: unknown) => {
+        const message = error instanceof Error ? error.message.replace(/^Error invoking remote method '[^']+': (Error: )?/, '') : String(error)
+        setImportError(message)
+        notify('err', message)
+      })
+  }
+
+  const overlays = (
+    <>
+      {importOpen && (
+        <div className="auto-modal-backdrop" onClick={closeImport}>
+          <div
+            className="auto-modal"
+            role="dialog"
+            aria-modal="true"
+            aria-label="Importar automatização"
+            onClick={(event) => event.stopPropagation()}
+          >
+            <div className="auto-modal-head">
+              <h2>Importar automatização</h2>
+              <button type="button" className="auto-icon" title="Fechar" onClick={closeImport}>
+                <X size={16} />
+              </button>
+            </div>
+            <p>Cole o código ou o JSON que recebeu, ou abra um arquivo .json exportado do OsvaCode.</p>
+            <textarea
+              autoFocus
+              value={importText}
+              placeholder="osvacode-automation:… ou { &quot;format&quot;: &quot;osvacode.automation&quot;, … }"
+              onChange={(event) => {
+                setImportText(event.target.value)
+                setImportError('')
+              }}
+            />
+            {importError && (
+              <p className="auto-modal-error">
+                <AlertCircle size={13} /> {importError}
+              </p>
+            )}
+            <div className="auto-modal-actions">
+              <button type="button" className="ghost" onClick={pickImportFile}>
+                <FileUp size={14} /> Abrir arquivo…
+              </button>
+              <button
+                type="button"
+                className="add add-inline"
+                disabled={!importText.trim()}
+                onClick={() => runImport(importText)}
+              >
+                Importar
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+      {toast && (
+        <div key={toast.id} className={`auto-toast ${toast.kind}`} role="status" aria-live="polite">
+          {toast.kind === 'ok' ? <Check size={15} /> : <AlertCircle size={15} />}
+          <span>{toast.text}</span>
+          <button type="button" title="Fechar" onClick={() => setToast(null)}>
+            <X size={13} />
+          </button>
+        </div>
+      )}
+    </>
+  )
 
   useEffect(() => {
     setTab('settings')
     setAddingTrigger(false)
+    setShareOpen(false)
     if (!editingId) setDraft(null)
   }, [editingId])
 
@@ -181,9 +333,14 @@ export function AutomationsPanel({
             <h1>Automatizações</h1>
             <p>Ligue ou desligue cada uma. Abrir entra na configuração.</p>
           </div>
-          <button type="button" className="add add-inline" onClick={create}>
-            <Plus size={15} /> Nova
-          </button>
+          <div className="auto-header-actions">
+            <button type="button" className="ghost" onClick={() => setImportOpen(true)}>
+              <Download size={14} /> Importar
+            </button>
+            <button type="button" className="add add-inline" onClick={create}>
+              <Plus size={15} /> Nova
+            </button>
+          </div>
         </header>
 
         {items.length === 0 ? (
@@ -216,6 +373,7 @@ export function AutomationsPanel({
             ))}
           </ul>
         )}
+        {overlays}
       </div>
     )
   }
@@ -250,6 +408,33 @@ export function AutomationsPanel({
           onChange={(event) => setDraft({ ...draft, name: event.target.value })}
           onBlur={() => onSave({ ...draft, name: draft.name.trim() || 'Sem título' })}
         />
+        <div className="auto-share-wrap">
+          <button
+            type="button"
+            className="auto-icon"
+            title="Compartilhar"
+            aria-expanded={shareOpen}
+            onClick={() => setShareOpen((open) => !open)}
+          >
+            <Share2 size={15} /> Compartilhar
+          </button>
+          {shareOpen && (
+            <div className="auto-add-menu auto-share-menu">
+              <button type="button" onClick={() => void share(draft, 'code')}>
+                <Copy size={13} /> Copiar código
+              </button>
+              <button type="button" onClick={() => void share(draft, 'json')}>
+                <Copy size={13} /> Copiar JSON
+              </button>
+              <button type="button" onClick={() => void share(draft, 'file')}>
+                <Download size={13} /> Salvar arquivo .json
+              </button>
+              <p className="auto-add-label">
+                Chaves, tokens, pasta, URLs de webhook e histórico ficam de fora.
+              </p>
+            </div>
+          )}
+        </div>
         <button
           type="button"
           className="auto-icon"
@@ -518,6 +703,7 @@ export function AutomationsPanel({
           </section>
         </>
       )}
+      {overlays}
     </div>
   )
 }

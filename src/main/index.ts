@@ -8,7 +8,7 @@ import {
   browserState,
   setBrowserBounds
 } from './browser'
-import { mkdirSync } from 'fs'
+import { mkdirSync, readFileSync, statSync, writeFileSync } from 'fs'
 import { join } from 'path'
 import { randomUUID } from 'crypto'
 import { DEFAULT_OPENWEBUI_URL, loadSettings, saveSettings } from './config'
@@ -342,6 +342,33 @@ function registerIpc(): void {
       autoInstallSkills(folder)
     }
     return folder
+  })
+
+  ipcMain.handle('dialog:saveShareFile', async (_event, defaultName: string, content: string) => {
+    if (!mainWindow) return false
+    const result = await dialog.showSaveDialog(mainWindow, {
+      title: 'Exportar automatização',
+      buttonLabel: 'Exportar',
+      defaultPath: join(app.getPath('downloads'), String(defaultName).replace(/[\\/]/g, '-')),
+      filters: [{ name: 'Automatização do OsvaCode', extensions: ['json'] }]
+    })
+    if (result.canceled || !result.filePath) return false
+    writeFileSync(result.filePath, String(content), 'utf-8')
+    return true
+  })
+
+  ipcMain.handle('dialog:openShareFile', async () => {
+    if (!mainWindow) return null
+    const result = await dialog.showOpenDialog(mainWindow, {
+      title: 'Importar automatização',
+      buttonLabel: 'Importar',
+      properties: ['openFile'],
+      filters: [{ name: 'Automatização do OsvaCode', extensions: ['json'] }]
+    })
+    const file = result.canceled ? null : (result.filePaths[0] ?? null)
+    if (!file) return null
+    if (statSync(file).size > 1024 * 1024) throw new Error('Arquivo grande demais (máximo 1 MB).')
+    return readFileSync(file, 'utf-8')
   })
 
   ipcMain.handle('dialog:pickAttachment', async (_event, kind: 'image' | 'file' | 'folder') => {
