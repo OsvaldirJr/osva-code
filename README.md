@@ -64,6 +64,10 @@ com suporte a **servidores MCP** (ferramentas/plugins), **terminal integrado** e
   Clear. Funciona na mesma Wi‑Fi ou, com o túnel ligado, de fora. Todo o tráfego vai cifrado de
   ponta a ponta (NaCl secretbox, chave por dispositivo); o interruptor pausa tudo com um clique e
   **Revogar** remove um aparelho na hora. Veja `mobile/README.md` para rodar o app.
+- 🧰 **Mini Apps** — ferramentas pequenas (conversores, geradores de mock, visualizadores de log…) que
+  rodam dentro do app, 100% locais. Peça "crie um mini app de …" no chat e clique em **Mini App** no
+  painel do artefato para salvar na galeria. Cada app roda isolado e pode ser exportado como `.osvaapp`
+  e importado em outro OsvaCode. Veja [Mini Apps](#mini-apps).
 - ⌘ **Comandos /** — no campo de mensagem, `/` abre ações e skills do projeto (por exemplo
   `/revisar` e `/explicar`).
 - 🔌 **MCP e plugins** — adicione servidores MCP nas Configurações; as ferramentas deles ficam
@@ -87,6 +91,63 @@ npm run package    # gera o app .dmg/.app para macOS
 
 No Windows, `npm run dev` usa o terminal do sistema para o Claude e o Copilot. O instalador
 gerado por `npm run package` continua sendo o do macOS.
+
+## Mini Apps
+
+Ficam em `~/.osvacode/mini-apps/<id>/` (a variável `OSVACODE_HOME` troca a pasta base). Os dados que
+cada app grava ficam à parte, em `~/.osvacode/mini-apps-data/<id>.json`, e **não** vão no pacote
+exportado.
+
+```
+meu-app/
+├── manifest.json
+├── index.html        # entrada; JS, CSS e imagens podem ficar em outros arquivos da pasta
+└── icon.png          # opcional
+```
+
+```json
+{
+  "manifestVersion": 1,
+  "id": "conversor-json-yaml",
+  "name": "Conversor JSON → YAML",
+  "description": "Cola um JSON e copia o YAML.",
+  "version": "1.0.0",
+  "author": "Seu nome",
+  "icon": "🔁",
+  "entry": "index.html",
+  "permissions": ["storage", "clipboard"]
+}
+```
+
+- `id`: minúsculas, números e hífen. É o nome da pasta e o endereço do app (`osva-app://<id>/`).
+- `icon`: um emoji ou o caminho de uma imagem do pacote.
+- `permissions`: `storage` (dados locais, sempre liberado), `clipboard` (área de transferência),
+  `project` (lê a pasta da conversa aberta) e `network` (internet). Sem `network`, a política de
+  conteúdo bloqueia qualquer requisição para fora.
+
+**Execução.** O app abre num `iframe` com sandbox e origem própria: não enxerga o DOM, os estilos nem
+a API do OsvaCode. Erros aparecem numa faixa acima do app, e se ele travar (um loop infinito, por
+exemplo) o OsvaCode avisa e oferece recarregar, sem travar o resto da janela.
+
+**API (`window.osva`).** O `localStorage` funciona como num site comum e os dados sobrevivem ao
+reiniciar (até 5 MB por app). Além disso:
+
+| Função | Permissão |
+| ------ | --------- |
+| `osva.storage.get(chave, padrão)` / `set(chave, valor)` / `remove` / `keys` / `clear` (JSON) | `storage` |
+| `await osva.clipboard.readText()` / `writeText(texto)` (também `navigator.clipboard`) | `clipboard` |
+| `await osva.project.info()` → `{ name, path }` ou `null` | `project` |
+| `await osva.project.list()` / `readFile(caminho)` | `project` |
+| `osva.manifest` | — |
+
+IndexedDB e cookies não ficam disponíveis no sandbox; use `localStorage` ou `osva.storage`.
+
+**Compartilhar.** Na galeria, o botão de download exporta um `.osvaapp` (um zip da pasta do app).
+Para instalar em outro computador use **Importar arquivo** (`.osvaapp` ou `.zip`), **Importar de URL**
+(link https direto para o pacote; um zip do GitHub com uma pasta na raiz também serve) ou
+**Registrar pasta** (uma pasta local com `manifest.json`). Antes de instalar, o OsvaCode mostra o
+nome, a versão e as permissões pedidas. Reimportar um app com o mesmo `id` substitui os arquivos e
+mantém os dados.
 
 ## Servindo o seu modelo próprio
 

@@ -1,4 +1,4 @@
-import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, Notification, powerMonitor, shell, Tray } from 'electron'
+import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, Notification, powerMonitor, protocol, shell, Tray } from 'electron'
 import {
   attachEmbeddedBrowser,
   browserCommand,
@@ -46,6 +46,22 @@ import type { CanvaExportFormat } from '../shared/canva'
 import { startTunnel, stopTunnel, tunnelUrl } from './tunnel'
 import { RemoteHost } from './remoteHost'
 import type { RemoteSnapshot } from '../shared/remote'
+import {
+  callMiniApp,
+  cancelMiniAppImport,
+  createMiniAppFromHtml,
+  createMiniAppFromTemplate,
+  exportMiniApp,
+  flushMiniAppStores,
+  handleMiniAppRequest,
+  installMiniApp,
+  listMiniApps,
+  previewMiniAppFolder,
+  previewMiniAppUrl,
+  previewMiniAppZip,
+  removeMiniApp
+} from './miniApps'
+import { MINI_APP_EXTENSION, MINI_APP_SCHEME, type MiniAppCallMethod, type MiniAppPermission } from '../shared/miniApps'
 import {
   createWorkspaceWorktree,
   listWorkspaceFiles,
@@ -116,6 +132,11 @@ let hookPort = AUTOMATION_HOOK_PORT
 let tray: Tray | null = null
 let quitting = false
 let remoteHost: RemoteHost | null = null
+
+// Mini Apps rodam em osva-app://<id>/, uma origem própria fora do app.
+protocol.registerSchemesAsPrivileged([
+  { scheme: MINI_APP_SCHEME, privileges: { standard: true, secure: true, supportFetchAPI: true } }
+])
 
 /** Normaliza a URL do servidor de login (aceita sem protocolo, remove barra final). */
 function resolveServerUrl(raw?: string): string {
@@ -416,6 +437,62 @@ function registerIpc(): void {
     if (statSync(file).size > 1024 * 1024) throw new Error('Arquivo grande demais (máximo 1 MB).')
     return readFileSync(file, 'utf-8')
   })
+
+  ipcMain.handle('miniapps:list', () => listMiniApps())
+  ipcMain.handle('miniapps:call', (_event, id: string, method: MiniAppCallMethod, args: unknown[], folder: string | null) =>
+    callMiniApp(id, method, args, folder)
+  )
+  ipcMain.handle('miniapps:create-template', () => createMiniAppFromTemplate(settings.userName || ''))
+  ipcMain.handle(
+    'miniapps:create-from-html',
+    (
+      _event,
+      input: { name: string; description: string; icon: string; permissions: MiniAppPermission[]; html: string }
+    ) => createMiniAppFromHtml({ ...input, author: settings.userName || '' })
+  )
+  ipcMain.handle('miniapps:remove', (_event, id: string) => removeMiniApp(id))
+  ipcMain.handle('miniapps:reveal', (_event, id: string) => {
+    const found = listMiniApps().find((item) => item.manifest.id === id)
+    if (found) shell.showItemInFolder(join(found.path, 'manifest.json'))
+  })
+  ipcMain.handle('miniapps:export', async (_event, id: string) => {
+    if (!mainWindow) return null
+    const { name, data } = exportMiniApp(id)
+    const result = await dialog.showSaveDialog(mainWindow, {
+      title: 'Exportar Mini App',
+      buttonLabel: 'Exportar',
+      defaultPath: join(app.getPath('downloads'), name),
+      filters: [{ name: 'Mini App do OsvaCode', extensions: [MINI_APP_EXTENSION] }]
+    })
+    if (result.canceled || !result.filePath) return null
+    writeFileSync(result.filePath, data)
+    return result.filePath
+  })
+  ipcMain.handle('miniapps:import-file', async () => {
+    if (!mainWindow) return null
+    const result = await dialog.showOpenDialog(mainWindow, {
+      title: 'Importar Mini App',
+      buttonLabel: 'Importar',
+      properties: ['openFile'],
+      filters: [{ name: 'Mini App do OsvaCode', extensions: [MINI_APP_EXTENSION, 'zip'] }]
+    })
+    const file = result.canceled ? null : (result.filePaths[0] ?? null)
+    if (!file) return null
+    return previewMiniAppZip(readFileSync(file), file)
+  })
+  ipcMain.handle('miniapps:import-folder', async () => {
+    if (!mainWindow) return null
+    const result = await dialog.showOpenDialog(mainWindow, {
+      title: 'Registrar pasta de Mini App',
+      buttonLabel: 'Registrar',
+      properties: ['openDirectory']
+    })
+    const folder = result.canceled ? null : (result.filePaths[0] ?? null)
+    return folder ? previewMiniAppFolder(folder) : null
+  })
+  ipcMain.handle('miniapps:import-url', (_event, url: string) => previewMiniAppUrl(url))
+  ipcMain.handle('miniapps:install', (_event, token: string, replace: boolean) => installMiniApp(token, replace))
+  ipcMain.handle('miniapps:cancel-import', (_event, token: string) => cancelMiniAppImport(token))
 
   ipcMain.handle('dialog:pickAttachment', async (_event, kind: 'image' | 'file' | 'folder') => {
     if (!mainWindow) return null
@@ -973,6 +1050,7 @@ app.whenReady().then(async () => {
   settings = loadSettings()
   session = loadSessionFile()
   remoteHost = createRemoteHost()
+  protocol.handle(MINI_APP_SCHEME, (request) => handleMiniAppRequest(request))
   registerIpc()
   try {
     hookPort = await startAutomationHooks(() => settings, deliverHook)
@@ -1004,5 +1082,6 @@ app.on('before-quit', () => {
   remoteHost?.shutdown()
   closeAllTerminals()
   closeAllCliAgents()
+  flushMiniAppStores()
   void mcp.closeAll()
 })

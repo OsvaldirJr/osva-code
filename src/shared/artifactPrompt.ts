@@ -9,5 +9,12 @@ export const ARTIFACT_INSTRUCTIONS =
   'O OsvaCode abre esse bloco num painel lateral com pré-visualização. ' +
   `Se a mensagem do usuário trouxer "${ARTIFACT_CONTEXT_MARKER}", o pedido é uma alteração desse artefato: ` +
   'devolva o arquivo COMPLETO atualizado, com o MESMO id, e explique a mudança em uma ou duas frases. ' +
-  'Não grave o artefato em arquivo a menos que o usuário peça.'
+  'Não grave o artefato em arquivo a menos que o usuário peça.\n' +
+  'Mini Apps: se o usuário pedir um "mini app" (ferramenta para usar dentro do OsvaCode), entregue o mesmo ' +
+  'bloco html artifact; o usuário salva na galeria pelo botão "Mini App" do painel. O app roda num iframe ' +
+  'isolado, sem internet a menos que receba a permissão. localStorage funciona e persiste entre ' +
+  'reinicializações (até 5 MB). APIs extras em window.osva: osva.storage.get(chave, padrão)/set(chave, valor) ' +
+  'com JSON; await osva.clipboard.readText()/writeText(texto); await osva.project.info(), ' +
+  'osva.project.list() e osva.project.readFile(caminho) para ler a pasta do projeto aberto. ' +
+  'Não use CDNs nem fetch externo se o app puder funcionar sem rede.'
 

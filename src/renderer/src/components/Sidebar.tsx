@@ -3,7 +3,7 @@ import type { CliAgentId, CliUsageStatus, AppSettings, AuthUser, McpServerStatus
 import { CLI_AGENT_LABEL, cliAgentLabel, cliChoiceValue, modelChoiceValue } from '../../../shared/types'
 import { ModelChoiceOptions } from './ModelChoice'
 import { folderKey, folderLabel, shortPath, type Conversation } from '../App'
-import { SquarePen, Folder, Trash2, Plug, Settings, LogOut, Globe, Download, PanelLeftClose, PanelLeftOpen, ChevronDown, ChevronRight, Palette, TerminalSquare, Bot } from 'lucide-react'
+import { SquarePen, Folder, Trash2, Plug, Settings, LogOut, Globe, Download, PanelLeftClose, PanelLeftOpen, ChevronDown, ChevronRight, Palette, TerminalSquare, Bot, LayoutGrid } from 'lucide-react'
 
 const SIDEBAR_COLLAPSED_KEY = 'osvacode.sidebar.collapsed'
 const GROUP_COLLAPSED_KEY = 'osvacode.sidebar.groupCollapsed'
@@ -139,8 +139,8 @@ export function Sidebar({
   cliModel?: string | null
   agents: CliUsageStatus[]
   onOpenSettings: () => void
-  section: 'chats' | 'design' | 'plugins' | 'bots'
-  onSectionChange: (section: 'chats' | 'design' | 'plugins' | 'bots') => void
+  section: 'chats' | 'design' | 'plugins' | 'bots' | 'miniapps'
+  onSectionChange: (section: 'chats' | 'design' | 'plugins' | 'bots' | 'miniapps') => void
   /** Com os documentos abertos, a lista de conversas fica só nos ícones. */
   documentsOpen?: boolean
 }): JSX.Element {
@@ -236,6 +236,14 @@ export function Sidebar({
           onClick={() => onSectionChange(section === 'design' ? 'chats' : 'design')}
         >
           <Palette size={16} /> <span>Design</span>
+        </button>
+        <button
+          type="button"
+          title="Mini Apps"
+          className={section === 'miniapps' ? 'active' : ''}
+          onClick={() => onSectionChange(section === 'miniapps' ? 'chats' : 'miniapps')}
+        >
+          <LayoutGrid size={16} /> <span>Mini Apps</span>
         </button>
         <button
           type="button"

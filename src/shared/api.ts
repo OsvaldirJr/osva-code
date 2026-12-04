@@ -36,6 +36,12 @@ import type {
   TerminalToolStatus
 } from './types'
 import type {
+  MiniAppCallMethod,
+  MiniAppImportPreview,
+  MiniAppPermission,
+  MiniAppSummary
+} from './miniApps'
+import type {
   RemoteHostState,
   RemotePairingOffer,
   RemoteRendererCommand,
@@ -205,4 +211,27 @@ export interface OsvaCodeApi {
   onRemoteCommand: (callback: (command: RemoteRendererCommand) => void) => () => void
   /** O prompt vindo do celular não entrou na conversa; o host avisa quem está olhando. */
   remotePromptRejected: (conversationId: string, message: string) => void
+  /** Mini Apps instalados em ~/.osvacode/mini-apps. */
+  miniAppsList: () => Promise<MiniAppSummary[]>
+  /** Pedido do app pela ponte window.osva; a permissão é conferida no processo principal. */
+  miniAppsCall: (id: string, method: MiniAppCallMethod, args: unknown[], folder: string | null) => Promise<unknown>
+  miniAppsCreateTemplate: () => Promise<MiniAppSummary>
+  miniAppsCreateFromHtml: (input: {
+    name: string
+    description: string
+    icon: string
+    permissions: MiniAppPermission[]
+    html: string
+  }) => Promise<MiniAppSummary>
+  /** Manda o app e os dados dele para a Lixeira. */
+  miniAppsRemove: (id: string) => Promise<void>
+  miniAppsReveal: (id: string) => Promise<void>
+  /** Salva o .osvaapp onde o usuário escolher. Caminho ou null se cancelar. */
+  miniAppsExport: (id: string) => Promise<string | null>
+  /** Lê e valida o pacote; a instalação só acontece em miniAppsInstall. Null se cancelar. */
+  miniAppsImportFile: () => Promise<MiniAppImportPreview | null>
+  miniAppsImportFolder: () => Promise<MiniAppImportPreview | null>
+  miniAppsImportUrl: (url: string) => Promise<MiniAppImportPreview>
+  miniAppsInstall: (token: string, replace: boolean) => Promise<MiniAppSummary>
+  miniAppsCancelImport: (token: string) => Promise<void>
 }
