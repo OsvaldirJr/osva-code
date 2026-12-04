@@ -29,6 +29,7 @@ import { AUTOMATION_HOOK_PORT, CLI_AGENT_LABEL, CLI_PREFIX, CLI_AGENT_EFFORTS, c
 import type { DesignKind } from '../../shared/design'
 import { DESIGN_KINDS } from '../../shared/design'
 import { AgentCard } from './components/AgentCard'
+import { DeviceMenu } from './components/DeviceMenu'
 import { MessageView } from './components/MessageView'
 import { ToolCallCard } from './components/ToolCallCard'
 import { ErrorBubble } from './components/ErrorBubble'
@@ -3246,6 +3247,7 @@ export default function App(): JSX.Element {
                   })}
                 </span>
               )}
+            {activeKind === 'dev' && <DeviceMenu folder={active.folder ?? null} />}
             {activeKind === 'dev' && active.folder && (
               <button
                 className="folder-chip"
