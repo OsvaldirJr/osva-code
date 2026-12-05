@@ -3,6 +3,10 @@
 Aplicativo desktop (macOS e Windows) para conversar com o **seu modelo de IA próprio** e com outros modelos,
 com suporte a **servidores MCP** (ferramentas/plugins), **terminal integrado** e **respostas humanizadas**.
 
+📚 **[Documentação completa na Wiki](https://github.com/OsvaldirJr/osva-code/wiki)** — instalação,
+configuração de modelos locais e em nuvem, guias de uso, atalhos e solução de problemas. As páginas
+ficam versionadas em [`docs/wiki/`](docs/wiki/Home.md).
+
 ## Funcionalidades
 
 - 🧠 **Múltiplos modelos** — qualquer provedor compatível com a API da OpenAI: Ollama, LM Studio,
@@ -13,6 +17,10 @@ com suporte a **servidores MCP** (ferramentas/plugins), **terminal integrado** e
   e as conversas da mesma pasta ficam juntas. Uma conversa com Claude, Cursor, Copilot,
   Gemini ou OpenCode guarda a sessão do agente e continua de onde parou. Uma conversa do Shell reabre
   o terminal dela.
+- 🪟 **Modo dividido** — o botão ao lado do campo de mensagem (ou `⌘\`) abre outra sessão à
+  direita, com o próprio histórico, modelo, esforço e geração: as duas rodam ao mesmo tempo. Cada
+  painel mostra um selo (Pronto, Rodando, Aguardando aprovação, Concluído, Erro); `⌘⇧\` troca os
+  lados. Em painéis estreitos as abas e o campo de mensagem se ajustam.
 - 📁 **Painel** — o botão **Painel** abre o card na esquerda e recolhe o menu de conversas.
   A primeira aba é **Documentos**. A borda entre o painel e o chat pode ser arrastada, e a
   largura fica gravada. Dentro do card ficam Documentos, VS Code, a pasta de trabalho e o
@@ -41,6 +49,10 @@ com suporte a **servidores MCP** (ferramentas/plugins), **terminal integrado** e
   (GitHub, Slack, Microsoft Teams, Sentry, Linear, Webhook e PagerDuty). Cada ferramenta ganha
   uma URL local (`http://127.0.0.1:47321/hooks/…`) para colar no webhook. O OsvaCode precisa
   estar aberto, e a ferramenta só alcança o endereço se conseguir chegar neste computador.
+  **Compartilhar** no editor copia um código (`osvacode-automation:…`), o JSON ou salva um
+  `.osvacode.json`; só vão nome, instruções, tipo e gatilhos, e chaves, tokens e caminhos pessoais
+  nas instruções viram `<REMOVIDO>` ou `~`. **Importar** na lista aceita código, JSON ou arquivo e
+  cria a automatização desligada, com ids e URLs de webhook novas.
 - 🎨 **Design** — área de canvas abaixo de Automatização. O modelo desenha apresentação, tela,
   interface a partir do código, sistema de design ou motion com a ferramenta `design_canvas`.
   Dá para baixar o quadro em PNG.
@@ -68,6 +80,16 @@ com suporte a **servidores MCP** (ferramentas/plugins), **terminal integrado** e
   rodam dentro do app, 100% locais. Peça "crie um mini app de …" no chat e clique em **Mini App** no
   painel do artefato para salvar na galeria. Cada app roda isolado e pode ser exportado como `.osvaapp`
   e importado em outro OsvaCode. Veja [Mini Apps](#mini-apps).
+- 🎮 **Jogos** — a aba **Jogo** do painel lateral roda jogos web numa view isolada, com WebGL e
+  WebAudio acelerados. Ela acha servidores de dev no `localhost` e arquivos HTML da pasta, serve os
+  arquivos por um servidor local que recarrega ao salvar e traz recarregar (F5), pausar, mudo,
+  proporções, tela cheia no painel, contador de FPS e um mini-console que manda os erros para a IA
+  corrigir.
+- 📲 **Emuladores e simuladores** — se a máquina tiver o Android SDK ou o Xcode com dispositivos
+  criados, aparece um botão de celular na barra do chat. Ele lista os emuladores Android e os
+  simuladores iOS, liga com um clique (mostra **Iniciando…** e depois **Ativo**) e copia o comando
+  para rodar o projeto naquele dispositivo. Os dispositivos sobem soltos: fechar o OsvaCode não os
+  derruba. Sem SDK nem Xcode, o botão não aparece.
 - ⌘ **Comandos /** — no campo de mensagem, `/` abre ações e skills do projeto (por exemplo
   `/revisar` e `/explicar`).
 - 🔌 **MCP e plugins** — adicione servidores MCP nas Configurações; as ferramentas deles ficam
@@ -91,6 +113,9 @@ npm run package    # gera o app .dmg/.app para macOS
 
 No Windows, `npm run dev` usa o terminal do sistema para o Claude e o Copilot. O instalador
 gerado por `npm run package` continua sendo o do macOS.
+
+O CI empacota os instaladores (`.dmg` do macOS, `.exe` do Windows e `.AppImage` do Linux) em todo
+push na `main` e os deixa como artefato da execução; em tag `vX.Y.Z` eles vão para um release.
 
 ## Mini Apps
 
@@ -215,6 +240,25 @@ Dois commits na branch `feat/agentes-no-chat` e o resto ainda em andamento:
 - **Configurações com abas laterais**, indicador de conversão nos cards e limpeza das seleções
   antigas do chat.
 
+### 03/12 à noite e 04/12/2026 — da versão 0.1.0 à 0.6.0
+
+- **Automatizações compartilháveis** — exportar como código, JSON ou `.osvacode.json` (sem
+  segredos nem caminhos pessoais) e importar em outro OsvaCode.
+- **Instaladores no CI** — todo push na `main` gera `.dmg`, `.exe` e `.AppImage` como artefato.
+- **Artefatos** — painel com Preview, Código e Dividido, versões, edição pelo chat, pelo código ou
+  visual, e integração com o Canva pelo MCP oficial.
+- **Modo dividido** — duas sessões lado a lado, cada uma com a própria geração; ajustes para
+  painéis estreitos.
+- **Correção do chat com o Claude** — usa o binário mais novo do `PATH` e só passa
+  `--append-system-prompt-file` quando o CLI aceita a opção.
+- **Mini Apps** — ferramentas pequenas que rodam isoladas, guardam os próprios dados e viajam num
+  `.osvaapp`.
+- **Acesso remoto** — app do celular (`mobile/`) acompanha as sessões, aprova ferramentas e abre
+  shells no computador, com tráfego cifrado de ponta a ponta.
+- **Painel de jogos** — roda e depura jogos web com pausa, FPS e console.
+- **Emuladores e simuladores** — Android e iOS ligam direto pela barra do chat (versão 0.6.0). De
+  quebra, uma regra CSS sem `}` que escondia os estilos de Mini Apps e do painel de jogos foi corrigida.
+
 ## Arquitetura
 
 ```
@@ -225,6 +269,13 @@ src/
 │   ├── mcp.ts       # conexão com servidores MCP (SDK oficial, stdio)
 │   ├── automationHooks.ts # webhooks locais das automações
 │   ├── cliAgents.ts # agentes de CLI no chat (Claude, Cursor, Copilot, Gemini, OpenCode)
+│   ├── artifacts.ts # salvar artefatos no projeto e designs do Canva
+│   ├── miniApps.ts  # instalação, importação e exportação dos Mini Apps
+│   ├── miniAppSdk.ts # API window.osva injetada nos Mini Apps
+│   ├── remoteHost.ts # servidor do acesso remoto (pareamento, espelho das conversas, shells)
+│   ├── remoteStore.ts # aparelhos pareados e o interruptor do acesso remoto
+│   ├── gamePreview.ts # servidor local e view isolada do painel de jogos
+│   ├── devices.ts   # emuladores Android e simuladores iOS
 │   ├── flows.ts     # execução das orquestrações
 │   ├── decisions.ts # cliente das APIs de decisão
 │   ├── openbot.ts   # cliente do servidor do OpenBot
@@ -238,6 +289,7 @@ src/
 ├── preload/         # ponte segura (contextBridge) entre main e renderer
 ├── renderer/        # interface React (chat, painel, documentos, automações, design)
 └── shared/          # tipos compartilhados, inclusive o documento do canvas
+mobile/              # app do celular (React Native/Expo) do acesso remoto
 ```
 
 As configurações ficam em `settings.json` na pasta de dados do Electron: no macOS,
