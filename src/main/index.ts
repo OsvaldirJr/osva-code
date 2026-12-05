@@ -86,6 +86,7 @@ import {
   type HunkEdit
 } from './workspaceActions'
 import { fetchPluginsCatalog, pluginMcpServers } from './plugins'
+import { applyUpdateOnQuit, checkForUpdates, getUpdateStatus, initUpdater, installUpdateNow, RELEASES_URL } from './updater'
 import {
   closeAllTerminals,
   detectTerminalTools,
@@ -322,6 +323,15 @@ function registerIpc(): void {
   })
 
   ipcMain.handle('mcp:status', () => mcp.status(allMcpServers()))
+
+  ipcMain.handle('update:status', () => getUpdateStatus())
+  ipcMain.handle('update:check', () => checkForUpdates(true))
+  ipcMain.handle('update:install', () => installUpdateNow())
+  ipcMain.handle('update:open-page', () => {
+    const current = getUpdateStatus()
+    const url = 'update' in current && current.update ? current.update.url : RELEASES_URL
+    if (url.startsWith('https://github.com/')) void shell.openExternal(url)
+  })
 
   ipcMain.handle('artifact:save', async (_event, folder: string | null, defaultName: string, content: string) => {
     if (!mainWindow) return null
@@ -1100,6 +1110,7 @@ app.whenReady().then(async () => {
   registerPowerHandlers()
   installTray()
   createWindow()
+  initUpdater((status) => mainWindow?.webContents.send('update:status', status))
   await mcp.sync(allMcpServers())
 
   app.on('activate', () => {
@@ -1119,4 +1130,6 @@ app.on('before-quit', () => {
   closeAllCliAgents()
   flushMiniAppStores()
   void mcp.closeAll()
+  // Depois de gravar tudo: troca os binários ao fechar se houver update baixado.
+  applyUpdateOnQuit()
 })

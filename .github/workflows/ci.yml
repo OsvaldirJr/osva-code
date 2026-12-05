@@ -42,9 +42,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { os: macos-latest, platform: mac } # .dmg (arm64)
+          - { os: macos-latest, platform: mac } # .dmg + .zip (arm64)
           - { os: windows-latest, platform: win } # .exe NSIS (x64)
-          - { os: ubuntu-latest, platform: linux } # .AppImage (x64)
+          - { os: ubuntu-latest, platform: linux } # .AppImage + .deb (x64)
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -65,7 +65,10 @@ jobs:
           name: osvacode-${{ matrix.platform }}
           path: |
             release/*.dmg
+            release/*.zip
             release/*.exe
             release/*.AppImage
+            release/*.deb
+            release/latest*.yml
           if-no-files-found: warn
           retention-days: 14

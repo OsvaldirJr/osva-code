@@ -34,6 +34,7 @@ import { MessageView } from './components/MessageView'
 import { ToolCallCard } from './components/ToolCallCard'
 import { ErrorBubble } from './components/ErrorBubble'
 import { SettingsModal, type SettingsTab } from './components/SettingsModal'
+import { UpdateBanner } from './components/Updates'
 import { BotsPanel } from './components/BotsPanel'
 import { ModelChoiceOptions } from './components/ModelChoice'
 import { Sidebar } from './components/Sidebar'
@@ -3996,6 +3997,8 @@ export default function App(): JSX.Element {
       {projectPanelOpen && active?.folder && (
         <ProjectPanel folder={active.folder} onClose={() => setProjectPanelOpen(false)} />
       )}
+
+      <UpdateBanner />
     </div>
   )
 }

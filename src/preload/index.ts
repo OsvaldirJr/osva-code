@@ -9,6 +9,7 @@ import type {
 } from '../shared/types'
 import type { OsvaCodeApi } from '../shared/api'
 import type { RemoteHostState, RemoteRendererCommand } from '../shared/remote'
+import type { UpdateStatus } from '../shared/updates'
 
 const api: OsvaCodeApi = {
   getSettings: () => ipcRenderer.invoke('settings:get'),
@@ -175,7 +176,16 @@ const api: OsvaCodeApi = {
   miniAppsImportFolder: () => ipcRenderer.invoke('miniapps:import-folder'),
   miniAppsImportUrl: (url) => ipcRenderer.invoke('miniapps:import-url', url),
   miniAppsInstall: (token, replace) => ipcRenderer.invoke('miniapps:install', token, replace),
-  miniAppsCancelImport: (token) => ipcRenderer.invoke('miniapps:cancel-import', token)
+  miniAppsCancelImport: (token) => ipcRenderer.invoke('miniapps:cancel-import', token),
+  updateStatus: () => ipcRenderer.invoke('update:status'),
+  checkForUpdates: () => ipcRenderer.invoke('update:check'),
+  installUpdate: () => ipcRenderer.invoke('update:install'),
+  openUpdatePage: () => ipcRenderer.invoke('update:open-page'),
+  onUpdateStatus: (callback) => {
+    const listener = (_event: Electron.IpcRendererEvent, status: UpdateStatus): void => callback(status)
+    ipcRenderer.on('update:status', listener)
+    return () => ipcRenderer.removeListener('update:status', listener)
+  }
 }
 
 contextBridge.exposeInMainWorld('api', api)

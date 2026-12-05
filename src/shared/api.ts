@@ -52,6 +52,7 @@ import type {
   RemoteRendererCommand,
   RemoteSnapshot
 } from './remote'
+import type { UpdateStatus } from './updates'
 
 /** API exposta pelo preload em window.api. */
 export interface OsvaCodeApi {
@@ -256,4 +257,13 @@ export interface OsvaCodeApi {
   miniAppsImportUrl: (url: string) => Promise<MiniAppImportPreview>
   miniAppsInstall: (token: string, replace: boolean) => Promise<MiniAppSummary>
   miniAppsCancelImport: (token: string) => Promise<void>
+  /** Atualização automática (GitHub Releases). */
+  updateStatus: () => Promise<UpdateStatus>
+  /** Verificação pedida pelo usuário; havendo versão nova, já começa o download. Também serve para tentar de novo. */
+  checkForUpdates: () => Promise<UpdateStatus>
+  /** Fecha o app, aplica a versão baixada e reabre. */
+  installUpdate: () => Promise<void>
+  /** Abre a página da release no navegador. */
+  openUpdatePage: () => Promise<void>
+  onUpdateStatus: (callback: (status: UpdateStatus) => void) => () => void
 }
