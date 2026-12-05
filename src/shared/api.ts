@@ -58,6 +58,10 @@ export interface OsvaCodeApi {
   pickFolder: () => Promise<string | null>
   /** Imagem, arquivo ou pasta para anexar na mensagem. Null se o usuário cancelar. */
   pickAttachment: (kind: 'image' | 'file' | 'folder') => Promise<PickedAttachment[] | null>
+  /** Salva a orquestração num .osvaflow escolhido pelo usuário. False se cancelar. */
+  exportFlowFile: (fileName: string, content: string) => Promise<boolean>
+  /** Abre um .osvaflow e devolve o texto. Null se o usuário cancelar. */
+  importFlowFile: () => Promise<string | null>
   sendChat: (requestId: string, history: ChatMessage[], options?: ChatSendOptions) => Promise<void>
   simplify: (requestId: string, text: string) => Promise<void>
   respondPermission: (permissionId: string, decision: PermissionDecision) => Promise<void>

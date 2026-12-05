@@ -129,6 +129,8 @@ export interface CliLimit {
   label: string
   percent: number
   resetsAt: string | null
+  /** Só aparece no cartão do agente, não na barra de baixo. */
+  detail?: boolean
 }
 
 /** Uso do plano de um CLI, consultado de tempos em tempos. */

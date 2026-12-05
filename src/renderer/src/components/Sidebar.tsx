@@ -1,9 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
-import type { CliAgentId, CliUsageStatus, AppSettings, AuthUser, McpServerStatus, RemoteChatStub } from '../../../shared/types'
-import { CLI_AGENT_LABEL, cliAgentLabel, cliChoiceValue, modelChoiceValue } from '../../../shared/types'
-import { ModelChoiceOptions } from './ModelChoice'
+import type { AppSettings, RemoteChatStub } from '../../../shared/types'
+import { cliAgentLabel } from '../../../shared/types'
 import { folderKey, folderLabel, shortPath, type Conversation } from '../App'
-import { SquarePen, Folder, Trash2, Plug, Settings, LogOut, Globe, Download, PanelLeftClose, PanelLeftOpen, ChevronDown, ChevronRight, Palette, TerminalSquare, Bot } from 'lucide-react'
+import { SquarePen, Folder, Trash2, Plug, Settings, Globe, Download, PanelLeftClose, PanelLeftOpen, ChevronDown, ChevronRight, Palette, TerminalSquare, Bot } from 'lucide-react'
 import { BrandIcon } from './BrandIcon'
 
 const SIDEBAR_COLLAPSED_KEY = 'osvacode.sidebar.collapsed'
@@ -25,13 +24,6 @@ function readCollapsedGroups(): string[] {
   } catch {
     return []
   }
-}
-
-function initials(name: string): string {
-  const parts = name.trim().split(/\s+/)
-  const first = parts[0]?.[0] ?? '?'
-  const last = parts.length > 1 ? parts[parts.length - 1][0] : ''
-  return (first + last).toUpperCase()
 }
 
 function formatWhen(timestamp: number): string {
@@ -95,10 +87,7 @@ function groupConversations(list: Conversation[]): ConversationGroup[] {
 }
 
 export function Sidebar({
-  user,
-  onLogout,
   settings,
-  mcpStatus,
   conversations,
   activeId,
   generatingId,
@@ -108,19 +97,12 @@ export function Sidebar({
   onSelect,
   onNew,
   onDelete,
-  onChangeProvider,
-  cliAgent,
-  cliModel = null,
-  agents,
   onOpenSettings,
   section,
   onSectionChange,
   documentsOpen = false
 }: {
-  user: AuthUser
-  onLogout: () => void
   settings: AppSettings
-  mcpStatus: McpServerStatus[]
   conversations: Conversation[]
   activeId: string | null
   generatingId: string | null
@@ -130,11 +112,6 @@ export function Sidebar({
   onSelect: (id: string) => void
   onNew: () => void
   onDelete: (id: string) => void
-  onChangeProvider: (providerId: string) => void
-  cliAgent: CliAgentId | null
-  /** Modelo escolhido para o CLI ativo. */
-  cliModel?: string | null
-  agents: CliUsageStatus[]
   onOpenSettings: () => void
   section: 'chats' | 'design' | 'plugins' | 'bots'
   onSectionChange: (section: 'chats' | 'design' | 'plugins' | 'bots') => void
@@ -169,7 +146,6 @@ export function Sidebar({
       // a preferência só não persiste se o armazenamento estiver indisponível
     }
   }
-  const connectedTools = mcpStatus.reduce((sum, s) => sum + s.tools.length, 0)
   const needle = query.trim().toLowerCase()
   const visible = conversations.filter((c) => {
     if (!needle) return true
@@ -360,48 +336,11 @@ export function Sidebar({
       </div>
 
       <div className="sidebar-footer">
-        <label className="sidebar-label">
-          Modelo ativo
-          <select
-            className="provider-select"
-            value={cliAgent ? cliChoiceValue(cliAgent, cliModel) : modelChoiceValue(settings.activeProviderId, settings.activeFlowId)}
-            onChange={(e) => onChangeProvider(e.target.value)}
-          >
-            <ModelChoiceOptions providers={settings.providers} flows={settings.flows ?? []} agents={agents} withModel />
-          </select>
-        </label>
-
-        <span
-          className="mcp-badge"
-          title={
-            mcpStatus.length
-              ? `${connectedTools} ferramenta${connectedTools === 1 ? '' : 's'} MCP · ${mcpStatus.map((s) => s.name).join(', ')}`
-              : 'Nenhum servidor MCP'
-          }
-        >
-          <Plug size={12} />
-          <span className="mcp-badge-count">{connectedTools}</span>
-          <span className="mcp-badge-label">ferramenta{connectedTools === 1 ? '' : 's'} MCP</span>
-        </span>
-
-        <div className="user-row">
-          <span className="avatar">{initials(user.name)}</span>
-          <span className="user-name" title={user.email || user.name}>
-            <span className="user-name-text">{user.name}</span>
-            {user.role === 'local' && <span className="user-mode">modo local</span>}
-          </span>
-          <button className="ghost icon" title="Configurações" onClick={onOpenSettings} style={{ display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-            <Settings size={18} />
+        <nav className="sidebar-nav">
+          <button type="button" title="Configurações" onClick={onOpenSettings}>
+            <Settings size={16} /> <span>Configurações</span>
           </button>
-          <button
-            className="ghost icon"
-            title="Sair da conta"
-            onClick={onLogout}
-            style={{ display: 'flex', alignItems: 'center', justifyContent: 'center' }}
-          >
-            <LogOut size={18} />
-          </button>
-        </div>
+        </nav>
       </div>
     </aside>
   )

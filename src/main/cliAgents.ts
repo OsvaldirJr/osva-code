@@ -1,7 +1,7 @@
 import { execFile, spawn, type ChildProcessWithoutNullStreams } from 'child_process'
-import { randomUUID } from 'crypto'
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'fs'
-import { tmpdir } from 'os'
+import { createHash, randomUUID } from 'crypto'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'fs'
+import { homedir, tmpdir } from 'os'
 import { join } from 'path'
 import { StringDecoder } from 'string_decoder'
 import type { ChatMessage, CliAgentId, CliAuthStatus, CliLimit, CliLimits, FileChange, StreamEvent, TerminalCliConfig } from '../shared/types'
@@ -10,7 +10,7 @@ import { beginFileChange } from './changes'
 import type { PermissionRequest } from './chat'
 import { summarizeToolResult } from './humanizer'
 import { subagentPrompt } from './subagents'
-import { findBinary, findOpenCode, resolveShellPath, SESSION_ENV } from './terminal'
+import { findBinary, findOpenCode, loadNodePty, resolveShellPath, SESSION_ENV } from './terminal'
 
 /**
  * Conduz os CLIs de agente (Claude, Cursor, Copilot, Gemini, OpenCode) sem terminal: cada um
@@ -165,9 +165,14 @@ export async function cliAuthStatus(agent: CliAgentId, config?: TerminalCliConfi
 /** Uma leitura vale por este tempo; um pedido explícito aceita uma mais recente. */
 const LIMITS_TTL_MS = 55_000
 const LIMITS_MIN_GAP_MS = 10_000
-let limitsCache: CliLimits = { agent: 'claude', limits: [], updatedAt: 0 }
-let limitsTriedAt = 0
-let limitsPending: Promise<CliLimits> | null = null
+
+interface LimitsState {
+  cache: CliLimits
+  triedAt: number
+  pending: Promise<CliLimits> | null
+}
+
+const limitsState = new Map<CliAgentId, LimitsState>()
 
 function limitLabel(kind: string, scope: unknown): string {
   if (kind === 'session') return 'Sessão'
@@ -249,30 +254,468 @@ async function fetchClaudeLimits(config?: TerminalCliConfig): Promise<CliLimits>
 }
 
 /**
- * Cursor, Copilot e Gemini não informam o uso do plano pela linha de comando;
- * por isso só o Claude traz números.
+ * Abre um CLI num terminal oculto, digita um comando de barra (`/usage`, `/stats`) e devolve
+ * o texto da tela. Esses comandos só existem no modo interativo e não chamam o modelo.
  */
-export async function readCliLimits(config: TerminalCliConfig | undefined, fresh: boolean): Promise<CliLimits[]> {
-  const age = Date.now() - limitsTriedAt
-  if (!limitsPending && age > (fresh ? LIMITS_MIN_GAP_MS : LIMITS_TTL_MS)) {
-    limitsTriedAt = Date.now()
-    limitsPending = (async () => {
-      const read = await fetchClaudeLimits(config).catch(
-        (): CliLimits => ({ agent: 'claude', limits: [], updatedAt: 0, problem: 'failed' })
-      )
-      if (read.problem === 'failed') {
-        const auth = await cliAuthStatus('claude', config)
-        // sem login os números antigos podem ser de outra conta
-        if (auth.loggedIn === false) return { ...read, problem: 'login' as const }
-        return { ...limitsCache, problem: 'failed' as const }
+const USAGE_SCREEN_SCRIPT = `
+import os, pty, select, signal, struct, sys, time, fcntl, termios
+
+slash = sys.argv[1].encode()
+stop_words = [word.encode() for word in sys.argv[2].split("|") if word]
+pid, fd = pty.fork()
+if pid == 0:
+    os.execv(sys.argv[3], sys.argv[3:])
+
+fcntl.ioctl(fd, termios.TIOCSWINSZ, struct.pack("HHHH", 40, 120, 0, 0))
+out = b""
+started = time.monotonic()
+
+def pump(until, idle=None, stop=None, since=0):
+    global out
+    last = time.monotonic()
+    while time.monotonic() < until:
+        ready, _, _ = select.select([fd], [], [], 0.2)
+        if ready:
+            try:
+                chunk = os.read(fd, 65536)
+            except OSError:
+                return
+            if not chunk:
+                return
+            out += chunk
+            last = time.monotonic()
+            if stop and any(word in out[since:] for word in stop):
+                return
+        elif idle and out and time.monotonic() - last > idle:
+            return
+
+pump(started + 12, idle=1.5)
+# Copilot e Gemini perguntam se confiam na pasta; a primeira opção vale só para ela
+if b"Do you trust" in out:
+    os.write(fd, b"\\r")
+    pump(time.monotonic() + 8, idle=1.5)
+mark = len(out)
+os.write(fd, slash)
+pump(time.monotonic() + 1.2)
+os.write(fd, b"\\r")
+pump(time.monotonic() + 15, stop=stop_words, since=mark)
+pump(time.monotonic() + 1.0)
+try:
+    os.killpg(pid, signal.SIGTERM)
+except OSError:
+    try:
+        os.kill(pid, signal.SIGTERM)
+    except OSError:
+        pass
+sys.stdout.buffer.write(out)
+`
+
+function usageScreenEnv(): NodeJS.ProcessEnv {
+  const env: NodeJS.ProcessEnv = {}
+  for (const [key, value] of Object.entries(process.env)) {
+    if (SESSION_ENV.test(key) || key === 'ELECTRON_RUN_AS_NODE' || key.toLowerCase() === 'path') continue
+    env[key] = value
+  }
+  env.PATH = resolveShellPath()
+  // a data de renovação sai no formato do idioma; em inglês ela é fácil de ler
+  env.LANG = 'en_US.UTF-8'
+  env.LC_ALL = 'en_US.UTF-8'
+  env.TERM = 'xterm-256color'
+  return env
+}
+
+interface UsageScreen {
+  command: string[]
+  cwd: string
+  slash: string
+  /** Textos que indicam que a tela terminou de carregar. */
+  stop: string[]
+}
+
+function usageScreenUnix({ command, cwd, slash, stop }: UsageScreen): Promise<string> {
+  return new Promise((resolve) => {
+    const child = spawn('python3', ['-u', '-c', USAGE_SCREEN_SCRIPT, slash, stop.join('|'), ...command], {
+      cwd,
+      env: usageScreenEnv(),
+      detached: true
+    })
+    live.add(child)
+    let text = ''
+    const timer = setTimeout(() => killTree(child), 35_000)
+    child.stdout.on('data', (chunk: Buffer) => (text += chunk.toString('utf8')))
+    child.stderr.resume()
+    const finish = (): void => {
+      clearTimeout(timer)
+      live.delete(child)
+      resolve(text)
+    }
+    child.on('error', finish)
+    child.on('close', finish)
+  })
+}
+
+function usageScreenWindows({ command, cwd, slash, stop }: UsageScreen): Promise<string> {
+  return new Promise((resolve) => {
+    const [file, ...args] = command
+    let text = ''
+    let done = false
+    const pty = loadNodePty().spawn(file, args, {
+      name: 'xterm-256color',
+      cols: 120,
+      rows: 40,
+      cwd,
+      env: usageScreenEnv() as Record<string, string>
+    })
+    let lastData = Date.now()
+    let phase: 'start' | 'trust' | 'typed' | 'sent' = 'start'
+    let mark = 0
+    const startedAt = Date.now()
+    const finish = (): void => {
+      if (done) return
+      done = true
+      clearInterval(poll)
+      try {
+        pty.kill()
+      } catch {
+        // já encerrou
       }
-      return read
-    })().finally(() => {
-      limitsPending = null
+      resolve(text)
+    }
+    pty.onData((data) => {
+      text += data
+      lastData = Date.now()
+      if (phase === 'sent' && stop.some((word) => text.slice(mark).includes(word))) {
+        setTimeout(finish, 400)
+      }
+    })
+    pty.onExit(() => finish())
+    const poll = setInterval(() => {
+      const now = Date.now()
+      if (phase === 'start' && text && text.includes('Do you trust') && now - lastData > 1500) {
+        phase = 'trust'
+        pty.write('\r')
+        lastData = now
+        return
+      }
+      if ((phase === 'start' || phase === 'trust') && text && (now - lastData > 1500 || now - startedAt > 20_000)) {
+        phase = 'typed'
+        mark = text.length
+        pty.write(slash)
+        setTimeout(() => {
+          phase = 'sent'
+          pty.write('\r')
+        }, 1200)
+      }
+      if (now - startedAt > 35_000) finish()
+    }, 200)
+  })
+}
+
+function readUsageScreen(screen: UsageScreen): Promise<string> {
+  return process.platform === 'win32' ? usageScreenWindows(screen) : usageScreenUnix(screen)
+}
+
+/** Tira cores e movimentos de cursor, deixando só o texto da tela. */
+function plainScreen(screen: string): string {
+  // eslint-disable-next-line no-control-regex
+  return screen.replace(/\x1b\[[0-9;?<>=]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(\x07|\x1b\\)|\x1b[()][A-Z0-9]|\x1b[=>78]/g, '')
+}
+
+const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec']
+
+/** "Resets Dec 15" → próxima ocorrência dessa data (o CLI mostra em UTC). */
+function cursorResetDate(text: string): string | null {
+  const match = /Resets\s+([A-Z][a-z]{2})[a-z]*\.?\s+(\d{1,2})/.exec(text)
+  if (!match) return null
+  const month = MONTHS.indexOf(match[1].toLowerCase())
+  if (month < 0) return null
+  const now = new Date()
+  let date = new Date(Date.UTC(now.getUTCFullYear(), month, Number(match[2])))
+  if (date.getTime() < now.getTime() - 86_400_000) date = new Date(Date.UTC(now.getUTCFullYear() + 1, month, Number(match[2])))
+  return date.toISOString()
+}
+
+export function parseCursorUsage(screen: string): CliLimits {
+  const plain = plainScreen(screen)
+  const at = plain.lastIndexOf('Usage •')
+  const text = at >= 0 ? plain.slice(at) : plain
+  if (/Not logged in/i.test(plain)) return { agent: 'cursor', limits: [], updatedAt: 0, problem: 'login' }
+  if (/Usage details are not available|spend details are not available/i.test(plain)) {
+    return { agent: 'cursor', limits: [], updatedAt: 0, problem: 'unsupported' }
+  }
+  const resetsAt = cursorResetDate(text)
+  const row = (name: string): number | null => {
+    const match = new RegExp(`^\\s*${name}\\s+(\\d+(?:\\.\\d+)?)% used`, 'm').exec(text)
+    return match ? Number(match[1]) : null
+  }
+  const included = row('Included')
+  if (included == null) return { agent: 'cursor', limits: [], updatedAt: 0, problem: 'failed' }
+  const limits: CliLimit[] = [{ kind: 'cursor_included', label: 'Plano', percent: included, resetsAt }]
+  const auto = row('Auto')
+  if (auto != null) limits.push({ kind: 'cursor_auto', label: 'Auto', percent: auto, resetsAt, detail: true })
+  const api = row('API')
+  if (api != null) limits.push({ kind: 'cursor_api', label: 'API', percent: api, resetsAt, detail: true })
+  const onDemand = /On-Demand\s+\$([\d,.]+)\s*\/\s*\$([\d,.]+)/.exec(text)
+  if (onDemand) {
+    const used = Number(onDemand[1].replace(/,/g, ''))
+    const limit = Number(onDemand[2].replace(/,/g, ''))
+    if (limit > 0) {
+      limits.push({ kind: 'cursor_on_demand', label: 'Avulso', percent: (used / limit) * 100, resetsAt, detail: true })
+    }
+  }
+  return { agent: 'cursor', limits, updatedAt: Date.now() }
+}
+
+async function fetchCursorLimits(config?: TerminalCliConfig): Promise<CliLimits> {
+  const command = findCliAgent('cursor', config)
+  if (!command) return { agent: 'cursor', limits: [], updatedAt: 0, problem: 'unsupported' }
+  // pasta fixa: o Cursor registra cada pasta aberta, e uma nova a cada leitura encheria o histórico dele
+  const folder = join(tmpdir(), 'osvacode-cursor-usage')
+  mkdirSync(folder, { recursive: true })
+  const screen = await readUsageScreen({
+    command: [...command, '--trust'],
+    cwd: folder,
+    slash: '/usage',
+    stop: ['Esc to close', 'Not logged in', 'Failed to load', 'not available']
+  })
+  // cada abertura deixa uma conversa vazia em ~/.cursor/chats/<md5 da pasta>; essa pasta só é usada aqui
+  try {
+    const hash = createHash('md5').update(realpathSync(folder)).digest('hex')
+    rmSync(join(homedir(), '.cursor', 'chats', hash), { recursive: true, force: true })
+  } catch {
+    // sem histórico para limpar
+  }
+  return parseCursorUsage(screen)
+}
+
+/** "resets in 1 day 3 hours" → data aproximada. */
+function relativeReset(text: string | undefined): string | null {
+  if (!text) return null
+  const units: Record<string, number> = { m: 60_000, h: 3_600_000, d: 86_400_000, w: 604_800_000 }
+  let total = 0
+  for (const match of text.matchAll(/(\d+)\s*(mo|min|m|hours?|hrs?|h|days?|d|weeks?|w)/gi)) {
+    const unit = match[2].toLowerCase()
+    const key = unit === 'mo' ? 'mo' : unit.startsWith('mi') || unit === 'm' ? 'm' : unit[0]
+    total += Number(match[1]) * (key === 'mo' ? 30 * units.d : units[key] ?? 0)
+  }
+  return total > 0 ? new Date(Date.now() + total).toISOString() : null
+}
+
+export function parseCopilotUsage(screen: string): CliLimits {
+  const plain = plainScreen(screen)
+  if (/not (logged in|authenticated)|please (run )?\/?login|copilot login/i.test(plain)) {
+    return { agent: 'copilot', limits: [], updatedAt: 0, problem: 'login' }
+  }
+  const at = plain.lastIndexOf('Active account/provider usage')
+  const text = at >= 0 ? plain.slice(at) : plain
+  const labels: Record<string, string> = { Plan: 'Plano', Session: 'Sessão', Weekly: 'Semana' }
+  const limits: CliLimit[] = []
+  for (const match of text.matchAll(/(?:^|[\n┃│])\s*(Plan|Session|Weekly)\b[^\n%]*?(\d+(?:\.\d+)?)% used(?:\s*•\s*resets in ([^┃│\n]+))?/g)) {
+    const kind = match[1]
+    if (limits.some((limit) => limit.kind === `copilot_${kind.toLowerCase()}`)) continue
+    limits.push({
+      kind: `copilot_${kind.toLowerCase()}`,
+      label: labels[kind],
+      percent: Number(match[2]),
+      resetsAt: relativeReset(match[3])
     })
   }
-  if (limitsPending) limitsCache = await limitsPending
-  return [limitsCache]
+  if (limits.length === 0) return { agent: 'copilot', limits: [], updatedAt: 0, problem: at >= 0 ? 'unsupported' : 'failed' }
+  return { agent: 'copilot', limits, updatedAt: Date.now() }
+}
+
+/** Apaga as sessões que o Copilot salvou para a pasta usada só nas leituras de uso. */
+function forgetCopilotSessions(folder: string): void {
+  const root = join(homedir(), '.copilot', 'session-state')
+  const paths = new Set([folder])
+  try {
+    paths.add(realpathSync(folder))
+  } catch {
+    // sem caminho real
+  }
+  let entries: string[] = []
+  try {
+    entries = readdirSync(root)
+  } catch {
+    return
+  }
+  for (const entry of entries) {
+    try {
+      const yaml = readFileSync(join(root, entry, 'workspace.yaml'), 'utf8')
+      const cwd = /^cwd:\s*(.+)$/m.exec(yaml)?.[1]?.trim()
+      if (cwd && paths.has(cwd)) rmSync(join(root, entry), { recursive: true, force: true })
+    } catch {
+      // não é uma sessão
+    }
+  }
+}
+
+async function fetchCopilotLimits(config?: TerminalCliConfig): Promise<CliLimits> {
+  const command = findCliAgent('copilot', config)
+  if (!command) return { agent: 'copilot', limits: [], updatedAt: 0, problem: 'unsupported' }
+  const folder = join(tmpdir(), 'osvacode-copilot-usage')
+  mkdirSync(folder, { recursive: true })
+  try {
+    const screen = await readUsageScreen({
+      command,
+      cwd: folder,
+      slash: '/usage',
+      stop: ['% used', 'additional usage', 'not logged in', 'Not logged in', 'copilot login']
+    })
+    return parseCopilotUsage(screen)
+  } finally {
+    forgetCopilotSessions(folder)
+  }
+}
+
+/**
+ * O Gemini CLI não aceita mais o login pessoal do Google; a cota do Gemini agora vem do
+ * Antigravity CLI (`agy`), pelo `/usage` dele. Ele mostra quanto RESTA de cada limite.
+ */
+export function parseAntigravityUsage(screen: string): CliLimits {
+  const plain = plainScreen(screen)
+  const at = plain.lastIndexOf('Models & Quota')
+  if (at < 0) {
+    const signedOut = /not signed in/i.test(plain) && !/Google AI|Account:/.test(plain)
+    return { agent: 'gemini', limits: [], updatedAt: 0, problem: signedOut ? 'login' : 'failed' }
+  }
+  const text = plain.slice(at)
+  const groups = [...text.matchAll(/^\s*([A-Z][A-Z &/]*MODELS)\s*$/gm)]
+  const limits: CliLimit[] = []
+  groups.forEach((group, index) => {
+    const section = text.slice(group.index, groups[index + 1]?.index ?? text.length)
+    const name = group[1]
+      .replace(/\s*MODELS$/, '')
+      .split(/\s+AND\s+/)
+      .map((part) => (part.length <= 3 ? part : part.charAt(0) + part.slice(1).toLowerCase()))
+      .join('/')
+    const main = index === 0
+    for (const match of section.matchAll(/(Weekly|Five Hour) Limit Remaining[\s\S]*?(\d+(?:\.\d+)?)%[^\n]*\n\s*(?:Refreshes in ([^\n]+)|Quota available)?/g)) {
+      const base = match[1] === 'Weekly' ? 'Semana' : '5 h'
+      limits.push({
+        kind: `agy_${index}_${match[1] === 'Weekly' ? 'weekly' : 'five_hour'}`,
+        label: main ? base : `${base} · ${name}`,
+        percent: Math.round(Math.max(0, Math.min(100, 100 - Number(match[2]))) * 100) / 100,
+        resetsAt: relativeReset(match[3]),
+        ...(main ? {} : { detail: true })
+      })
+    }
+  })
+  if (limits.length === 0) return { agent: 'gemini', limits: [], updatedAt: 0, problem: 'failed' }
+  return { agent: 'gemini', limits, updatedAt: Date.now() }
+}
+
+async function fetchAntigravityLimits(): Promise<CliLimits> {
+  const agy = findBinary('agy', resolveShellPath())
+  if (!agy) return { agent: 'gemini', limits: [], updatedAt: 0, problem: 'unsupported' }
+  const folder = join(tmpdir(), 'osvacode-agy-usage')
+  mkdirSync(folder, { recursive: true })
+  const startedAt = Date.now()
+  try {
+    const screen = await readUsageScreen({
+      command: [agy],
+      cwd: folder,
+      slash: '/usage',
+      stop: ['esc Close', 'Sign in with', 'not signed in']
+    })
+    return parseAntigravityUsage(screen)
+  } finally {
+    forgetAntigravityRun(folder, startedAt)
+  }
+}
+
+/** Cada abertura do agy grava um log e uma linha de histórico; apaga os desta leitura. */
+function forgetAntigravityRun(folder: string, startedAt: number): void {
+  const root = join(homedir(), '.gemini', 'antigravity-cli')
+  const logs = join(root, 'log')
+  try {
+    for (const name of readdirSync(logs)) {
+      const file = join(logs, name)
+      try {
+        if (statSync(file).mtimeMs < startedAt - 1000) continue
+        if (readFileSync(file, 'utf8').includes(folder)) rmSync(file, { force: true })
+      } catch {
+        // log em uso ou já apagado
+      }
+    }
+  } catch {
+    // sem pasta de logs
+  }
+  const history = join(root, 'history.jsonl')
+  try {
+    const lines = readFileSync(history, 'utf8').split('\n')
+    const paths = [folder]
+    try {
+      paths.push(realpathSync(folder))
+    } catch {
+      // sem caminho real
+    }
+    const kept = lines.filter((line) => !paths.some((path) => line.includes(`"workspace":${JSON.stringify(path)}`)))
+    if (kept.length !== lines.length) writeFileSync(history, kept.join('\n'))
+  } catch {
+    // sem histórico
+  }
+}
+
+async function readAgentLimits(
+  agent: CliAgentId,
+  fresh: boolean,
+  read: () => Promise<CliLimits>,
+  onFailed: (state: LimitsState, failed: CliLimits) => Promise<CliLimits>,
+  ttl = { normal: LIMITS_TTL_MS, fresh: LIMITS_MIN_GAP_MS }
+): Promise<CliLimits> {
+  let state = limitsState.get(agent)
+  if (!state) {
+    state = { cache: { agent, limits: [], updatedAt: 0 }, triedAt: 0, pending: null }
+    limitsState.set(agent, state)
+  }
+  const current = state
+  const age = Date.now() - current.triedAt
+  if (!current.pending && age > (fresh ? ttl.fresh : ttl.normal)) {
+    current.triedAt = Date.now()
+    current.pending = (async () => {
+      const result = await read().catch((): CliLimits => ({ agent, limits: [], updatedAt: 0, problem: 'failed' }))
+      return result.problem === 'failed' ? onFailed(current, result) : result
+    })().finally(() => {
+      current.pending = null
+    })
+  }
+  if (current.pending) current.cache = await current.pending
+  return current.cache
+}
+
+/** Claude, Cursor, Copilot e Gemini (pelo Antigravity CLI) trazem números. */
+export async function readCliLimits(config: TerminalCliConfig | undefined, fresh: boolean): Promise<CliLimits[]> {
+  return Promise.all([
+    readAgentLimits('claude', fresh, () => fetchClaudeLimits(config), async (state, failed) => {
+      const auth = await cliAuthStatus('claude', config)
+      // sem login os números antigos podem ser de outra conta
+      if (auth.loggedIn === false) return { ...failed, problem: 'login' as const }
+      return { ...state.cache, problem: 'failed' as const }
+    }),
+    // abrir o Cursor CLI é pesado e o uso dele é mensal: uma leitura vale por mais tempo
+    readAgentLimits(
+      'cursor',
+      fresh,
+      () => fetchCursorLimits(config),
+      async (state) => ({ ...state.cache, problem: 'failed' as const }),
+      { normal: 5 * 60_000, fresh: 30_000 }
+    ),
+    readAgentLimits(
+      'copilot',
+      fresh,
+      () => fetchCopilotLimits(config),
+      async (state) => ({ ...state.cache, problem: 'failed' as const }),
+      { normal: 5 * 60_000, fresh: 30_000 }
+    ),
+    readAgentLimits(
+      'gemini',
+      fresh,
+      fetchAntigravityLimits,
+      async (state) => ({ ...state.cache, problem: 'failed' as const }),
+      { normal: 5 * 60_000, fresh: 30_000 }
+    )
+  ])
 }
 
 const live = new Set<ChildProcessWithoutNullStreams>()

@@ -1,4 +1,5 @@
 import {
+  Fragment,
   useCallback,
   useEffect,
   useRef,
@@ -30,7 +31,7 @@ import { DESIGN_KINDS } from '../../shared/design'
 import { AgentCard } from './components/AgentCard'
 import { BrandIcon } from './components/BrandIcon'
 import { MessageView } from './components/MessageView'
-import { ToolCallCard } from './components/ToolCallCard'
+import { ToolActivityGroup, ToolCallCard, isCompactTool } from './components/ToolCallCard'
 import { ErrorBubble } from './components/ErrorBubble'
 import { SettingsModal, type SettingsTab } from './components/SettingsModal'
 import { BotsPanel } from './components/BotsPanel'
@@ -94,6 +95,27 @@ export type UiMessage =
     }
 
 type DraftAttachment = PickedAttachment & { id: string }
+
+type ChatRenderItem =
+  | UiMessage
+  | { kind: 'tool-group'; id: string; tools: Extract<UiMessage, { kind: 'tool' }>[] }
+
+function groupChatItems(messages: UiMessage[]): ChatRenderItem[] {
+  const out: ChatRenderItem[] = []
+  for (const msg of messages) {
+    if (msg.kind === 'tool' && isCompactTool(msg)) {
+      const prev = out[out.length - 1]
+      if (prev && prev.kind === 'tool-group') {
+        prev.tools.push(msg)
+      } else {
+        out.push({ kind: 'tool-group', id: msg.id, tools: [msg] })
+      }
+      continue
+    }
+    out.push(msg)
+  }
+  return out
+}
 
 function toChatMessages(messages: UiMessage[]): ChatMessage[] {
   const boundary = messages.map((message) => message.kind).lastIndexOf('compact')
@@ -170,12 +192,27 @@ export interface Conversation {
   cliSessions?: Partial<Record<CliAgentId, { sessionId: string; seen: number }>>
   /** Equipe usada nesta conversa. Ausente = só o modelo ativo. */
   teamId?: string | null
+  /**
+   * Orquestração que responde nesta conversa. null = o modelo escolhido, sem orquestração.
+   * Ausente (conversas antigas) = segue a orquestração padrão das configurações.
+   */
+  flowId?: string | null
   /** id da conversa correspondente no Open WebUI, quando sincronizada */
   owuiId?: string
   /** true até o título ser tirado da primeira mensagem */
   autoTitle?: boolean
   /** Última contagem de tokens desta conversa. */
   usage?: ConversationUsage
+}
+
+/** Orquestração que responde nesta conversa (ou na próxima, sem conversa aberta), se ainda existir. */
+function conversationFlowId(
+  conversation: Pick<Conversation, 'flowId' | 'cliAgent'> | null | undefined,
+  settings: Pick<AppSettings, 'flows' | 'activeFlowId'> | null | undefined
+): string | undefined {
+  if (!settings || conversation?.cliAgent) return undefined
+  const id = conversation && conversation.flowId !== undefined ? conversation.flowId : settings.activeFlowId
+  return id && (settings.flows ?? []).some((flow) => flow.id === id) ? id : undefined
 }
 
 export interface ConversationUsage {
@@ -286,6 +323,8 @@ function resetLabel(resetsAt: string | null): string | undefined {
     : `zera ${date.toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit' })} às ${time}`
 }
 
+const ALL_SESSIONS = '__all-sessions'
+
 function UsageFooter({
   items,
   limits,
@@ -309,7 +348,8 @@ function UsageFooter({
   compactingId: string | null
   onCompact: (conversationId: string) => void
 }): JSX.Element {
-  const [open, setOpen] = useState(false)
+  const [openId, setOpenId] = useState<string | null>(null)
+  const open = openId === ALL_SESSIONS
   const [view, setView] = useState<'compact' | 'detailed'>('compact')
   const [hoverId, setHoverId] = useState<string | null>(null)
   const [, setTick] = useState(0)
@@ -369,13 +409,15 @@ function UsageFooter({
       ? agents.findIndex((agent) => agent.id === hoverId)
       : sessions.findIndex((session) => session.id === hoverId)
 
+  const planNote = (plan: CliLimits): string =>
+    (sinceLabel(plan.updatedAt) === 'agora' ? 'atualizado agora' : `atualizado há ${sinceLabel(plan.updatedAt)}`) +
+    (plan.problem === 'failed' ? ' · a última leitura falhou' : '')
+
   return (
     <div
       className="app-footer-usage"
-      title="Uso das sessões"
-      onMouseEnter={() => setOpen(true)}
       onMouseLeave={() => {
-        setOpen(false)
+        setOpenId(null)
         setHoverId(null)
       }}
     >
@@ -388,13 +430,34 @@ function UsageFooter({
             : item.running
               ? 'em uso'
               : 'sem uso'
+        // a cota do Gemini vem do Antigravity: há números mesmo sem o Gemini CLI
+        const hasLimits = !!plan && plan.limits.length > 0 && (item.installed || item.id === 'gemini')
+        const agentSessions = sessions.filter((session) => session.agentId === item.id)
+        const reason = !item.installed
+          ? `O ${item.label} não foi encontrado neste computador.`
+          : item.id === 'gemini' && plan?.problem === 'unsupported'
+            ? 'A cota do Gemini vem do Antigravity CLI (agy), que não foi encontrado. O Gemini CLI não aceita mais o login pessoal do Google.'
+          : plan?.problem === 'login'
+            ? `Entre na conta do ${item.label} para ver o uso do plano.`
+            : plan?.problem === 'failed'
+              ? 'Não deu para ler o uso do plano agora.'
+              : plan?.problem === 'unsupported' || plan
+                ? `O ${item.label} não informa o uso do plano.`
+                : 'O uso do plano ainda não foi lido.'
         return (
-          <span key={item.id} className={`app-footer-cli ${item.running ? 'on' : ''}`}>
+          <span
+            key={item.id}
+            className={`app-footer-cli ${item.running ? 'on' : ''}`}
+            onMouseEnter={() => {
+              setOpenId(item.id)
+              setHoverId(null)
+            }}
+          >
             <span className={`app-footer-cli-dot ${item.running ? 'on' : item.installed ? 'idle' : ''}`} />
             <span className="app-footer-model">{item.label}</span>
-            {item.installed && plan && plan.limits.length > 0 ? (
-              plan.limits.map((limit) => (
-                <span key={`${limit.kind}:${limit.label}`} className="app-footer-meta" title={resetLabel(limit.resetsAt)}>
+            {hasLimits ? (
+              plan.limits.filter((limit) => !limit.detail).map((limit) => (
+                <span key={`${limit.kind}:${limit.label}`} className="app-footer-meta">
                   {limit.label}{' '}
                   <strong className={`usage-hover-pct ${usageTone(limit.percent / 100)}`}>{Math.round(limit.percent)}%</strong>
                 </span>
@@ -402,9 +465,78 @@ function UsageFooter({
             ) : (
               <span className="app-footer-meta">{label}</span>
             )}
+            {openId === item.id && (
+              <div className="usage-hover">
+                <div className="usage-hover-card">
+                  <div className="usage-hover-head">
+                    <span>{item.label}</span>
+                    <button type="button" className="usage-hover-refresh" aria-label="Atualizar" disabled={refreshing} onClick={onRefresh}>
+                      <RefreshCw size={13} className={refreshing ? 'spin' : undefined} />
+                    </button>
+                    <span className="usage-hover-col">Usado</span>
+                  </div>
+                  <p className="usage-hover-updated">
+                    {label.charAt(0).toUpperCase() + label.slice(1)}
+                    {hasLimits ? ` · plano ${planNote(plan)}` : ''}
+                    {item.id === 'gemini' && hasLimits ? ' · cota lida pelo Antigravity' : ''}
+                  </p>
+                  {hasLimits ? (
+                    plan.limits.map((limit) => (
+                      <UsageMeter
+                        key={`${limit.kind}:${limit.label}`}
+                        label={limit.label}
+                        note={resetLabel(limit.resetsAt)}
+                        value={`${Math.round(limit.percent)}%`}
+                        ratio={Math.min(1, limit.percent / 100)}
+                      />
+                    ))
+                  ) : (
+                    <p className="usage-hover-empty">{reason}</p>
+                  )}
+                  {item.installed && (
+                    <>
+                      <p className="usage-hover-updated">
+                        {agentSessions.length === 0
+                          ? 'Nenhuma sessão deste agente.'
+                          : agentSessions.length === 1
+                            ? '1 sessão'
+                            : `${agentSessions.length} sessões`}
+                      </p>
+                      {agentSessions.map((session) => {
+                        const ratio = contextRatio(session.usage)
+                        return (
+                          <UsageMeter
+                            key={session.id}
+                            label={session.title}
+                            note={session.running ? 'em uso' : sinceLabel(session.updatedAt)}
+                            value={
+                              ratio != null
+                                ? percentText(ratio)
+                                : session.usage
+                                  ? formatTokens(session.usage.promptTokens || session.usage.generatedTokens)
+                                  : '—'
+                            }
+                            ratio={ratio}
+                          />
+                        )
+                      })}
+                    </>
+                  )}
+                </div>
+              </div>
+            )}
           </span>
         )
       })}
+      <span
+        className="app-footer-cli"
+        onMouseEnter={() => {
+          setOpenId(ALL_SESSIONS)
+          setHoverId(null)
+        }}
+      >
+        <span className="app-footer-model">Sessões</span>
+        <span className="app-footer-meta">{sessions.length}</span>
       {open && (
         <div className="usage-hover">
           <div className="usage-hover-card">
@@ -576,6 +708,7 @@ function UsageFooter({
           )}
         </div>
       )}
+      </span>
     </div>
   )
 }
@@ -1853,7 +1986,7 @@ export default function App(): JSX.Element {
 
     const sent = nextConversations.find((item) => item.id === conversationId)
     const history = toChatMessages([...priorMessages, userMessage])
-    const flowId = settingsRef.current?.activeFlowId || undefined
+    const flowId = conversationFlowId(sent, settingsRef.current)
 
     const requestId = crypto.randomUUID()
     chatRequestId.current = requestId
@@ -1906,7 +2039,7 @@ export default function App(): JSX.Element {
     patchConversation(active.id, () => trimmed, false)
 
     const history = toChatMessages(trimmed)
-    const flowId = settingsRef.current?.activeFlowId || undefined
+    const flowId = conversationFlowId(active, settingsRef.current)
 
     setBusy(true)
     const requestId = crypto.randomUUID()
@@ -2004,6 +2137,7 @@ export default function App(): JSX.Element {
         kind: 'dev',
         folder,
         ...(draftAgent ? { cliAgent: draftAgent } : {}),
+        flowId: draftAgent ? null : (conversationFlowId(null, settingsRef.current) ?? null),
         ...(draftAgent && draftModel ? { cliModel: draftModel } : {}),
         ...(draftAgent && normalizeCliEffort(draftAgent, draftEffort) ? { cliEffort: draftEffort ?? undefined } : {})
       },
@@ -2089,7 +2223,8 @@ export default function App(): JSX.Element {
         ...(cliTarget ? { cliTarget } : {}),
         ...(cliAgent ? { cliAgent } : {}),
         ...(cliAgent && agent === 'same' && source?.cliModel ? { cliModel: source.cliModel } : {}),
-        ...(cliAgent && agent === 'same' && source?.cliEffort ? { cliEffort: source.cliEffort } : {})
+        ...(cliAgent && agent === 'same' && source?.cliEffort ? { cliEffort: source.cliEffort } : {}),
+        ...(!cliAgent && !cliTarget && agent === 'same' ? { flowId: conversationFlowId(source, settingsRef.current) ?? null } : {})
       }
       const nextConversations = [createdConversation, ...conversationsRef.current]
       conversationsRef.current = nextConversations
@@ -2376,10 +2511,14 @@ export default function App(): JSX.Element {
       if (!settings) return
       const agent = parseCliChoice(value)
       const model = parseCliModel(value)
+      const choice = parseModelChoice(value)
       const current = conversationsRef.current.find((c) => c.id === activeIdRef.current)
       if (current) {
+        // a orquestração fica gravada na conversa: trocar aqui não mexe nas outras
         const updated = conversationsRef.current.map((c) =>
-          c.id === current.id ? { ...c, cliAgent: agent ?? undefined, cliModel: (agent && model) || undefined } : c
+          c.id === current.id
+            ? { ...c, cliAgent: agent ?? undefined, cliModel: (agent && model) || undefined, flowId: agent ? null : choice.flowId }
+            : c
         )
         conversationsRef.current = updated
         setConversations(updated)
@@ -2389,7 +2528,7 @@ export default function App(): JSX.Element {
       if (agent) localStorage.setItem(DRAFT_AGENT_KEY, cliChoiceValue(agent, model))
       else localStorage.removeItem(DRAFT_AGENT_KEY)
       if (agent) return
-      const choice = parseModelChoice(value)
+      // vira também a escolha padrão das próximas conversas
       const next = {
         ...settings,
         activeProviderId: choice.flowId ? settings.activeProviderId : choice.providerId,
@@ -2421,7 +2560,7 @@ export default function App(): JSX.Element {
   }
   const modelValue = activeAgent
     ? cliChoiceValue(activeAgent, activeCliModel)
-    : modelChoiceValue(settings?.activeProviderId ?? null, settings?.activeFlowId)
+    : modelChoiceValue(settings?.activeProviderId ?? null, conversationFlowId(active ?? null, settings))
   const agentStage = agentTerminal
   const exitAgentTerminal = (): void => {
     // com o login feito, o chat já abre falando com esse agente
@@ -2432,9 +2571,8 @@ export default function App(): JSX.Element {
     ? cliAgentLabel(activeAgent, activeCliModel)
     : (settings?.providers.find((p) => p.id === settings.activeProviderId)?.name ?? 'seu modelo')
   const activeProvider = settings?.providers.find((p) => p.id === settings.activeProviderId)
-  const activeFlow = settings?.activeFlowId
-    ? ((settings.flows ?? []).find((item) => item.id === settings.activeFlowId) ?? null)
-    : null
+  const activeFlowId = conversationFlowId(active ?? null, settings)
+  const activeFlow = activeFlowId ? ((settings?.flows ?? []).find((item) => item.id === activeFlowId) ?? null) : null
   const modelMenuLabel = activeAgent
     ? cliAgentLabel(activeAgent, activeCliModel)
     : activeFlow
@@ -2488,17 +2626,7 @@ export default function App(): JSX.Element {
       <div className="app-body">
       {settings && (
         <Sidebar
-          user={session.user}
-          onLogout={() => {
-            void window.api.logout().then(() => {
-              conversationsOwner.current = null
-              setConversations([])
-              setActiveId(null)
-              setSession(null)
-            })
-          }}
           settings={settings}
-          mcpStatus={mcpStatus}
           conversations={conversations}
           activeId={activeId}
           generatingId={busy ? generatingConversation.current : null}
@@ -2513,10 +2641,6 @@ export default function App(): JSX.Element {
             void startNewConversation()
           }}
           onDelete={deleteConversation}
-          onChangeProvider={changeProvider}
-          cliAgent={activeAgent}
-          cliModel={activeCliModel}
-          agents={cliUsage}
           onOpenSettings={() => setSettingsOpen(true)}
           section={section}
           onSectionChange={setSection}
@@ -2905,37 +3029,6 @@ export default function App(): JSX.Element {
               )}
             </div>
           )}
-          {messages.map((m) => {
-            switch (m.kind) {
-              case 'tool':
-                return <ToolCallCard key={m.id} message={m} onRespond={respondPermission} />
-              case 'agent':
-                return <AgentCard key={m.id} message={m} />
-              case 'compact':
-                return <CompactMarker key={m.id} message={m} />
-              case 'error':
-                return (
-                  <ErrorBubble
-                    key={m.id}
-                    message={m.content}
-                    resumable={m.resumable}
-                    onLogin={m.loginAgent ? () => setAgentTerminal(m.loginAgent ?? null) : undefined}
-                    canRetry={!busy}
-                    onRetry={retry}
-                  />
-                )
-              default:
-                return (
-                  <MessageView
-                    key={m.id}
-                    message={m}
-                    collapseCode={activeKind === 'dev'}
-                    onSimplify={simplify}
-                    onOpenArtifact={openArtifact}
-                  />
-                )
-            }
-          })}
           {(() => {
             const last = messages[messages.length - 1]
             const waitingModel =
@@ -2943,14 +3036,108 @@ export default function App(): JSX.Element {
               generatingConversation.current === activeId &&
               (last?.kind === 'user' ||
                 (last?.kind === 'tool' && last.status !== 'running' && last.status !== 'awaiting'))
-            return waitingModel ? <div className="thinking">Pensando…</div> : null
+            const isCompacting = compactingId !== null && compactingId === activeId
+            const isResuming = resumingConv !== null && resumingConv === activeId
+            if (messages.length === 0 && !waitingModel && !isCompacting && !isResuming) {
+              return null
+            }
+            const turnHeader = (
+              <div className="turn-head">
+                <span className="turn-avatar">
+                  <BrandIcon size={15} variant="glyph" />
+                </span>
+                <span className="turn-author">{answererName}</span>
+              </div>
+            )
+            const items = groupChatItems(messages)
+            return (
+              <div className="chat-thread">
+                {items.map((item, index) => {
+                  const prev = index > 0 ? items[index - 1] : null
+                  const startsAssistantTurn =
+                    (item.kind === 'assistant' ||
+                      item.kind === 'tool' ||
+                      item.kind === 'tool-group' ||
+                      item.kind === 'agent') &&
+                    (!prev || prev.kind === 'user' || prev.kind === 'compact')
+                  let node: JSX.Element
+                  switch (item.kind) {
+                    case 'tool-group':
+                      node = <ToolActivityGroup tools={item.tools} />
+                      break
+                    case 'tool':
+                      node = <ToolCallCard message={item} onRespond={respondPermission} />
+                      break
+                    case 'agent':
+                      node = <AgentCard message={item} />
+                      break
+                    case 'compact':
+                      node = <CompactMarker message={item} />
+                      break
+                    case 'error':
+                      node = (
+                        <ErrorBubble
+                          message={item.content}
+                          resumable={item.resumable}
+                          onLogin={item.loginAgent ? () => setAgentTerminal(item.loginAgent ?? null) : undefined}
+                          canRetry={!busy}
+                          onRetry={retry}
+                        />
+                      )
+                      break
+                    default:
+                      node = (
+                        <MessageView
+                          message={item}
+                          collapseCode={activeKind === 'dev'}
+                          onSimplify={simplify}
+                          onOpenArtifact={openArtifact}
+                        />
+                      )
+                  }
+                  return (
+                    <Fragment key={item.id}>
+                      {startsAssistantTurn && turnHeader}
+                      {node}
+                    </Fragment>
+                  )
+                })}
+                {waitingModel && (
+                  <>
+                    {last?.kind === 'user' && turnHeader}
+                    <div className="thinking">
+                      <span className="thinking-dots" aria-hidden="true">
+                        <i />
+                        <i />
+                        <i />
+                      </span>
+                      <span>Pensando…</span>
+                    </div>
+                  </>
+                )}
+                {isCompacting && (
+                  <div className="thinking">
+                    <span className="thinking-dots" aria-hidden="true">
+                      <i />
+                      <i />
+                      <i />
+                    </span>
+                    <span>Compactando o contexto…</span>
+                  </div>
+                )}
+                {isResuming && (
+                  <div className="thinking reconnecting">
+                    <span className="thinking-dots" aria-hidden="true">
+                      <i />
+                      <i />
+                      <i />
+                    </span>
+                    <span>Conexão caiu — retomando automaticamente…</span>
+                  </div>
+                )}
+              </div>
+            )
           })()}
-          {compactingId !== null && compactingId === activeId && (
-            <div className="thinking">Compactando o contexto…</div>
-          )}
-          {resumingConv !== null && resumingConv === activeId && (
-            <div className="thinking reconnecting">Conexão caiu — retomando automaticamente…</div>
-          )}
         </div>
         )}
 
@@ -3414,6 +3601,15 @@ export default function App(): JSX.Element {
 
       {settingsOpen && settings && (
         <SettingsModal
+          user={session.user}
+          onLogout={() => {
+            void window.api.logout().then(() => {
+              conversationsOwner.current = null
+              setConversations([])
+              setActiveId(null)
+              setSession(null)
+            })
+          }}
           initialTab={settingsTab}
           settings={settings}
           mcpStatus={mcpStatus}

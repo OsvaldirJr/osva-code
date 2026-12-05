@@ -8,7 +8,7 @@ import {
   browserState,
   setBrowserBounds
 } from './browser'
-import { existsSync, mkdirSync } from 'fs'
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'fs'
 import { join } from 'path'
 import { randomUUID } from 'crypto'
 import { DEFAULT_OPENWEBUI_URL, loadSettings, saveSettings } from './config'
@@ -351,6 +351,33 @@ function registerIpc(): void {
       autoInstallSkills(folder)
     }
     return folder
+  })
+
+  ipcMain.handle('flow:exportFile', async (_event, fileName: string, content: string) => {
+    if (!mainWindow) return false
+    const result = await dialog.showSaveDialog(mainWindow, {
+      title: 'Exportar orquestração',
+      buttonLabel: 'Exportar',
+      defaultPath: fileName,
+      filters: [{ name: 'Orquestração do Osva Code', extensions: ['osvaflow'] }]
+    })
+    if (result.canceled || !result.filePath) return false
+    writeFileSync(result.filePath, content, 'utf8')
+    return true
+  })
+
+  ipcMain.handle('flow:importFile', async () => {
+    if (!mainWindow) return null
+    const result = await dialog.showOpenDialog(mainWindow, {
+      title: 'Importar orquestração',
+      buttonLabel: 'Importar',
+      properties: ['openFile'],
+      filters: [
+        { name: 'Orquestração do Osva Code', extensions: ['osvaflow', 'json'] }
+      ]
+    })
+    const file = result.canceled ? null : result.filePaths[0]
+    return file ? readFileSync(file, 'utf8') : null
   })
 
   ipcMain.handle('dialog:pickAttachment', async (_event, kind: 'image' | 'file' | 'folder') => {

@@ -17,7 +17,7 @@ import type {
 const MAX_HISTORY_CHARS = 200_000
 const nodeRequire = createRequire(import.meta.url)
 
-function loadNodePty(): typeof import('node-pty') {
+export function loadNodePty(): typeof import('node-pty') {
   return nodeRequire('node-pty') as typeof import('node-pty')
 }
 
