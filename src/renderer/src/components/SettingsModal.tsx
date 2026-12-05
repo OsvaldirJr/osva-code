@@ -1,15 +1,16 @@
 import { CANVA_MCP_PRESET, isCanvaServer } from '../../../shared/canva'
 import { useEffect, useState } from 'react'
 import type { AppSettings, McpServerConfig, McpServerStatus, ProviderConfig, TerminalToolStatus } from '../../../shared/types'
-import { Plus, Brain, Plug, MessageSquare, Search, Key, Sparkles, X, Cloud, Users, Workflow, TerminalSquare, Scale, Bot, Smartphone } from 'lucide-react'
+import { Plus, Brain, Plug, MessageSquare, Search, Key, Sparkles, X, Cloud, Users, Workflow, TerminalSquare, Scale, Bot, Smartphone, Info } from 'lucide-react'
 import { AgentTeamsPanel } from './AgentTeamsPanel'
 import { ModelFlowsPanel } from './ModelFlowsPanel'
 import { DecisionsPanel } from './DecisionsPanel'
 import { BotsSettingsPanel } from './BotsSettingsPanel'
 import { RemoteAccessPanel } from './RemoteAccessPanel'
+import { AboutPanel } from './Updates'
 import { normalizeBotsConfig } from '../../../shared/bots'
 
-export type SettingsTab = 'modelos' | 'decisoes' | 'bots' | 'mcp' | 'comportamento' | 'sync' | 'equipes' | 'fluxos' | 'terminal' | 'remoto'
+export type SettingsTab = 'modelos' | 'decisoes' | 'bots' | 'mcp' | 'comportamento' | 'sync' | 'equipes' | 'fluxos' | 'terminal' | 'remoto' | 'sobre'
 
 type Tab = SettingsTab
 
@@ -23,7 +24,8 @@ const SETTINGS_TABS: { id: Tab; label: string; Icon: typeof Brain }[] = [
   { id: 'equipes', label: 'Equipes', Icon: Users },
   { id: 'fluxos', label: 'Orquestração', Icon: Workflow },
   { id: 'terminal', label: 'Terminal', Icon: TerminalSquare },
-  { id: 'remoto', label: 'Acesso remoto', Icon: Smartphone }
+  { id: 'remoto', label: 'Acesso remoto', Icon: Smartphone },
+  { id: 'sobre', label: 'Sobre', Icon: Info }
 ]
 
 const GEMINI_BASE_URL = 'https://generativelanguage.googleapis.com/v1beta/openai/'
@@ -518,6 +520,8 @@ export function SettingsModal({
           )}
 
           {tab === 'remoto' && <RemoteAccessPanel />}
+
+          {tab === 'sobre' && <AboutPanel />}
 
           {tab === 'terminal' && (
             <div className="card">

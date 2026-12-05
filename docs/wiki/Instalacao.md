@@ -54,6 +54,25 @@ chmod +x OsvaCode-*.AppImage
 
 Se aparecer um erro sobre FUSE, instale o pacote `libfuse2` (Ubuntu/Debian: `sudo apt install libfuse2`).
 
+No Debian/Ubuntu também dá para usar o pacote `.deb`:
+
+```bash
+sudo apt install ./OsvaCode-*.deb
+```
+
+## Atualizações automáticas
+
+O OsvaCode procura versões novas no GitHub Releases ao abrir e a cada 4 horas (só versões
+estáveis: rascunhos e pré-releases ficam de fora). Quando encontra, baixa em segundo plano e
+mostra o progresso num aviso no canto da janela. Ao terminar, clique em **Reiniciar e atualizar
+agora**, ou deixe para depois: a atualização é aplicada quando você fechar o app.
+
+Para verificar na hora, abra **Configurações → Sobre → Verificar atualizações**.
+
+- **macOS**: o app precisa estar na pasta **Aplicativos** (não rodando de dentro do `.dmg`).
+- **Linux `.deb`**: a instalação pede a senha de administrador.
+- Configurações, conversas e a pasta `~/.osvacode` ficam fora do app e são mantidas.
+
 ## A partir do código
 
 ```bash

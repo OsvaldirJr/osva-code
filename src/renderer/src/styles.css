@@ -7935,3 +7935,230 @@ body.docs-resizing .split-divider::after {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+
+/* ---------- Atualização automática ---------- */
+
+.update-toast {
+  position: fixed;
+  right: 20px;
+  /* acima do rodapé e do toast de automações (que fica a 20px) */
+  bottom: 160px;
+  z-index: 61;
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  width: 360px;
+  max-width: calc(100vw - 40px);
+  padding: 12px 10px 12px 14px;
+  border-radius: 10px;
+  background: #1c1f28;
+  border: 1px solid var(--border-strong);
+  border-left: 3px solid var(--accent);
+  box-shadow: var(--shadow);
+  color: var(--text);
+  font-size: 13px;
+  line-height: 1.45;
+  animation: auto-toast-in 0.18s ease-out;
+}
+
+.update-toast.ok {
+  border-left-color: var(--ok);
+}
+
+.update-toast.err {
+  border-left-color: var(--err);
+}
+
+.update-toast-icon {
+  flex-shrink: 0;
+  margin-top: 1px;
+  color: var(--accent);
+  display: flex;
+}
+
+.update-toast.ok .update-toast-icon {
+  color: var(--ok);
+}
+
+.update-toast.err .update-toast-icon {
+  color: var(--err);
+}
+
+.update-toast-content {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.update-toast-content strong {
+  font-weight: 600;
+}
+
+.update-toast-meta {
+  color: var(--text-dim);
+  font-size: 12px;
+}
+
+.update-toast-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 2px;
+}
+
+.update-toast-close {
+  flex-shrink: 0;
+  background: none;
+  border: none;
+  padding: 2px;
+  color: var(--text-dim);
+  display: flex;
+}
+
+.update-toast-close:hover {
+  color: var(--text);
+}
+
+.update-toast-actions button,
+.about-card button:not(.update-notes-toggle) {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  border-radius: 8px;
+  padding: 6px 11px;
+  font-size: 12.5px;
+  font-weight: 550;
+}
+
+.update-toast-actions button.primary,
+.about-card button.primary {
+  background: linear-gradient(180deg, #8d9dff 0%, var(--accent-deep) 100%);
+  color: #fff;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  align-self: flex-start;
+}
+
+.update-toast-actions button.primary:hover,
+.about-card button.primary:hover {
+  filter: brightness(1.07);
+}
+
+.about-card button:not(.primary):not(.update-notes-toggle) {
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px solid var(--border-strong);
+  color: var(--text);
+}
+
+.about-card button:not(.primary):not(.update-notes-toggle):hover:not(:disabled) {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.about-card button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.update-progress {
+  height: 6px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.08);
+  overflow: hidden;
+}
+
+.update-progress > span {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: linear-gradient(90deg, var(--accent-deep), var(--accent));
+  transition: width 0.25s ease;
+}
+
+.update-notes-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  background: none;
+  border: none;
+  padding: 0;
+  color: var(--accent);
+  font-size: 12px;
+}
+
+/* com a aba Sobre aberta o aviso do canto seria repetido */
+body:has(.about-card) .update-toast {
+  display: none;
+}
+
+.update-notes-body {
+  margin-top: 6px;
+  max-height: 180px;
+  overflow: auto;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px solid var(--border);
+  font-size: 12.5px;
+  color: var(--text-dim);
+}
+
+.update-notes-body h1,
+.update-notes-body h2,
+.update-notes-body h3 {
+  font-size: 13px;
+  color: var(--text);
+  margin: 6px 0 4px;
+}
+
+.update-notes-body ul {
+  padding-left: 18px;
+}
+
+.update-notes-body a {
+  color: var(--accent);
+}
+
+.about-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.about-head h3 {
+  font-size: 15px;
+}
+
+.update-status-line {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  font-size: 13px;
+}
+
+.update-status-line.ok svg {
+  color: var(--ok);
+}
+
+.update-status-line.err {
+  color: var(--err);
+}
+
+.update-status-time {
+  color: var(--text-dim);
+  font-size: 12px;
+}
+
+.update-status-block {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.update-toast .spin,
+.about-card .spin {
+  animation: usage-spin 0.9s linear infinite;
+}
