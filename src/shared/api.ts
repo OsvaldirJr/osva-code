@@ -58,6 +58,8 @@ import type { UpdateStatus } from './updates'
 /** API exposta pelo preload em window.api. */
 export interface OsvaCodeApi {
   getSettings: () => Promise<AppSettings>
+  /** Tamanho de toda a interface (1 = 100%). */
+  setZoomFactor: (factor: number) => void
   saveSettings: (settings: AppSettings) => Promise<McpServerStatus[]>
   getMcpStatus: () => Promise<McpServerStatus[]>
   listModels: (providerId: string) => Promise<string[]>

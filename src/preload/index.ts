@@ -1,4 +1,4 @@
-import { contextBridge, ipcRenderer } from 'electron'
+import { contextBridge, ipcRenderer, webFrame } from 'electron'
 import type {
   AutomationHookEvent,
   BrowserState,
@@ -13,6 +13,7 @@ import type { UpdateStatus } from '../shared/updates'
 
 const api: OsvaCodeApi = {
   getSettings: () => ipcRenderer.invoke('settings:get'),
+  setZoomFactor: (factor) => webFrame.setZoomFactor(factor),
   saveSettings: (settings) => ipcRenderer.invoke('settings:save', settings),
   getMcpStatus: () => ipcRenderer.invoke('mcp:status'),
   listModels: (providerId) => ipcRenderer.invoke('models:list', providerId),
