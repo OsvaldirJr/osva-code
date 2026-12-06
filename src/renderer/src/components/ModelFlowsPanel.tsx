@@ -1,9 +1,10 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { Dispatch, PointerEvent as ReactPointerEvent, SetStateAction } from 'react'
-import { Copy, Plus, Split, Trash2, Users, Workflow, X } from 'lucide-react'
+import { Copy, FileDown, FileUp, Maximize2, Minimize2, Plus, Split, Trash2, Users, Workflow, X } from 'lucide-react'
 import type { AppSettings, CliAgentId, CliAuthStatus, CliSubagent, DecisionProviderConfig, FlowEdge, FlowNode, FlowWorker, ModelFlow, ProviderConfig } from '../../../shared/types'
 import { CLI_AGENT_LABEL, CLI_AGENT_MODELS, cliAgentLabel, cliChoiceValue, parseCliChoice } from '../../../shared/types'
 import { decisionProblem } from '../../../shared/flowChecks'
+import { exportFlowFile, flowFileName, importFlowFile } from '../../../shared/flowShare'
 
 /** Executores que não são modelos cadastrados: os CLIs de agente, com os modelos que cada um aceita. */
 const CLI_CHOICES: { value: string; label: string }[] = (Object.keys(CLI_AGENT_LABEL) as CliAgentId[]).flatMap((agent) => [
@@ -162,10 +163,25 @@ function flowIssues(
 
 export function ModelFlowsPanel({
   draft,
-  setDraft
+  setDraft,
+  expanded = false,
+  onToggleExpanded,
+  draftNote,
+  onDiscardDraft,
+  onDismissDraftNote,
+  unsaved = false
 }: {
   draft: AppSettings
   setDraft: Dispatch<SetStateAction<AppSettings>>
+  /** Tela ampliada: o editor ocupa a janela inteira. */
+  expanded?: boolean
+  onToggleExpanded?: () => void
+  /** Aviso de rascunho restaurado. */
+  draftNote?: string | null
+  onDiscardDraft?: () => void
+  onDismissDraftNote?: () => void
+  /** Há alterações nas orquestrações ainda não salvas. */
+  unsaved?: boolean
 }): JSX.Element {
   const flows = draft.flows ?? []
   const providers = draft.providers
@@ -180,6 +196,7 @@ export function ModelFlowsPanel({
   const [cursor, setCursor] = useState<Point | null>(null)
   const [linkingFrom, setLinkingFrom] = useState<string | null>(null)
   const [linkNote, setLinkNote] = useState('')
+  const [shareNote, setShareNote] = useState<{ text: string; warn: boolean } | null>(null)
   const [subagents, setSubagents] = useState<CliSubagent[]>([])
   const [cliStatus, setCliStatus] = useState<CliStatusMap>({})
   const worldRef = useRef<HTMLDivElement>(null)
@@ -305,6 +322,44 @@ export function ModelFlowsPanel({
     }
     setDraft((current) => ({ ...current, flows: [...(current.flows ?? []), next] }))
     setOpenId(next.id)
+  }
+
+  const exportFlow = async (source: ModelFlow): Promise<void> => {
+    try {
+      const file = exportFlowFile(source, providers, decisionApis)
+      const saved = await window.api.exportFlowFile(flowFileName(source), JSON.stringify(file, null, 2))
+      if (saved) {
+        setShareNote({
+          text: `“${source.name.trim() || 'Orquestração'}” exportada. Quem receber usa “Importar” nesta tela. Chaves de API não vão no arquivo.`,
+          warn: false
+        })
+      }
+    } catch (err) {
+      setShareNote({ text: `Não consegui exportar: ${err instanceof Error ? err.message : String(err)}`, warn: true })
+    }
+  }
+
+  const importFlow = async (): Promise<void> => {
+    try {
+      const raw = await window.api.importFlowFile()
+      if (raw === null) return
+      const { flow: next, missing } = importFlowFile(raw, providers, decisionApis, () => crypto.randomUUID())
+      setDraft((current) => ({ ...current, flows: [...(current.flows ?? []), next] }))
+      setOpenId(next.id)
+      setShareNote(
+        missing.length === 0
+          ? { text: `“${next.name}” importada. Salve as configurações para mantê-la.`, warn: false }
+          : {
+              text:
+                `“${next.name}” importada, mas não achei aqui: ` +
+                missing.map((item) => `${item.name} (${item.model})`).join(', ') +
+                '. Escolha quem executa os blocos marcados e salve as configurações.',
+              warn: true
+            }
+      )
+    } catch (err) {
+      setShareNote({ text: err instanceof Error ? err.message : String(err), warn: true })
+    }
   }
 
   const removeFlow = (id: string): void => {
@@ -458,15 +513,34 @@ export function ModelFlowsPanel({
   const issues = flow ? flowIssues(flow, providers, cliStatus, decisionApis) : []
 
   return (
-    <div className="flow-editor">
+    <div className={`flow-editor ${expanded ? 'expanded' : ''}`}>
       <aside className="flow-list">
         <p className="flow-list-title">Orquestrações</p>
+        {draftNote && (
+          <div className="flow-draft-note">
+            <p>{draftNote}</p>
+            <div>
+              {onDiscardDraft && (
+                <button type="button" className="ghost" onClick={onDiscardDraft}>
+                  Descartar rascunho
+                </button>
+              )}
+              <button type="button" className="ghost" onClick={onDismissDraftNote}>
+                Ok
+              </button>
+            </div>
+          </div>
+        )}
+        {unsaved && !draftNote && <p className="flow-unsaved">Rascunho guardado · falta salvar</p>}
         {flows.map((item) => (
           <div key={item.id} className={`flow-list-item ${flow?.id === item.id ? 'active' : ''}`}>
             <button type="button" onClick={() => setOpenId(item.id)}>
               <Workflow size={14} />
               <span>{item.name.trim() || 'Orquestração sem nome'}</span>
               {draft.activeFlowId === item.id && <em>ativo</em>}
+            </button>
+            <button type="button" className="ghost icon" title="Exportar para compartilhar" onClick={() => void exportFlow(item)}>
+              <FileDown size={14} />
             </button>
             <button type="button" className="ghost icon" title="Duplicar orquestração" onClick={() => duplicateFlow(item)}>
               <Copy size={14} />
@@ -479,6 +553,14 @@ export function ModelFlowsPanel({
         <button type="button" className="add" onClick={() => addFlow()}>
           <Plus size={15} /> Nova orquestração
         </button>
+        <button type="button" className="add ghost" onClick={() => void importFlow()}>
+          <FileUp size={15} /> Importar
+        </button>
+        {shareNote && (
+          <p className={`help ${shareNote.warn ? 'warn' : ''}`}>
+            {shareNote.text}
+          </p>
+        )}
       </aside>
 
       {!flow ? (
@@ -491,6 +573,9 @@ export function ModelFlowsPanel({
           </p>
           <button type="button" className="add" onClick={() => addFlow()}>
             <Plus size={15} /> Nova orquestração
+          </button>
+          <button type="button" className="add ghost" onClick={() => void importFlow()}>
+            <FileUp size={15} /> Importar orquestração
           </button>
           {providers.length === 0 && <p className="help warn">Cadastre um modelo na aba Modelos antes.</p>}
         </div>
@@ -525,6 +610,16 @@ export function ModelFlowsPanel({
             >
               {draft.activeFlowId === flow.id ? 'Orquestração ativa' : 'Usar esta orquestração'}
             </button>
+            {onToggleExpanded && (
+              <button
+                type="button"
+                className="ghost icon"
+                title={expanded ? 'Voltar ao tamanho normal (Esc)' : 'Ampliar a área de criação'}
+                onClick={onToggleExpanded}
+              >
+                {expanded ? <Minimize2 size={15} /> : <Maximize2 size={15} />}
+              </button>
+            )}
           </div>
           <p className="flow-help">
             Arraste da bolinha da direita até outro bloco. Numa decisão, escreva a condição em cima do fio

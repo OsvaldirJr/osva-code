@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { ChevronRight } from 'lucide-react'
+import { CheckCircle2, ChevronRight, Loader2, XCircle } from 'lucide-react'
 import type { UiMessage } from '../App'
 
 type AgentMessage = Extract<UiMessage, { kind: 'agent' }>
@@ -13,12 +13,22 @@ export function AgentCard({ message }: { message: AgentMessage }): JSX.Element {
   return (
     <div className={`agent-card ${message.status}`}>
       <button
+        type="button"
         className="tool-card-header"
         onClick={() => setOpen((value) => !value)}
         aria-expanded={open}
         title={open ? 'Recolher a etapa' : 'Ver o que esta etapa entregou'}
       >
         <ChevronRight size={14} className={`caret ${open ? 'open' : ''}`} />
+        <span className={`tool-icon ${message.status}`}>
+          {message.status === 'running' ? (
+            <Loader2 size={14} className="spin" />
+          ) : message.status === 'ok' ? (
+            <CheckCircle2 size={14} />
+          ) : (
+            <XCircle size={14} />
+          )}
+        </span>
         <span className="agent-index">
           {message.index}/{message.total}
         </span>

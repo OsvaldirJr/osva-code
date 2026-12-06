@@ -166,11 +166,11 @@ export function sampleFrame(kind: DesignKind): DesignFrame {
     return {
       name: 'Slide',
       ...size,
-      background: '#161a24',
+      background: '#13192c',
       elements: [
-        { type: 'round', x: 22, y: 28, w: 46, h: 8, fill: '#8b9cff', stroke: 'transparent', radius: 8, text: '', size: 12, weight: 600, align: 'left', opacity: 1 },
-        { type: 'text', x: 22, y: 52, w: 260, h: 40, fill: '#f4f6fb', stroke: 'transparent', radius: 0, text: 'Título do slide', size: 28, weight: 700, align: 'left', opacity: 1 },
-        { type: 'text', x: 22, y: 100, w: 240, h: 40, fill: '#9aa3b8', stroke: 'transparent', radius: 0, text: 'Uma ideia por quadro.', size: 16, weight: 500, align: 'left', opacity: 1 }
+        { type: 'round', x: 22, y: 28, w: 46, h: 8, fill: '#3dd68c', stroke: 'transparent', radius: 8, text: '', size: 12, weight: 600, align: 'left', opacity: 1 },
+        { type: 'text', x: 22, y: 52, w: 260, h: 40, fill: '#eef1f6', stroke: 'transparent', radius: 0, text: 'Título do slide', size: 28, weight: 700, align: 'left', opacity: 1 },
+        { type: 'text', x: 22, y: 100, w: 240, h: 40, fill: '#8e9ab8', stroke: 'transparent', radius: 0, text: 'Uma ideia por quadro.', size: 16, weight: 500, align: 'left', opacity: 1 }
       ]
     }
   }
@@ -179,12 +179,12 @@ export function sampleFrame(kind: DesignKind): DesignFrame {
       name: 'Tela',
       width: size.width,
       height: size.height,
-      background: '#12151d',
+      background: '#0f1424',
       elements: [
-        { type: 'round', x: 16, y: 28, w: 148, h: 64, fill: '#8b9cff', stroke: 'transparent', radius: 16, text: '', size: 12, weight: 600, align: 'left', opacity: 1 },
-        { type: 'round', x: 16, y: 108, w: 148, h: 36, fill: '#1d2330', stroke: 'transparent', radius: 12, text: '', size: 12, weight: 600, align: 'left', opacity: 1 },
-        { type: 'round', x: 16, y: 152, w: 148, h: 36, fill: '#1d2330', stroke: 'transparent', radius: 12, text: '', size: 12, weight: 600, align: 'left', opacity: 1 },
-        { type: 'round', x: 16, y: 196, w: 148, h: 36, fill: '#1d2330', stroke: 'transparent', radius: 12, text: '', size: 12, weight: 600, align: 'left', opacity: 1 }
+        { type: 'round', x: 16, y: 28, w: 148, h: 64, fill: '#5d6ef2', stroke: 'transparent', radius: 16, text: '', size: 12, weight: 600, align: 'left', opacity: 1 },
+        { type: 'round', x: 16, y: 108, w: 148, h: 36, fill: '#171d32', stroke: 'transparent', radius: 12, text: '', size: 12, weight: 600, align: 'left', opacity: 1 },
+        { type: 'round', x: 16, y: 152, w: 148, h: 36, fill: '#171d32', stroke: 'transparent', radius: 12, text: '', size: 12, weight: 600, align: 'left', opacity: 1 },
+        { type: 'round', x: 16, y: 196, w: 148, h: 36, fill: '#3dd68c', stroke: 'transparent', radius: 12, text: '', size: 12, weight: 600, align: 'left', opacity: 1 }
       ]
     }
   }
@@ -192,15 +192,15 @@ export function sampleFrame(kind: DesignKind): DesignFrame {
     return {
       name: 'Código',
       ...size,
-      background: '#10141c',
+      background: '#0c101d',
       elements: [
-        { type: 'round', x: 16, y: 16, w: 288, h: 148, fill: '#1a2030', stroke: 'transparent', radius: 14, text: '', size: 12, weight: 600, align: 'left', opacity: 1 },
+        { type: 'round', x: 16, y: 16, w: 288, h: 148, fill: '#151b2e', stroke: 'transparent', radius: 14, text: '', size: 12, weight: 600, align: 'left', opacity: 1 },
         { type: 'ellipse', x: 30, y: 28, w: 10, h: 10, fill: '#f07178', stroke: 'transparent', radius: 0, text: '', size: 12, weight: 600, align: 'left', opacity: 1 },
         { type: 'ellipse', x: 46, y: 28, w: 10, h: 10, fill: '#e8b84a', stroke: 'transparent', radius: 0, text: '', size: 12, weight: 600, align: 'left', opacity: 1 },
         { type: 'ellipse', x: 62, y: 28, w: 10, h: 10, fill: '#3dd68c', stroke: 'transparent', radius: 0, text: '', size: 12, weight: 600, align: 'left', opacity: 1 },
-        { type: 'round', x: 30, y: 56, w: 180, h: 8, fill: '#8b9cff', stroke: 'transparent', radius: 6, text: '', size: 12, weight: 600, align: 'left', opacity: 1 },
-        { type: 'round', x: 30, y: 74, w: 140, h: 8, fill: '#3a445c', stroke: 'transparent', radius: 6, text: '', size: 12, weight: 600, align: 'left', opacity: 1 },
-        { type: 'round', x: 30, y: 92, w: 210, h: 8, fill: '#3a445c', stroke: 'transparent', radius: 6, text: '', size: 12, weight: 600, align: 'left', opacity: 1 }
+        { type: 'round', x: 30, y: 56, w: 180, h: 8, fill: '#a4b3ff', stroke: 'transparent', radius: 6, text: '', size: 12, weight: 600, align: 'left', opacity: 1 },
+        { type: 'round', x: 30, y: 74, w: 140, h: 8, fill: '#3dd68c', stroke: 'transparent', radius: 6, text: '', size: 12, weight: 600, align: 'left', opacity: 1 },
+        { type: 'round', x: 30, y: 92, w: 210, h: 8, fill: '#333f63', stroke: 'transparent', radius: 6, text: '', size: 12, weight: 600, align: 'left', opacity: 1 }
       ]
     }
   }
@@ -208,14 +208,14 @@ export function sampleFrame(kind: DesignKind): DesignFrame {
     return {
       name: 'Sistema',
       ...size,
-      background: '#141820',
+      background: '#111626',
       elements: [
-        { type: 'round', x: 18, y: 24, w: 42, h: 42, fill: '#8b9cff', stroke: 'transparent', radius: 12, text: '', size: 12, weight: 600, align: 'left', opacity: 1 },
-        { type: 'round', x: 68, y: 24, w: 42, h: 42, fill: '#3dd68c', stroke: 'transparent', radius: 12, text: '', size: 12, weight: 600, align: 'left', opacity: 1 },
-        { type: 'round', x: 118, y: 24, w: 42, h: 42, fill: '#e8b84a', stroke: 'transparent', radius: 12, text: '', size: 12, weight: 600, align: 'left', opacity: 1 },
-        { type: 'round', x: 168, y: 24, w: 42, h: 42, fill: '#f07178', stroke: 'transparent', radius: 12, text: '', size: 12, weight: 600, align: 'left', opacity: 1 },
-        { type: 'text', x: 18, y: 86, w: 280, h: 36, fill: '#f4f6fb', stroke: 'transparent', radius: 0, text: 'Aa Sistema', size: 28, weight: 700, align: 'left', opacity: 1 },
-        { type: 'round', x: 18, y: 132, w: 120, h: 28, fill: '#8b9cff', stroke: 'transparent', radius: 14, text: '', size: 12, weight: 600, align: 'left', opacity: 1 }
+        { type: 'round', x: 18, y: 24, w: 42, h: 42, fill: '#a4b3ff', stroke: 'transparent', radius: 12, text: '', size: 12, weight: 600, align: 'left', opacity: 1 },
+        { type: 'round', x: 68, y: 24, w: 42, h: 42, fill: '#5d6ef2', stroke: 'transparent', radius: 12, text: '', size: 12, weight: 600, align: 'left', opacity: 1 },
+        { type: 'round', x: 118, y: 24, w: 42, h: 42, fill: '#3dd68c', stroke: 'transparent', radius: 12, text: '', size: 12, weight: 600, align: 'left', opacity: 1 },
+        { type: 'round', x: 168, y: 24, w: 42, h: 42, fill: '#7cfabd', stroke: 'transparent', radius: 12, text: '', size: 12, weight: 600, align: 'left', opacity: 1 },
+        { type: 'text', x: 18, y: 86, w: 280, h: 36, fill: '#eef1f6', stroke: 'transparent', radius: 0, text: 'Aa Sistema', size: 28, weight: 700, align: 'left', opacity: 1 },
+        { type: 'round', x: 18, y: 132, w: 120, h: 28, fill: '#5d6ef2', stroke: 'transparent', radius: 14, text: '', size: 12, weight: 600, align: 'left', opacity: 1 }
       ]
     }
   }
@@ -223,7 +223,7 @@ export function sampleFrame(kind: DesignKind): DesignFrame {
     name: 'Motion',
     width: DESIGN_SIZE.motion.width > 0 ? 320 : 320,
     height: 180,
-    background: '#121018',
+    background: '#0d1221',
     elements: [
       {
         type: 'ellipse',
@@ -231,7 +231,7 @@ export function sampleFrame(kind: DesignKind): DesignFrame {
         y: 50,
         w: 80,
         h: 80,
-        fill: '#8b9cff',
+        fill: '#5d6ef2',
         stroke: 'transparent',
         radius: 0,
         text: '',
@@ -247,7 +247,7 @@ export function sampleFrame(kind: DesignKind): DesignFrame {
         y: 70,
         w: 48,
         h: 48,
-        fill: '#e8b84a',
+        fill: '#a4b3ff',
         stroke: 'transparent',
         radius: 0,
         text: '',

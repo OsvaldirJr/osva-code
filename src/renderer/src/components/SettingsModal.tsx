@@ -1,8 +1,8 @@
 import { CANVA_MCP_PRESET, isCanvaServer } from '../../../shared/canva'
-import { useEffect, useState } from 'react'
-import type { AppSettings, McpServerConfig, McpServerStatus, PermissionMode, ProviderConfig, TerminalToolStatus } from '../../../shared/types'
+import { useEffect, useRef, useState } from 'react'
+import type { AppSettings, AuthUser, McpServerConfig, McpServerStatus, PermissionMode, ProviderConfig, TerminalToolStatus } from '../../../shared/types'
 import { PERMISSION_MODES, PERMISSION_MODE_HINT, PERMISSION_MODE_LABEL } from '../../../shared/types'
-import { Plus, Brain, Plug, MessageSquare, Search, Key, Sparkles, X, Cloud, Users, Workflow, TerminalSquare, Scale, Bot, Smartphone, Info } from 'lucide-react'
+import { Plus, Brain, Plug, MessageSquare, Search, Key, Sparkles, X, Cloud, Users, Workflow, TerminalSquare, Scale, Bot, LogOut, Smartphone, Info } from 'lucide-react'
 import { AgentTeamsPanel } from './AgentTeamsPanel'
 import { ModelFlowsPanel } from './ModelFlowsPanel'
 import { DecisionsPanel } from './DecisionsPanel'
@@ -10,6 +10,37 @@ import { BotsSettingsPanel } from './BotsSettingsPanel'
 import { RemoteAccessPanel } from './RemoteAccessPanel'
 import { AboutPanel } from './Updates'
 import { normalizeBotsConfig } from '../../../shared/bots'
+import type { ModelFlow } from '../../../shared/types'
+
+/** Rascunho das orquestrações: sobrevive a fechar a tela (e o app) sem salvar. */
+const FLOW_DRAFT_KEY = 'osva-code:flow-draft'
+
+interface FlowDraft {
+  flows: ModelFlow[]
+  activeFlowId: string | null
+  savedAt: string
+}
+
+const flowsKey = (flows: ModelFlow[] | undefined, activeFlowId: string | null | undefined): string =>
+  JSON.stringify({ flows: flows ?? [], activeFlowId: activeFlowId ?? null })
+
+function readFlowDraft(): FlowDraft | null {
+  try {
+    const raw = localStorage.getItem(FLOW_DRAFT_KEY)
+    const data = raw ? (JSON.parse(raw) as FlowDraft) : null
+    return data && Array.isArray(data.flows) ? data : null
+  } catch {
+    return null
+  }
+}
+
+const clearFlowDraft = (): void => {
+  try {
+    localStorage.removeItem(FLOW_DRAFT_KEY)
+  } catch {
+    // sem localStorage: nada a limpar
+  }
+}
 
 export type SettingsTab = 'modelos' | 'decisoes' | 'bots' | 'mcp' | 'comportamento' | 'sync' | 'equipes' | 'fluxos' | 'terminal' | 'remoto' | 'sobre'
 
@@ -31,23 +62,44 @@ const SETTINGS_TABS: { id: Tab; label: string; Icon: typeof Brain }[] = [
 
 const GEMINI_BASE_URL = 'https://generativelanguage.googleapis.com/v1beta/openai/'
 
+function initials(name: string): string {
+  const parts = name.trim().split(/\s+/)
+  const first = parts[0]?.[0] ?? '?'
+  const last = parts.length > 1 ? parts[parts.length - 1][0] : ''
+  return (first + last).toUpperCase()
+}
+
 export function SettingsModal({
+  user,
+  onLogout,
   settings,
   mcpStatus,
   onClose,
   onSave,
   initialTab = 'modelos'
 }: {
+  user: AuthUser
+  onLogout: () => void
   initialTab?: SettingsTab
   settings: AppSettings
   mcpStatus: McpServerStatus[]
   onClose: () => void
   onSave: (settings: AppSettings) => Promise<void>
 }): JSX.Element {
+  // rascunho de uma edição anterior que não foi salva
+  const [restored] = useState<FlowDraft | null>(() => {
+    const saved = readFlowDraft()
+    if (!saved) return null
+    if (flowsKey(saved.flows, saved.activeFlowId) === flowsKey(settings.flows, settings.activeFlowId)) {
+      clearFlowDraft()
+      return null
+    }
+    return saved
+  })
   const [draft, setDraft] = useState<AppSettings>(() => ({
     ...structuredClone(settings),
-    flows: settings.flows ?? [],
-    activeFlowId: settings.activeFlowId ?? null,
+    flows: restored?.flows ?? settings.flows ?? [],
+    activeFlowId: restored ? restored.activeFlowId : (settings.activeFlowId ?? null),
     plugins: {
       serverUrl: settings.plugins?.serverUrl ?? '',
       installed: settings.plugins?.installed ?? []
@@ -67,6 +119,82 @@ export function SettingsModal({
   const [saving, setSaving] = useState(false)
   const [modelSuggestions, setModelSuggestions] = useState<Record<string, string[]>>({})
   const [terminalTools, setTerminalTools] = useState<TerminalToolStatus | null>(null)
+  const [flowExpanded, setFlowExpanded] = useState(false)
+  const [confirmClose, setConfirmClose] = useState(false)
+  const [draftNote, setDraftNote] = useState<string | null>(() =>
+    restored
+      ? `Restaurei o rascunho das orquestrações de ${new Date(restored.savedAt).toLocaleString('pt-BR')}, que não tinha sido salvo.`
+      : null
+  )
+
+  const savedFlowsKey = flowsKey(settings.flows, settings.activeFlowId)
+  const flowsDirty = flowsKey(draft.flows, draft.activeFlowId) !== savedFlowsKey
+  const dirtyRef = useRef(flowsDirty)
+  dirtyRef.current = flowsDirty
+  const draftRef = useRef(draft)
+  draftRef.current = draft
+
+  // guarda o rascunho a cada mudança nas orquestrações (com um respiro, para não gravar a cada tecla)
+  useEffect(() => {
+    if (!flowsDirty) {
+      clearFlowDraft()
+      return
+    }
+    const timer = window.setTimeout(() => {
+      try {
+        const data: FlowDraft = { flows: draft.flows ?? [], activeFlowId: draft.activeFlowId ?? null, savedAt: new Date().toISOString() }
+        localStorage.setItem(FLOW_DRAFT_KEY, JSON.stringify(data))
+      } catch {
+        // sem espaço: segue sem rascunho
+      }
+    }, 400)
+    return () => window.clearTimeout(timer)
+  }, [draft.flows, draft.activeFlowId, flowsDirty])
+
+  // grava na hora ao sair (fechar o app no meio do respiro acima)
+  useEffect(() => {
+    const flush = (): void => {
+      if (!dirtyRef.current) return
+      try {
+        const current = draftRef.current
+        localStorage.setItem(
+          FLOW_DRAFT_KEY,
+          JSON.stringify({ flows: current.flows ?? [], activeFlowId: current.activeFlowId ?? null, savedAt: new Date().toISOString() })
+        )
+      } catch {
+        // sem espaço: segue sem rascunho
+      }
+    }
+    window.addEventListener('beforeunload', flush)
+    return () => window.removeEventListener('beforeunload', flush)
+  }, [])
+  /** Fechar a tela: com orquestração não salva, pergunta antes. */
+  const requestClose = (): void => {
+    if (flowsDirty) {
+      setConfirmClose(true)
+      return
+    }
+    onClose()
+  }
+
+  const discardDraft = (): void => {
+    clearFlowDraft()
+    setDraft((d) => ({ ...d, flows: structuredClone(settings.flows ?? []), activeFlowId: settings.activeFlowId ?? null }))
+    setDraftNote(null)
+  }
+
+  // Esc: sai da tela ampliada; senão, pede para fechar
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent): void => {
+      if (event.key !== 'Escape') return
+      if (confirmClose) setConfirmClose(false)
+      else if (flowExpanded) setFlowExpanded(false)
+      else return
+      event.stopPropagation()
+    }
+    window.addEventListener('keydown', onKey, true)
+    return () => window.removeEventListener('keydown', onKey, true)
+  }, [confirmClose, flowExpanded])
 
   useEffect(() => {
     if (tab !== 'terminal') return
@@ -159,6 +287,7 @@ export function SettingsModal({
     setSaving(true)
     try {
       await onSave(draft)
+      clearFlowDraft()
       onClose()
     } finally {
       setSaving(false)
@@ -166,29 +295,56 @@ export function SettingsModal({
   }
 
   return (
-    <div className="modal-backdrop" onClick={onClose}>
-      <div className={`modal settings-modal ${tab === 'fluxos' ? 'modal-wide' : ''}`} onClick={(e) => e.stopPropagation()}>
+    <div className="modal-backdrop" onClick={requestClose}>
+      <div
+        className={`modal settings-modal ${tab === 'fluxos' ? 'modal-wide' : ''} ${tab === 'fluxos' && flowExpanded ? 'modal-full' : ''}`}
+        onClick={(e) => e.stopPropagation()}
+      >
         <div className="modal-header">
           <h2>Configurações</h2>
-          <button className="ghost" onClick={onClose} style={{ display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+          <button className="ghost" onClick={requestClose} style={{ display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
             <X size={18} />
           </button>
         </div>
 
         <div className="settings-layout">
-        <nav className="tabs settings-tabs" role="tablist" aria-orientation="vertical">
-          {SETTINGS_TABS.map(({ id, label, Icon }) => (
-            <button
-              key={id}
-              role="tab"
-              aria-selected={tab === id}
-              className={tab === id ? 'active' : ''}
-              onClick={() => setTab(id)}
-            >
-              <Icon size={14} /> {label}
-            </button>
-          ))}
-        </nav>
+          <aside className="settings-sidebar">
+            <nav className="tabs settings-tabs" role="tablist" aria-orientation="vertical">
+              {SETTINGS_TABS.map(({ id, label, Icon }) => (
+                <button
+                  key={id}
+                  role="tab"
+                  aria-selected={tab === id}
+                  className={tab === id ? 'active' : ''}
+                  onClick={() => setTab(id)}
+                >
+                  <Icon size={14} /> {label}
+                </button>
+              ))}
+            </nav>
+
+            <div className="settings-user">
+              <span className="avatar">{initials(draft.userName || user.name)}</span>
+              <span className="user-name" title={user.email || draft.userName || user.name}>
+                <span className="user-name-text">{draft.userName || user.name}</span>
+                <span className="user-mode">
+                  {user.role === 'local' ? 'modo local' : user.email || 'conta conectada'}
+                </span>
+              </span>
+              <button
+                type="button"
+                className="ghost icon"
+                title="Sair da conta"
+                onClick={() => {
+                  onClose()
+                  onLogout()
+                }}
+                style={{ display: 'flex', alignItems: 'center', justifyContent: 'center' }}
+              >
+                <LogOut size={16} />
+              </button>
+            </div>
+          </aside>
 
         <div className={`modal-body ${tab === 'fluxos' ? 'modal-body-flow' : ''}`}>
           {tab === 'modelos' && (
@@ -445,7 +601,7 @@ export function SettingsModal({
             <>
               <div className="card">
                 <label>
-                  Seu nome (exibido no menu lateral)
+                  Seu nome (exibido no perfil)
                   <input
                     value={draft.userName}
                     onChange={(e) => setDraft((d) => ({ ...d, userName: e.target.value }))}
@@ -485,7 +641,18 @@ export function SettingsModal({
           )}
 
           {tab === 'equipes' && <AgentTeamsPanel draft={draft} setDraft={setDraft} />}
-          {tab === 'fluxos' && <ModelFlowsPanel draft={draft} setDraft={setDraft} />}
+          {tab === 'fluxos' && (
+            <ModelFlowsPanel
+              draft={draft}
+              setDraft={setDraft}
+              expanded={flowExpanded}
+              onToggleExpanded={() => setFlowExpanded((value) => !value)}
+              draftNote={draftNote}
+              onDiscardDraft={restored ? discardDraft : undefined}
+              onDismissDraftNote={() => setDraftNote(null)}
+              unsaved={flowsDirty}
+            />
+          )}
 
           {tab === 'sync' && (
             <>
@@ -621,13 +788,36 @@ export function SettingsModal({
         </div>
 
         <div className="modal-footer">
-          <button className="ghost" onClick={onClose}>
+          <button className="ghost" onClick={requestClose}>
             Cancelar
           </button>
           <button className="send" onClick={() => void save()} disabled={saving}>
             {saving ? 'Salvando…' : 'Salvar'}
           </button>
         </div>
+
+        {confirmClose && (
+          <div className="confirm-overlay" onClick={() => setConfirmClose(false)}>
+            <div className="confirm-box" role="alertdialog" aria-modal="true" onClick={(e) => e.stopPropagation()}>
+              <h3>Sair sem salvar?</h3>
+              <p>
+                Há alterações nas orquestrações que ainda não foram salvas. Se sair agora, elas ficam guardadas como
+                rascunho e voltam quando você abrir esta tela de novo.
+              </p>
+              <div className="confirm-actions">
+                <button className="ghost" onClick={() => setConfirmClose(false)} autoFocus>
+                  Continuar editando
+                </button>
+                <button className="ghost" onClick={() => { setConfirmClose(false); onClose() }}>
+                  Sair e manter rascunho
+                </button>
+                <button className="send" onClick={() => { setConfirmClose(false); void save() }} disabled={saving}>
+                  Salvar e sair
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
       </div>
     </div>
   )

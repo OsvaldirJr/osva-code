@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import type { AuthSession } from '../../../shared/types'
+import { BrandIcon } from './BrandIcon'
 
 type Mode = 'signin' | 'signup'
 
@@ -79,7 +80,7 @@ export function LoginScreen({
     <div className="login-screen">
       <div className="login-card">
         <div className="login-brand">
-          <span className="brand-dot" />
+          <BrandIcon size={36} className="brand-icon" />
           <h1>OsvaCode</h1>
         </div>
         <p className="login-subtitle">

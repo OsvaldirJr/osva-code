@@ -1,11 +1,31 @@
-import { Children, isValidElement, useState, type ReactNode } from 'react'
+import { Children, isValidElement, useEffect, useRef, useState, type ReactNode } from 'react'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
-import { AppWindow, ChevronRight, Copy, Lightbulb } from 'lucide-react'
+import { AppWindow, Check, ChevronRight, Copy, FileCode2, Lightbulb } from 'lucide-react'
 import type { UiMessage } from '../App'
 import { artifactFromMessage, type ArtifactDraft } from '../artifacts'
 
 type ChatBubble = Extract<UiMessage, { kind: 'user' | 'assistant' }>
+
+function useCopyFeedback(): [boolean, (text: string) => void] {
+  const [copied, setCopied] = useState(false)
+  const timerRef = useRef<number | null>(null)
+
+  useEffect(() => {
+    return () => {
+      if (timerRef.current !== null) window.clearTimeout(timerRef.current)
+    }
+  }, [])
+
+  const copy = (text: string): void => {
+    void navigator.clipboard.writeText(text)
+    setCopied(true)
+    if (timerRef.current !== null) window.clearTimeout(timerRef.current)
+    timerRef.current = window.setTimeout(() => setCopied(false), 1500)
+  }
+
+  return [copied, copy]
+}
 
 export function MessageView({
   message,
@@ -19,6 +39,9 @@ export function MessageView({
   onSimplify: (messageId: string, content: string) => void
   onOpenArtifact: (artifact: ArtifactDraft) => void
 }): JSX.Element {
+  const [userCopied, copyUser] = useCopyFeedback()
+  const [assistantCopied, copyAssistant] = useCopyFeedback()
+
   if (message.kind === 'user') {
     const attachmentAt = message.content.search(/(?:^|\n)--- (Arquivo anexado|Pasta anexada|Artefato ativo)/)
     const spoken = (attachmentAt >= 0 ? message.content.slice(0, attachmentAt) : message.content)
@@ -27,6 +50,15 @@ export function MessageView({
     const attached = attachmentAt >= 0 ? message.content.slice(attachmentAt).trim() : ''
     return (
       <div className="row user">
+        <button
+          type="button"
+          className={`copy-user-btn ${userCopied ? 'copied' : ''}`}
+          title={userCopied ? 'Copiado' : 'Copiar texto'}
+          aria-label={userCopied ? 'Copiado' : 'Copiar texto'}
+          onClick={() => copyUser(message.content)}
+        >
+          {userCopied ? <Check size={13} /> : <Copy size={13} />}
+        </button>
         <div className="bubble user-bubble">
           {message.images && message.images.length > 0 && (
             <div className="user-images">
@@ -42,13 +74,6 @@ export function MessageView({
               <pre>{attached}</pre>
             </details>
           )}
-          <button 
-            className="copy-user-btn" 
-            title="Copiar texto" 
-            onClick={() => navigator.clipboard.writeText(message.content)}
-          >
-            <Copy size={14} />
-          </button>
         </div>
       </div>
     )
@@ -61,36 +86,47 @@ export function MessageView({
     <div className="row assistant">
       <div className="bubble assistant-bubble">
         <MarkdownText text={message.content} collapseCode={collapseCode} />
-        {message.streaming && <span className="cursor">▍</span>}
+        {message.streaming && <span className="cursor" aria-hidden="true" />}
 
         {showSimplified && (
           <div className="simplified">
-            <div className="simplified-title" style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+            <div className="simplified-title">
               <Lightbulb size={14} /> Em palavras simples
             </div>
             <MarkdownText text={message.simplified ?? ''} collapseCode={collapseCode} />
-            {message.simplifying && <span className="cursor">▍</span>}
+            {message.simplifying && <span className="cursor" aria-hidden="true" />}
           </div>
         )}
 
-        {!message.streaming && message.content.trim() && (artifact || !showSimplified) && (
+        {!message.streaming && message.content.trim() && (
           <div className="message-actions">
+            <button
+              type="button"
+              className={`msg-action-btn ${assistantCopied ? 'copied' : ''}`}
+              onClick={() => copyAssistant(message.content)}
+              title="Copiar resposta completa"
+            >
+              {assistantCopied ? <Check size={13} /> : <Copy size={13} />}
+              {assistantCopied ? 'Copiado' : 'Copiar'}
+            </button>
             {artifact && (
               <button
-                className="simplify-btn"
+                type="button"
+                className="msg-action-btn accent"
                 onClick={() => onOpenArtifact(artifact)}
                 title="Abre este bloco no painel de artefatos"
               >
-                <AppWindow size={14} /> Artefato
+                <AppWindow size={13} /> Artefato
               </button>
             )}
             {!showSimplified && (
               <button
-                className="simplify-btn"
+                type="button"
+                className="msg-action-btn"
                 onClick={() => onSimplify(message.id, message.content)}
                 title="Reescreve esta resposta em linguagem simples, para quem não é técnico"
               >
-                <Lightbulb size={14} /> Simplificar
+                <Lightbulb size={13} /> Simplificar
               </button>
             )}
           </div>
@@ -105,10 +141,47 @@ function MarkdownText({ text, collapseCode }: { text: string; collapseCode?: boo
     <div className="markdown">
       <ReactMarkdown
         remarkPlugins={[remarkGfm]}
-        components={collapseCode ? { pre: CollapsedCode } : undefined}
+        components={{
+          pre: collapseCode ? CollapsedCode : CodeBlock,
+          table: ({ children }) => (
+            <div className="md-table-wrap">
+              <table>{children}</table>
+            </div>
+          ),
+          a: ({ href, children }) => (
+            <a href={href} target="_blank" rel="noreferrer">
+              {children}
+            </a>
+          )
+        }}
       >
         {text}
       </ReactMarkdown>
+    </div>
+  )
+}
+
+function CodeBlock({ children }: { children?: ReactNode }): JSX.Element {
+  const [copied, copy] = useCopyFeedback()
+  const fence = fenceFromPre(children)
+  if (!fence) return <pre>{children}</pre>
+  return (
+    <div className="code-block">
+      <div className="code-block-header">
+        <span className="code-block-lang">{fence.language}</span>
+        <button
+          type="button"
+          className={`code-copy-btn ${copied ? 'copied' : ''}`}
+          onClick={() => copy(fence.code)}
+          title="Copiar código"
+        >
+          {copied ? <Check size={13} /> : <Copy size={13} />}
+          {copied ? 'Copiado' : 'Copiar'}
+        </button>
+      </div>
+      <pre>
+        <code>{fence.code}</code>
+      </pre>
     </div>
   )
 }
@@ -122,24 +195,40 @@ function CollapsedCode({ children }: { children?: ReactNode }): JSX.Element {
 
 function InlineChange({ language, code }: { language: string; code: string }): JSX.Element {
   const [open, setOpen] = useState(false)
-  const lines = code.replace(/\n$/, '').split('\n').length
+  const [copied, copy] = useCopyFeedback()
+  const cleanCode = code.replace(/\n$/, '')
+  const lines = cleanCode.split('\n').length
   return (
     <div className={`inline-change ${open ? 'open' : ''}`}>
-      <button
-        type="button"
-        className="inline-change-toggle"
-        onClick={() => setOpen((value) => !value)}
-        aria-expanded={open}
-        title={open ? 'Ocultar o código' : 'Mostrar o código'}
-      >
-        <ChevronRight size={14} className={`caret ${open ? 'open' : ''}`} />
-        <span className="inline-change-kind">alteração</span>
-        <span className="inline-change-name">{language}</span>
-        <span className="inline-change-stat">+{lines}</span>
-      </button>
+      <div className="inline-change-bar">
+        <button
+          type="button"
+          className="inline-change-toggle"
+          onClick={() => setOpen((value) => !value)}
+          aria-expanded={open}
+          title={open ? 'Ocultar o código' : 'Mostrar o código'}
+        >
+          <ChevronRight size={14} className={`caret ${open ? 'open' : ''}`} />
+          <FileCode2 size={14} className="inline-change-icon" />
+          <span className="inline-change-name">{language}</span>
+          <span className="inline-change-stat">+{lines} linhas</span>
+        </button>
+        <button
+          type="button"
+          className={`code-copy-btn inline-change-copy ${copied ? 'copied' : ''}`}
+          onClick={(e) => {
+            e.stopPropagation()
+            copy(cleanCode)
+          }}
+          title="Copiar código"
+        >
+          {copied ? <Check size={13} /> : <Copy size={13} />}
+          {copied ? 'Copiado' : 'Copiar'}
+        </button>
+      </div>
       {open && (
         <pre>
-          <code>{code.replace(/\n$/, '')}</code>
+          <code>{cleanCode}</code>
         </pre>
       )}
     </div>

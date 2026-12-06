@@ -64,9 +64,9 @@ export function ErrorBubble({
           {hasMore && <span>{message}</span>}
           {retryInDetail && (
             <button
+              type="button"
               className="retry-btn"
               onClick={onRetry}
-              style={{ display: 'flex', alignItems: 'center', gap: '6px' }}
             >
               <RefreshCw size={14} /> Tentar novamente
             </button>

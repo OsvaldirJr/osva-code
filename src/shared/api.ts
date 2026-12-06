@@ -81,6 +81,10 @@ export interface OsvaCodeApi {
   openShareFile: () => Promise<string | null>
   /** Imagem, arquivo ou pasta para anexar na mensagem. Null se o usuário cancelar. */
   pickAttachment: (kind: 'image' | 'file' | 'folder') => Promise<PickedAttachment[] | null>
+  /** Salva a orquestração num .osvaflow escolhido pelo usuário. False se cancelar. */
+  exportFlowFile: (fileName: string, content: string) => Promise<boolean>
+  /** Abre um .osvaflow e devolve o texto. Null se o usuário cancelar. */
+  importFlowFile: () => Promise<string | null>
   /** Salva um artefato onde o usuário escolher, começando na pasta do projeto. Caminho ou null. */
   saveArtifact: (folder: string | null, defaultName: string, content: string) => Promise<string | null>
   /** Baixa um link https (exportação do Canva) para um arquivo escolhido. Caminho ou null. */
