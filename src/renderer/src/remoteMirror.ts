@@ -4,7 +4,7 @@
 // dispositivos conectados. Sem acesso ligado ou sem celular conectado nada é enviado.
 import { useEffect, useRef, useState } from 'react'
 import type { AppSettings } from '../../shared/types'
-import { cliAgentLabel, modelChoiceValue, parseModelChoice } from '../../shared/types'
+import { cliAgentLabel, modelChoiceValue, parseModelChoice, type PermissionMode } from '../../shared/types'
 import type {
   RemoteConversation,
   RemoteHostState,
@@ -20,7 +20,7 @@ const PUBLISH_INTERVAL_MS = 250
 const MAX_MESSAGES = 150
 const PREVIEW_MAX = 140
 
-type SendPayload = { text: string; titleSource: string; mode: 'edit' | 'propose' }
+type SendPayload = { text: string; titleSource: string; mode: PermissionMode }
 
 interface MirrorInputs {
   conversations: Conversation[]
@@ -32,7 +32,7 @@ interface MirrorInputs {
 export interface RemoteMirrorOptions extends MirrorInputs {
   sendToConversation: (conversationId: string, payload: SendPayload) => boolean
   stopConversation: (conversationId: string | null) => void
-  modeFor: (conversationId: string) => 'edit' | 'propose'
+  modeFor: (conversationId: string) => PermissionMode
 }
 
 /** Quem responde na conversa, como aparece na lista do celular. */

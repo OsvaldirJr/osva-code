@@ -1,6 +1,7 @@
 import { CANVA_MCP_PRESET, isCanvaServer } from '../../../shared/canva'
 import { useEffect, useState } from 'react'
-import type { AppSettings, McpServerConfig, McpServerStatus, ProviderConfig, TerminalToolStatus } from '../../../shared/types'
+import type { AppSettings, McpServerConfig, McpServerStatus, PermissionMode, ProviderConfig, TerminalToolStatus } from '../../../shared/types'
+import { PERMISSION_MODES, PERMISSION_MODE_HINT, PERMISSION_MODE_LABEL } from '../../../shared/types'
 import { Plus, Brain, Plug, MessageSquare, Search, Key, Sparkles, X, Cloud, Users, Workflow, TerminalSquare, Scale, Bot, Smartphone, Info } from 'lucide-react'
 import { AgentTeamsPanel } from './AgentTeamsPanel'
 import { ModelFlowsPanel } from './ModelFlowsPanel'
@@ -450,6 +451,25 @@ export function SettingsModal({
                     onChange={(e) => setDraft((d) => ({ ...d, userName: e.target.value }))}
                   />
                 </label>
+                <label>
+                  Modo de permissão padrão das conversas novas
+                  <select
+                    value={draft.defaultPermissionMode ?? 'ask'}
+                    onChange={(e) =>
+                      setDraft((d) => ({ ...d, defaultPermissionMode: e.target.value as PermissionMode }))
+                    }
+                  >
+                    {PERMISSION_MODES.map((item) => (
+                      <option key={item} value={item}>
+                        {PERMISSION_MODE_LABEL[item]}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <p className="help">
+                  {PERMISSION_MODE_HINT[draft.defaultPermissionMode ?? 'ask']} Cada conversa guarda o próprio modo; troque
+                  pelo seletor do compositor ou com Shift+Tab.
+                </p>
               </div>
               <p className="help">
                 Instruções que acompanham toda conversa. É aqui que você define o tom “humanizado”

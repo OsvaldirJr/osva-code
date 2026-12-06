@@ -29,6 +29,7 @@ import type {
   OpenBotStatus,
   McpServerStatus,
   PermissionDecision,
+  PermissionMode,
   RemoteChatStub,
   SlashCommand,
   SyncMessage,
@@ -90,7 +91,10 @@ export interface OsvaCodeApi {
   ) => Promise<{ urls: string[]; text: string }>
   sendChat: (requestId: string, history: ChatMessage[], options?: ChatSendOptions) => Promise<void>
   simplify: (requestId: string, text: string) => Promise<void>
-  respondPermission: (permissionId: string, decision: PermissionDecision) => Promise<void>
+  /** `edited` substitui o comando proposto (só nos pedidos editáveis). */
+  respondPermission: (permissionId: string, decision: PermissionDecision, edited?: string) => Promise<void>
+  /** Troca o modo de permissão de uma geração em andamento. */
+  setChatMode: (requestId: string, mode: PermissionMode) => Promise<void>
   abort: (requestId: string) => Promise<void>
   syncList: () => Promise<RemoteChatStub[]>
   syncPull: (id: string) => Promise<{ title: string; messages: SyncMessage[] }>
@@ -201,6 +205,8 @@ export interface OsvaCodeApi {
     /** Faz o login do CLI primeiro, se ele ainda estiver deslogado. */
     login?: boolean
     adoptSessionId?: string
+    /** Modo de permissão da conversa: vira a flag equivalente do CLI. */
+    permissionMode?: PermissionMode
   }) => Promise<TerminalSessionInfo>
   terminalWrite: (sessionId: string, data: string) => Promise<void>
   terminalSendLine: (sessionId: string, text: string) => Promise<void>

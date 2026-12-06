@@ -8162,3 +8162,154 @@ body:has(.about-card) .update-toast {
 .about-card .spin {
   animation: usage-spin 0.9s linear infinite;
 }
+
+/* ---------- modos de permissão ---------- */
+:root {
+  --auto: #ff8a3d;
+  --auto-soft: rgba(255, 138, 61, 0.14);
+}
+
+.permission-mode.mode-plan {
+  color: var(--accent);
+}
+
+.permission-mode.mode-acceptEdits {
+  color: var(--ok);
+}
+
+.permission-mode.mode-auto {
+  color: var(--auto);
+  font-weight: 600;
+}
+
+.auto-mode-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 138, 61, 0.6);
+  background: var(--auto-soft);
+  color: var(--auto);
+  font-size: 12px;
+  font-weight: 650;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.auto-mode-badge:hover {
+  filter: brightness(1.15);
+}
+
+.perm-edit-btn {
+  background: var(--accent-soft);
+  border-color: rgba(139, 156, 255, 0.5) !important;
+  color: var(--accent);
+}
+
+.perm-preview {
+  margin-top: 8px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: rgba(0, 0, 0, 0.28);
+  font-family: 'SF Mono', Menlo, Consolas, monospace;
+  font-size: 12px;
+  max-height: 320px;
+  overflow: auto;
+}
+
+pre.perm-preview,
+.perm-preview pre {
+  margin: 0;
+  padding: 8px 10px;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.perm-prompt {
+  color: var(--text-dim);
+}
+
+.perm-diff-path {
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--border);
+  color: var(--text-dim);
+  font-size: 11.5px;
+}
+
+.perm-preview .diff-del {
+  color: var(--err);
+  background: rgba(240, 113, 120, 0.08);
+}
+
+.perm-preview .diff-add {
+  color: var(--ok);
+  background: rgba(61, 214, 140, 0.07);
+}
+
+.perm-edit textarea {
+  width: 100%;
+  margin-top: 8px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--border-strong);
+  background: var(--bg-input);
+  color: var(--text);
+  font-family: 'SF Mono', Menlo, Consolas, monospace;
+  font-size: 12px;
+  resize: vertical;
+}
+
+.plan-approval {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  margin: 4px 0 14px;
+  padding: 10px 12px;
+  border: 1px solid rgba(139, 156, 255, 0.4);
+  border-left: 3px solid var(--accent);
+  border-radius: 10px;
+  background: var(--accent-soft);
+  font-size: 12.5px;
+}
+
+.plan-approval-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--text);
+  flex: 1 1 200px;
+}
+
+.plan-approval-mode {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--text-dim);
+}
+
+.plan-approval-mode select {
+  background: var(--bg-input);
+  color: var(--text);
+  border: 1px solid var(--border-strong);
+  border-radius: 6px;
+  padding: 3px 6px;
+  font-size: 12px;
+}
+
+.plan-approve-btn {
+  border: none;
+  border-radius: 999px;
+  padding: 7px 14px;
+  font-size: 12.5px;
+  font-weight: 650;
+  color: #0b1030;
+  background: linear-gradient(180deg, #b3bdff 0%, var(--accent) 100%);
+  cursor: pointer;
+}
+
+.plan-approve-btn:disabled {
+  opacity: 0.5;
+  cursor: default;
+}

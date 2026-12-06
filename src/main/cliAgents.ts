@@ -4,11 +4,24 @@ import { existsSync, mkdtempSync, rmSync, statSync, writeFileSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
 import { StringDecoder } from 'string_decoder'
-import type { ChatMessage, CliAgentId, CliAuthStatus, CliLimit, CliLimits, FileChange, StreamEvent, TerminalCliConfig } from '../shared/types'
+import type {
+  ChatMessage,
+  CliAgentId,
+  CliAuthStatus,
+  CliLimit,
+  CliLimits,
+  FileChange,
+  PermissionKind,
+  PermissionMode,
+  PermissionPreview,
+  StreamEvent,
+  TerminalCliConfig
+} from '../shared/types'
 import { CLI_AGENT_LABEL } from '../shared/types'
 import { beginFileChange } from './changes'
 import type { PermissionRequest } from './chat'
 import { summarizeToolResult } from './humanizer'
+import { claudePermissionMode, modeDenialMessage, pickAcpMode, type ModeChannel } from './permissionModes'
 import { subagentPrompt } from './subagents'
 import { findAllBinaries, findBinary, findOpenCode, resolveShellPath, SESSION_ENV } from './terminal'
 
@@ -36,6 +49,8 @@ export interface CliRunOptions {
   /** Agente do Claude (`--agent`) ou do Cursor (prompt do .md) que conduz a sessão. */
   subagent?: string | null
   allowFileWrites: boolean
+  /** Modo de permissão ao vivo: a tela pode trocá-lo no meio da resposta. */
+  mode?: ModeChannel
   /** Compacta o contexto em vez de responder (o Claude usa o /compact dele; os outros resumem). */
   compact?: boolean
   emit: (event: StreamEvent) => void
@@ -146,6 +161,41 @@ function newestClaude(path: string): string | null {
 /** `--append-system-prompt-file` só existe nas versões mais novas do Claude Code. */
 function supportsPromptFile(command: string[]): boolean {
   return /--append-system-prompt(-file|\[-file\])/.test(probeCli(command, '--help'))
+}
+
+/**
+ * Flags do modo de permissão para o CLI aberto no terminal interativo (PTY).
+ * Só entram as que o `--help` do binário instalado confirma; 'ask' é o padrão de todos.
+ */
+export function ptyModeArgs(agent: CliAgentId, mode: PermissionMode, config?: TerminalCliConfig): string[] {
+  if (mode === 'ask') return []
+  const command = findCliAgent(agent, config)
+  if (!command) return []
+  const help = probeCli(command, '--help')
+  if (agent === 'claude') {
+    if (!/--permission-mode/.test(help)) return mode === 'auto' && /--dangerously-skip-permissions/.test(help) ? ['--dangerously-skip-permissions'] : []
+    const args = ['--permission-mode', claudePermissionMode(mode, help)]
+    if (mode === 'auto' && /--allow-dangerously-skip-permissions/.test(help)) args.push('--allow-dangerously-skip-permissions')
+    return args
+  }
+  if (agent === 'gemini') {
+    if (/--approval-mode/.test(help)) {
+      const value =
+        mode === 'auto'
+          ? 'yolo'
+          : mode === 'acceptEdits'
+            ? 'auto_edit'
+            : /--approval-mode[^\n]*(\n\s{8,}[^\n-][^\n]*)*\bplan\b/.test(help)
+              ? 'plan'
+              : 'default'
+      return ['--approval-mode', value]
+    }
+    return mode === 'auto' && /--yolo/.test(help) ? ['--yolo'] : []
+  }
+  if (mode !== 'auto') return []
+  if (agent === 'copilot' && /--allow-all-tools/.test(help)) return ['--allow-all-tools']
+  if (agent === 'cursor' && /--force/.test(help)) return ['--force']
+  return []
 }
 
 const INSTALL_HINT: Record<CliAgentId, string> = {
@@ -469,6 +519,48 @@ function explainInput(name: string, input: Json): string {
   return lines.join('\n') || name
 }
 
+const CLAUDE_EDIT = /^(Edit|Write|MultiEdit|NotebookEdit)$/
+const CLAUDE_EXECUTE = /^(Bash|BashOutput|KillShell|KillBash)$/
+const CLAUDE_READ = /^(Read|Glob|Grep|LS|NotebookRead|WebFetch|WebSearch|TodoWrite|ToolSearch)$/
+
+function claudeKind(name: string): PermissionKind {
+  if (CLAUDE_EDIT.test(name)) return 'edit'
+  if (CLAUDE_EXECUTE.test(name)) return 'execute'
+  return CLAUDE_READ.test(name) ? 'read' : 'other'
+}
+
+/** Diff ou comando que o Claude quer aplicar, para o cartão de aprovação. */
+function claudePreview(name: string, input: Json): PermissionPreview | undefined {
+  const path = str(input.file_path) || str(input.notebook_path)
+  if (name === 'Bash') return str(input.command) ? { kind: 'command', command: str(input.command) } : undefined
+  if (name === 'Write') return { kind: 'diff', path, before: '', after: str(input.content) }
+  if (name === 'Edit') return { kind: 'diff', path, before: str(input.old_string), after: str(input.new_string) }
+  if (name === 'MultiEdit') {
+    const edits = list(input.edits)
+    return {
+      kind: 'diff',
+      path,
+      before: edits.map((e) => str(e.old_string)).join('\n…\n'),
+      after: edits.map((e) => str(e.new_string)).join('\n…\n')
+    }
+  }
+  if (name === 'NotebookEdit') return { kind: 'diff', path, before: '', after: str(input.new_source) }
+  return undefined
+}
+
+function acpKind(kind: string): PermissionKind {
+  if (kind === 'edit' || kind === 'delete' || kind === 'move') return 'edit'
+  if (kind === 'execute') return 'execute'
+  return kind === 'read' || kind === 'search' || kind === 'fetch' || kind === 'think' ? 'read' : 'other'
+}
+
+function acpPreview(tool: Json): PermissionPreview | undefined {
+  const diff = list(tool.content).find((item) => item.type === 'diff')
+  if (diff) return { kind: 'diff', path: str(diff.path), before: str(diff.oldText), after: str(diff.newText) }
+  const command = str(obj(tool.rawInput).command)
+  return str(tool.kind) === 'execute' && command ? { kind: 'command', command } : undefined
+}
+
 class ToolCards {
   private open = new Set<string>()
   private denied = new Set<string>()
@@ -488,13 +580,20 @@ class ToolCards {
     if (finish) this.finishers.set(callId, finish)
   }
 
-  async ask(callId: string, permissionKey: string, toolName: string, explanation: string): Promise<boolean> {
+  async ask(
+    callId: string,
+    permissionKey: string,
+    toolName: string,
+    explanation: string,
+    extra: Pick<PermissionRequest, 'kind' | 'path' | 'preview' | 'applyEdit'> = {}
+  ): Promise<boolean> {
     const decision = await this.options.requestPermission({
       callId,
       fullName: `cli:${this.options.agent}:${permissionKey}`,
       toolName,
       serverName: this.label(),
-      explanation
+      explanation,
+      ...extra
     })
     this.open.add(callId)
     if (decision === 'allow') {
@@ -516,7 +615,10 @@ class ToolCards {
         callId,
         ok: false,
         denied: true,
-        summary: 'Você não autorizou esta ação — sigo sem executá-la.'
+        summary:
+          this.options.mode?.get() === 'plan'
+            ? 'Bloqueado pelo modo Planejamento — nada foi alterado.'
+            : 'Você não autorizou esta ação — sigo sem executá-la.'
       })
       return
     }
@@ -724,7 +826,10 @@ async function runClaude(command: string[], options: CliRunOptions, cards: ToolC
 
   // Perguntas e planos dependem da tela do CLI; aqui ele pergunta em texto.
   const blocked = ['AskUserQuestion', 'EnterPlanMode', 'ExitPlanMode']
-  if (!options.allowFileWrites) blocked.push('Edit', 'Write', 'MultiEdit', 'NotebookEdit', 'Bash')
+  const help = probeCli(command, '--help')
+  // Com --permission-mode o modo pode mudar no meio da resposta; sem ele, o plano trava as ferramentas de escrita.
+  const liveModes = Boolean(options.mode) && /--permission-mode/.test(help)
+  if (!options.allowFileWrites && !liveModes) blocked.push('Edit', 'Write', 'MultiEdit', 'NotebookEdit', 'Bash')
   const args = [
     '-p',
     '--input-format', 'stream-json',
@@ -734,6 +839,12 @@ async function runClaude(command: string[], options: CliRunOptions, cards: ToolC
     '--permission-prompt-tool', 'stdio',
     '--disallowedTools', blocked.join(',')
   ]
+  if (liveModes && options.mode) {
+    const startMode = options.allowFileWrites ? options.mode.get() : 'plan'
+    args.push('--permission-mode', claudePermissionMode(startMode, help))
+    // deixa a troca para Automático no meio da resposta possível, sem ligá-la de início
+    if (/--allow-dangerously-skip-permissions/.test(help)) args.push('--allow-dangerously-skip-permissions')
+  }
   // Versões antigas não conhecem o `-file`; aí o texto vai direto no argumento.
   if (supportsPromptFile(command)) args.push('--append-system-prompt-file', promptFile)
   else args.push('--append-system-prompt', options.systemPrompt)
@@ -744,6 +855,17 @@ async function runClaude(command: string[], options: CliRunOptions, cards: ToolC
 
   try {
     await drive([...command, ...args], options, killTree, (child, finish, stderr) => {
+      if (liveModes && options.mode) {
+        // a troca de modo na tela chega ao processo que já está rodando
+        const stop = options.mode.subscribe((mode) =>
+          writeLine(child, {
+            type: 'control_request',
+            request_id: randomUUID(),
+            request: { subtype: 'set_permission_mode', mode: claudePermissionMode(mode, help) }
+          })
+        )
+        child.once('close', stop)
+      }
       let streamed = false
       let answered = false
       let needsBreak = false
@@ -821,6 +943,8 @@ async function runClaude(command: string[], options: CliRunOptions, cards: ToolC
                 const name = str(block.name)
                 if (name === 'ToolSearch') continue
                 const input = obj(block.input)
+                // o modo plano do Claude grava o plano em ~/.claude/plans: é dele, não é alteração do projeto
+                if (/[\\/]\.claude[\\/]plans[\\/]/.test(str(input.file_path))) continue
                 if (/^(Edit|Write|MultiEdit)$/.test(name)) cards.watch(str(block.id), str(input.file_path))
                 cards.start(str(block.id), TOOL_LABEL[name] ?? name, explainInput(name, input))
                 needsBreak = false // o cartão já separa os textos
@@ -850,18 +974,22 @@ async function runClaude(command: string[], options: CliRunOptions, cards: ToolC
               break
             }
             const name = str(request.tool_name)
-            const input = obj(request.input)
+            let input = obj(request.input)
             const callId = str(request.tool_use_id) || randomUUID()
+            const kind = claudeKind(name)
             void cards
-              .ask(callId, name, TOOL_LABEL[name] ?? name, explainInput(name, input))
+              .ask(callId, name, TOOL_LABEL[name] ?? name, explainInput(name, input), {
+                kind,
+                path: str(input.file_path) || str(input.notebook_path) || undefined,
+                preview: claudePreview(name, input),
+                // o comando pode ser corrigido antes de rodar
+                applyEdit: name === 'Bash' ? (text) => (input = { ...input, command: text }) : undefined
+              })
               .then((allowed) =>
                 reply(
                   allowed
                     ? { behavior: 'allow', updatedInput: input }
-                    : {
-                        behavior: 'deny',
-                        message: 'O usuário negou a permissão. Não tente de novo; pergunte como ele prefere prosseguir.'
-                      }
+                    : { behavior: 'deny', message: modeDenialMessage(options.mode?.get() ?? 'ask') }
                 )
               )
             break
@@ -999,10 +1127,17 @@ async function runAcp(command: string[], options: CliRunOptions, cards: ToolCard
           str((choices.find((o) => o.kind === `${prefix}_once`) ?? choices.find((o) => str(o.kind).startsWith(prefix)))?.optionId)
         const callId = str(tool.toolCallId) || randomUUID()
         watch(tool)
+        const path =
+          str(list(tool.locations)[0]?.path) || str(list(tool.content).find((item) => item.type === 'diff')?.path)
+        // sem canal de modo (ex.: resumo da compactação) vale a regra antiga: nada de escrita
         const allowed =
-          !options.allowFileWrites && WRITE_KINDS.has(str(tool.kind))
+          !options.mode && !options.allowFileWrites && WRITE_KINDS.has(str(tool.kind))
             ? false
-            : await cards.ask(callId, str(tool.kind) || str(tool.title) || 'other', toolName(tool), explain(tool))
+            : await cards.ask(callId, str(tool.kind) || str(tool.title) || 'other', toolName(tool), explain(tool), {
+                kind: acpKind(str(tool.kind)),
+                path: path || undefined,
+                preview: acpPreview(tool)
+              })
         const optionId = pick(allowed ? 'allow' : 'reject')
         writeLine(child, {
           jsonrpc: '2.0',
@@ -1086,16 +1221,30 @@ async function runAcp(command: string[], options: CliRunOptions, cards: ToolCard
           opened = await openSession()
         }
 
-        if (!options.allowFileWrites) {
-          const readOnly = list(obj(opened.modes).availableModes).find((mode) => /(^|[#/])(ask|plan)$/i.test(str(mode.id)))
-          if (readOnly) await call('session/set_mode', { sessionId, modeId: str(readOnly.id) })
+        // O modo do app vira o modo de sessão do CLI (plan/ask, default, autoEdit, yolo…), na abertura e a cada troca.
+        const modes = obj(opened.modes)
+        const available = list(modes.availableModes).map((mode) => ({ id: str(mode.id), name: str(mode.name) }))
+        let currentMode = str(modes.currentModeId)
+        const applyMode = async (mode: PermissionMode): Promise<void> => {
+          const target = pickAcpMode(mode, available)
+          if (!target || target === currentMode) return
+          await call('session/set_mode', { sessionId, modeId: target })
+          currentMode = target
+        }
+        const startMode: PermissionMode = options.allowFileWrites ? (options.mode?.get() ?? 'ask') : 'plan'
+        await applyMode(startMode).catch(() => {})
+        if (options.mode) {
+          const stop = options.mode.subscribe((mode) => void applyMode(mode).catch(() => {}))
+          child.once('close', stop)
         }
 
         const continuing = Boolean(resume && canLoad)
         const prompt = buildPrompt(options.history, continuing ? resume!.seen : 0)
-        const rules = options.allowFileWrites
-          ? ''
-          : 'Modo apenas propor: não altere arquivos nem rode comandos que modifiquem algo.\n\n'
+        // a sessão retomada guarda as regras antigas: diz sempre o modo atual
+        const rules =
+          startMode === 'plan'
+            ? 'Modo Planejamento: só leia e pesquise; não altere arquivos nem rode comandos. Responda com um plano em passos numerados.\n\n'
+            : 'O modo Planejamento terminou: agora você pode editar arquivos e rodar comandos, conforme as permissões do app.\n\n'
         const text = continuing
           ? `${rules}${prompt.text}`
           : `Instruções do aplicativo:\n${options.systemPrompt}\n\n---\n${prompt.text}`

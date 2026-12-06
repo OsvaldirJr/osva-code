@@ -1,6 +1,6 @@
-import { useEffect, useRef, type CSSProperties, type ReactNode, type RefObject } from 'react'
+import { Fragment, useEffect, useRef, type CSSProperties, type ReactNode, type RefObject } from 'react'
 import { ArrowLeftRight, ArrowUp, ChevronDown, Folder, Square, X } from 'lucide-react'
-import type { CliAgentId, PermissionDecision } from '../../../shared/types'
+import type { CliAgentId, PermissionDecision, PermissionMode } from '../../../shared/types'
 import type { ArtifactDraft } from '../artifacts'
 import type { Conversation } from '../App'
 import { AgentCard } from './AgentCard'
@@ -8,6 +8,8 @@ import { ErrorBubble } from './ErrorBubble'
 import { IntegratedTerminal } from './IntegratedTerminal'
 import { MessageView } from './MessageView'
 import { ToolCallCard } from './ToolCallCard'
+import { AutoModeBadge, PermissionModeSelect } from './PermissionModeSelect'
+import { PlanApproval } from './PlanApproval'
 
 export type PaneStatus = 'idle' | 'running' | 'awaiting' | 'done' | 'error'
 
@@ -61,8 +63,8 @@ export interface SplitPaneProps {
   renderCompact: (message: Extract<Conversation['messages'][number], { kind: 'compact' }>) => ReactNode
   input: string
   onInput: (value: string) => void
-  mode: 'edit' | 'propose'
-  onMode: (mode: 'edit' | 'propose') => void
+  mode: PermissionMode
+  onMode: (mode: PermissionMode) => void
   modelValue: string
   modelLabel: string
   modelOptions: ReactNode
@@ -79,10 +81,13 @@ export interface SplitPaneProps {
   onSend: () => void
   onStop: () => void
   onRetry: () => void
-  onRespondPermission: (permissionId: string, decision: PermissionDecision) => void
+  onRespondPermission: (permissionId: string, decision: PermissionDecision, edited?: string) => void
   onSimplify: (messageId: string, content: string) => void
   onOpenArtifact: (draft: ArtifactDraft) => void
   onLogin: (agent: CliAgentId) => void
+  /** Modo sugerido para executar um plano aprovado. */
+  planMode: PermissionMode
+  onApprovePlan: (mode: PermissionMode) => void
 }
 
 /** Painel direito do modo dividido: outra conversa, com o próprio histórico, modelo e geração. */
@@ -197,13 +202,17 @@ export function SplitPane(props: SplitPaneProps): JSX.Element {
                   )
                 default:
                   return (
-                    <MessageView
-                      key={m.id}
-                      message={m}
-                      collapseCode={props.isDev}
-                      onSimplify={props.onSimplify}
-                      onOpenArtifact={props.onOpenArtifact}
-                    />
+                    <Fragment key={m.id}>
+                      <MessageView
+                        message={m}
+                        collapseCode={props.isDev}
+                        onSimplify={props.onSimplify}
+                        onOpenArtifact={props.onOpenArtifact}
+                      />
+                      {m.kind === 'assistant' && m.plan && !m.streaming && m === messages[messages.length - 1] && (
+                        <PlanApproval defaultMode={props.planMode} disabled={running} onApprove={props.onApprovePlan} />
+                      )}
+                    </Fragment>
                   )
               }
             })}
@@ -270,18 +279,8 @@ export function SplitPane(props: SplitPaneProps): JSX.Element {
             {props.isDev && (
               <div className="composer-meta">
                 <div className="composer-meta-left">
-                  <label className="composer-meta-btn">
-                    <span>{props.mode === 'edit' ? 'Editar arquivos' : 'Apenas propor'}</span>
-                    <ChevronDown size={13} />
-                    <select
-                      value={props.mode}
-                      onChange={(e) => props.onMode(e.target.value as 'edit' | 'propose')}
-                      disabled={running}
-                    >
-                      <option value="edit">Editar arquivos</option>
-                      <option value="propose">Apenas propor</option>
-                    </select>
-                  </label>
+                  <PermissionModeSelect mode={props.mode} onChange={props.onMode} />
+                  {props.mode === 'auto' && <AutoModeBadge onClick={() => props.onMode('ask')} />}
                 </div>
               </div>
             )}
