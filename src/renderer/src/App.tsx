@@ -35,7 +35,13 @@ import { AgentCard } from './components/AgentCard'
 import { BrandIcon } from './components/BrandIcon'
 import { DeviceMenu } from './components/DeviceMenu'
 import { MessageView } from './components/MessageView'
-import { ToolActivityGroup, ToolCallCard, isCompactTool } from './components/ToolCallCard'
+import {
+  ThinkingIndicator,
+  ToolActivityGroup,
+  ToolCallCard,
+  groupChatItems,
+  isWaitingForModel
+} from './components/ToolCallCard'
 import { AutoModeBadge, PermissionModeSelect, nextPermissionMode } from './components/PermissionModeSelect'
 import { PLAN_APPROVED_MESSAGE, PlanApproval } from './components/PlanApproval'
 import { ErrorBubble } from './components/ErrorBubble'
@@ -90,6 +96,8 @@ export type UiMessage =
       serverName: string
       explanation: string
       status: 'awaiting' | 'running' | 'ok' | 'error' | 'denied'
+      startedAt?: number
+      endedAt?: number
       permissionId?: string
       /** Diff ou comando exato do pedido de aprovação. */
       preview?: PermissionPreview
@@ -119,30 +127,52 @@ export type UiMessage =
       index: number
       total: number
       status: 'running' | 'ok' | 'error'
+      startedAt?: number
+      endedAt?: number
       summary?: string
     }
 
 type DraftAttachment = PickedAttachment & { id: string }
 
-type ChatRenderItem =
-  | UiMessage
-  | { kind: 'tool-group'; id: string; tools: Extract<UiMessage, { kind: 'tool' }>[] }
-
-function groupChatItems(messages: UiMessage[]): ChatRenderItem[] {
-  const out: ChatRenderItem[] = []
-  for (const msg of messages) {
-    if (msg.kind === 'tool' && isCompactTool(msg)) {
-      const prev = out[out.length - 1]
-      if (prev && prev.kind === 'tool-group') {
-        prev.tools.push(msg)
-      } else {
-        out.push({ kind: 'tool-group', id: msg.id, tools: [msg] })
-      }
-      continue
+/** Finaliza qualquer estado de carregamento preso após cancelamento, erro ou recarregamento. */
+function settleIncompleteMessages(messages: UiMessage[], reason?: string): UiMessage[] {
+  const now = Date.now()
+  let changed = false
+  const next = messages.map((m): UiMessage => {
+    if (m.kind === 'assistant' && (m.streaming || m.simplifying)) {
+      changed = true
+      return { ...m, streaming: false, simplifying: false }
     }
-    out.push(msg)
-  }
-  return out
+    if (m.kind === 'tool' && m.status === 'running') {
+      changed = true
+      return {
+        ...m,
+        status: 'error',
+        endedAt: m.endedAt ?? now,
+        summary: m.summary || reason || 'Execução interrompida antes da conclusão.'
+      }
+    }
+    if (m.kind === 'tool' && m.status === 'awaiting') {
+      changed = true
+      return {
+        ...m,
+        status: 'denied',
+        endedAt: m.endedAt ?? now,
+        summary: m.summary || reason || 'Permissão cancelada.'
+      }
+    }
+    if (m.kind === 'agent' && m.status === 'running') {
+      changed = true
+      return {
+        ...m,
+        status: 'error',
+        endedAt: m.endedAt ?? now,
+        summary: m.summary || reason || 'Etapa interrompida antes da conclusão.'
+      }
+    }
+    return m
+  })
+  return changed ? next : messages
 }
 
 function toChatMessages(messages: UiMessage[]): ChatMessage[] {
@@ -1039,7 +1069,13 @@ function loadConversationsFor(userId: string): Conversation[] {
         localStorage.removeItem(LEGACY_STORAGE_KEY)
       }
     }
-    return data ? (JSON.parse(data) as StoredConversation[]).map(migrateCliTarget) : []
+    return data
+      ? (JSON.parse(data) as StoredConversation[]).map((stored) => {
+          const conv = migrateCliTarget(stored)
+          const settled = settleIncompleteMessages(conv.messages)
+          return settled === conv.messages ? conv : { ...conv, messages: settled }
+        })
+      : []
   } catch {
     return []
   }
@@ -1208,10 +1244,30 @@ export default function App(): JSX.Element {
   const planRequests = useRef(new Set<string>())
   // conversa mostrando "retomando automaticamente…" (indicador transitório)
   const [resumingIds, setResumingIds] = useState<string[]>([])
+  const autoResumeTimers = useRef(new Map<string, number>())
+  const [runningSince, setRunningSince] = useState<Record<string, number>>({})
+  const stickToBottomRef = useRef(true)
+
+  const clearAutoResume = useCallback((conversationId: string) => {
+    const timer = autoResumeTimers.current.get(conversationId)
+    if (timer !== undefined) {
+      window.clearTimeout(timer)
+      autoResumeTimers.current.delete(conversationId)
+    }
+    setResumingIds((current) => (current.includes(conversationId) ? current.filter((item) => item !== conversationId) : current))
+  }, [])
+
+  useEffect(() => {
+    return () => {
+      for (const timer of autoResumeTimers.current.values()) window.clearTimeout(timer)
+      autoResumeTimers.current.clear()
+    }
+  }, [])
 
   const beginRun = useCallback((key: string, requestId: string) => {
     runningRef.current = { ...runningRef.current, [key]: requestId }
     setRunning(runningRef.current)
+    setRunningSince((prev) => ({ ...prev, [key]: Date.now() }))
   }, [])
   const endRun = useCallback((requestId: string) => {
     const key = Object.keys(runningRef.current).find((item) => runningRef.current[item] === requestId)
@@ -1220,6 +1276,12 @@ export default function App(): JSX.Element {
     delete next[key]
     runningRef.current = next
     setRunning(next)
+    setRunningSince((prev) => {
+      if (!(key in prev)) return prev
+      const copy = { ...prev }
+      delete copy[key]
+      return copy
+    })
   }, [])
 
   const active = conversations.find((c) => c.id === activeId) ?? null
@@ -1891,13 +1953,14 @@ export default function App(): JSX.Element {
             if (last?.kind === 'assistant' && last.streaming) {
               next[next.length - 1] = { ...last, streaming: false }
             }
+            const now = Date.now()
             // já existe o cartão do pedido de permissão? então só muda para "executando"
             const existing = next.findIndex(
               (m) => m.kind === 'tool' && m.callId === event.callId
             )
             const card = next[existing]
             if (card?.kind === 'tool') {
-              next[existing] = { ...card, status: 'running' }
+              next[existing] = { ...card, status: 'running', startedAt: now, endedAt: undefined }
               return next
             }
             next.push({
@@ -1907,20 +1970,24 @@ export default function App(): JSX.Element {
               toolName: event.toolName,
               serverName: event.serverName,
               explanation: event.explanation,
-              status: 'running'
+              status: 'running',
+              startedAt: now
             })
             return next
           }
-          case 'tool-end':
+          case 'tool-end': {
+            const now = Date.now()
             return next.map((m) =>
               m.kind === 'tool' && m.callId === event.callId
                 ? {
                     ...m,
                     status: event.denied ? 'denied' : event.ok ? 'ok' : 'error',
+                    endedAt: now,
                     summary: event.summary
                   }
                 : m
             )
+          }
           case 'agent-start':
             next.push({
               kind: 'agent',
@@ -1931,19 +1998,20 @@ export default function App(): JSX.Element {
               role: event.role,
               index: event.index,
               total: event.total,
-              status: 'running'
+              status: 'running',
+              startedAt: Date.now()
             })
             return next
-          case 'agent-end':
+          case 'agent-end': {
+            const now = Date.now()
             return next.map((m) =>
               m.kind === 'agent' && m.agentId === event.agentId && m.status === 'running'
-                ? { ...m, status: event.ok ? 'ok' : 'error', summary: event.summary }
+                ? { ...m, status: event.ok ? 'ok' : 'error', endedAt: now, summary: event.summary }
                 : m
             )
+          }
           case 'done':
-            return next.map((m) =>
-              m.kind === 'assistant' && m.streaming ? { ...m, streaming: false } : m
-            )
+            return settleIncompleteMessages(next, 'A resposta terminou antes desta etapa.')
           case 'error':
             next.push({
               kind: 'error',
@@ -1951,15 +2019,11 @@ export default function App(): JSX.Element {
               content: event.message,
               ...(loginAgent ? { loginAgent } : {})
             })
-            return next.map((m) =>
-              m.kind === 'assistant' && m.streaming ? { ...m, streaming: false } : m
-            )
+            return settleIncompleteMessages(next, 'Interrompido por erro na execução.')
           case 'interrupted':
             // encerra o streaming preservando o texto parcial; a decisão de
             // retomar sozinho ou mostrar o botão é feita no bloco abaixo
-            return next.map((m) =>
-              m.kind === 'assistant' && m.streaming ? { ...m, streaming: false } : m
-            )
+            return settleIncompleteMessages(next, 'Conexão interrompida durante a execução.')
           case 'design-update':
             return next
           case 'canva-design':
@@ -2019,13 +2083,16 @@ export default function App(): JSX.Element {
           if (attempts < MAX_AUTO_CONTINUE) {
             // retoma sozinho após um instante (deixa a rede/modelo voltarem)
             autoResumeCount.current.set(conversationId, attempts + 1)
+            clearAutoResume(conversationId)
             setResumingIds((current) => [...current, conversationId])
-            setTimeout(() => {
+            const timer = window.setTimeout(() => {
+              autoResumeTimers.current.delete(conversationId)
               setResumingIds((current) => current.filter((item) => item !== conversationId))
               // só retoma se a conversa ainda está à vista (num dos painéis); senão deixa o botão
               if (visibleIdsRef.current.includes(conversationId)) retryRef.current(conversationId)
               else showResumeButton()
             }, AUTO_RESUME_DELAY_MS)
+            autoResumeTimers.current.set(conversationId, timer)
           } else {
             // esgotou as tentativas automáticas: oferece o botão manual
             showResumeButton()
@@ -2035,11 +2102,7 @@ export default function App(): JSX.Element {
     }
     const unsubscribe = window.api.onChatEvent(handle)
     return unsubscribe
-  }, [patchConversation, pushToOwui, endRun])
-
-  useEffect(() => {
-    scrollRef.current?.scrollTo({ top: scrollRef.current.scrollHeight })
-  }, [conversations, activeId])
+  }, [patchConversation, pushToOwui, endRun, clearAutoResume])
 
 
   const addAttachment = useCallback(async (kind: 'image' | 'file' | 'folder') => {
@@ -2145,7 +2208,9 @@ export default function App(): JSX.Element {
       const conversation = conversationsRef.current.find((c) => c.id === conversationId)
       if (!conversation || runningRef.current[conversationId]) return false
       if (conversationKind(conversation) === 'dev' && !conversation.folder) return false
+      clearAutoResume(conversationId)
       autoResumeCount.current.delete(conversationId) // nova mensagem: reinicia o ciclo de retomada automática
+      if (conversationId === activeIdRef.current) stickToBottomRef.current = true
 
       const userMessage: UiMessage = {
         kind: 'user',
@@ -2168,14 +2233,33 @@ export default function App(): JSX.Element {
       beginRun(conversationId, requestId)
       chatTargets.current.set(requestId, conversationId)
       if (payload.mode === 'plan') planRequests.current.add(requestId)
-      void window.api.sendChat(
-        requestId,
-        toChatMessages(sent.messages),
-        chatOptionsFor(sent, payload.mode, settingsRef.current)
-      )
+      void window.api
+        .sendChat(
+          requestId,
+          toChatMessages(sent.messages),
+          chatOptionsFor(sent, payload.mode, settingsRef.current)
+        )
+        .catch((err) => {
+          if (chatTargets.current.get(requestId) !== conversationId) return
+          chatTargets.current.delete(requestId)
+          planRequests.current.delete(requestId)
+          endRun(requestId)
+          patchConversation(
+            conversationId,
+            (msgs) => [
+              ...settleIncompleteMessages(msgs, 'Falha ao enviar para o modelo.'),
+              {
+                kind: 'error',
+                id: crypto.randomUUID(),
+                content: err instanceof Error ? err.message : 'Falha ao iniciar a geração.'
+              }
+            ],
+            false
+          )
+        })
       return true
     },
-    [beginRun]
+    [beginRun, clearAutoResume, endRun, patchConversation]
   )
 
   const send = useCallback(async () => {
@@ -2242,10 +2326,30 @@ export default function App(): JSX.Element {
     }
   }, [isRecording])
 
-  const stopConversation = useCallback((conversationId: string | null) => {
-    const requestId = conversationId ? runningRef.current[conversationId] : undefined
-    if (requestId) void window.api.abort(requestId)
-  }, [])
+  const stopConversation = useCallback(
+    (conversationId: string | null) => {
+      if (!conversationId) return
+      clearAutoResume(conversationId)
+      setCompactingIds((current) =>
+        current.includes(conversationId) ? current.filter((item) => item !== conversationId) : current
+      )
+      const requestId = runningRef.current[conversationId]
+      if (requestId) {
+        chatTargets.current.delete(requestId)
+        planRequests.current.delete(requestId)
+        compactRequests.current.delete(requestId)
+        pendingLogin.current.delete(requestId)
+        endRun(requestId)
+        void window.api.abort(requestId)
+      }
+      patchConversation(
+        conversationId,
+        (msgs) => settleIncompleteMessages(msgs, 'Execução interrompida pelo usuário.'),
+        false
+      )
+    },
+    [clearAutoResume, endRun, patchConversation]
+  )
 
   const stop = useCallback(() => stopConversation(activeIdRef.current), [stopConversation])
 
@@ -2274,6 +2378,7 @@ export default function App(): JSX.Element {
       if (conversationKind(conversation) === 'dev' && !conversation.folder) return
       const lastUserIdx = conversation.messages.map((m) => m.kind).lastIndexOf('user')
       if (lastUserIdx < 0) return
+      clearAutoResume(conversationId)
 
       const updated: Conversation = { ...conversation, messages: conversation.messages.slice(0, lastUserIdx + 1) }
       const nextConversations = conversationsRef.current.map((c) => (c.id === conversationId ? updated : c))
@@ -2285,13 +2390,32 @@ export default function App(): JSX.Element {
       chatTargets.current.set(requestId, conversationId)
       const retryMode = modeForRef.current(conversationId)
       if (retryMode === 'plan') planRequests.current.add(requestId)
-      void window.api.sendChat(
-        requestId,
-        toChatMessages(updated.messages),
-        chatOptionsFor(updated, retryMode, settingsRef.current)
-      )
+      void window.api
+        .sendChat(
+          requestId,
+          toChatMessages(updated.messages),
+          chatOptionsFor(updated, retryMode, settingsRef.current)
+        )
+        .catch((err) => {
+          if (chatTargets.current.get(requestId) !== conversationId) return
+          chatTargets.current.delete(requestId)
+          planRequests.current.delete(requestId)
+          endRun(requestId)
+          patchConversation(
+            conversationId,
+            (msgs) => [
+              ...settleIncompleteMessages(msgs, 'Falha ao retomar a conversa.'),
+              {
+                kind: 'error',
+                id: crypto.randomUUID(),
+                content: err instanceof Error ? err.message : 'Falha ao retomar a geração.'
+              }
+            ],
+            false
+          )
+        })
     },
-    [beginRun]
+    [beginRun, clearAutoResume, endRun, patchConversation]
   )
 
   const retry = useCallback(() => {
@@ -2310,17 +2434,25 @@ export default function App(): JSX.Element {
       beginRun(conversationId, requestId)
       chatTargets.current.set(requestId, conversationId)
       compactRequests.current.set(requestId, auto)
-      void window.api.sendChat(requestId, history, {
-        folder: conversation.folder,
-        mode: 'plan',
-        cliAgent: conversation.cliAgent,
-        cliModel: conversation.cliAgent ? conversation.cliModel : null,
-        cliEffort: normalizeCliEffort(conversation.cliAgent, conversation.cliEffort),
-        cliSession: conversation.cliAgent ? conversation.cliSessions?.[conversation.cliAgent] : null,
-        compact: true
-      })
+      void window.api
+        .sendChat(requestId, history, {
+          folder: conversation.folder,
+          mode: 'plan',
+          cliAgent: conversation.cliAgent,
+          cliModel: conversation.cliAgent ? conversation.cliModel : null,
+          cliEffort: normalizeCliEffort(conversation.cliAgent, conversation.cliEffort),
+          cliSession: conversation.cliAgent ? conversation.cliSessions?.[conversation.cliAgent] : null,
+          compact: true
+        })
+        .catch(() => {
+          if (chatTargets.current.get(requestId) !== conversationId) return
+          chatTargets.current.delete(requestId)
+          compactRequests.current.delete(requestId)
+          endRun(requestId)
+          setCompactingIds((current) => current.filter((item) => item !== conversationId))
+        })
     },
-    [beginRun]
+    [beginRun, endRun]
   )
   compactRef.current = compactConversation
 
@@ -2529,6 +2661,16 @@ export default function App(): JSX.Element {
           if (deleted) void window.api.syncList().then(setRemoteChats)
         })
       }
+      clearAutoResume(id)
+      const activeRequestId = runningRef.current[id]
+      if (activeRequestId) {
+        chatTargets.current.delete(activeRequestId)
+        planRequests.current.delete(activeRequestId)
+        compactRequests.current.delete(activeRequestId)
+        pendingLogin.current.delete(activeRequestId)
+        endRun(activeRequestId)
+        void window.api.abort(activeRequestId)
+      }
       setConversations((prev) => prev.filter((c) => c.id !== id))
       setOpenTabIds((prev) => prev.filter((item) => item !== id))
       void window.api.terminalStop(terminalSessionId(id, 'claude'))
@@ -2546,7 +2688,7 @@ export default function App(): JSX.Element {
       })
       if (activeId === id) setActiveId(null)
     },
-    [activeId]
+    [activeId, clearAutoResume, endRun]
   )
 
   const showArtifact = useCallback((id: string) => {
@@ -3052,6 +3194,27 @@ export default function App(): JSX.Element {
     : activeProvider?.name || 'Modelo'
   const activeTeam = settings?.teams?.find((t) => t.id === active?.teamId) ?? null
   const messages = active?.messages ?? []
+  const activeWaitingModel = isWaitingForModel(messages, busy)
+  const activeCompacting = activeId !== null && compactingIds.includes(activeId)
+  const activeResuming = activeId !== null && resumingIds.includes(activeId)
+  const lastMsg = messages[messages.length - 1]
+  const lastMsgSig = lastMsg
+    ? lastMsg.kind === 'assistant'
+      ? `${lastMsg.id}:${lastMsg.content.length}:${lastMsg.streaming}:${lastMsg.simplified?.length ?? 0}`
+      : lastMsg.kind === 'tool' || lastMsg.kind === 'agent'
+        ? `${lastMsg.id}:${lastMsg.status}`
+        : lastMsg.id
+    : ''
+
+  useEffect(() => {
+    stickToBottomRef.current = true
+  }, [activeId])
+
+  useEffect(() => {
+    if (!stickToBottomRef.current) return
+    const el = scrollRef.current
+    if (el) el.scrollTop = el.scrollHeight
+  }, [activeId, messages.length, lastMsgSig, activeWaitingModel, activeCompacting, activeResuming])
 
   const documentsOpen = section === 'chats' && workbenchOpen
 
@@ -3474,7 +3637,14 @@ export default function App(): JSX.Element {
             />
           </div>
         ) : (
-        <div className="chat" ref={scrollRef}>
+        <div
+          className="chat"
+          ref={scrollRef}
+          onScroll={(e) => {
+            const el = e.currentTarget
+            stickToBottomRef.current = el.scrollHeight - el.scrollTop - el.clientHeight <= 72
+          }}
+        >
           {messages.length === 0 && (
             <div className="empty-state">
               <div className="empty-brand">
@@ -3539,13 +3709,8 @@ export default function App(): JSX.Element {
           )}
           {(() => {
             const last = messages[messages.length - 1]
-            const waitingModel =
-              busy &&
-              (last?.kind === 'user' ||
-                (last?.kind === 'tool' && last.status !== 'running' && last.status !== 'awaiting'))
-            const isCompacting = activeId !== null && compactingIds.includes(activeId)
-            const isResuming = activeId !== null && resumingIds.includes(activeId)
-            if (messages.length === 0 && !waitingModel && !isCompacting && !isResuming) {
+            const activeRunStartedAt = activeId ? runningSince[activeId] : undefined
+            if (messages.length === 0 && !activeWaitingModel && !activeCompacting && !activeResuming) {
               return null
             }
             const turnHeader = (
@@ -3621,38 +3786,15 @@ export default function App(): JSX.Element {
                     </Fragment>
                   )
                 })}
-                {waitingModel && (
+                {activeWaitingModel && (
                   <>
                     {last?.kind === 'user' && turnHeader}
-                    <div className="thinking">
-                      <span className="thinking-dots" aria-hidden="true">
-                        <i />
-                        <i />
-                        <i />
-                      </span>
-                      <span>Pensando…</span>
-                    </div>
+                    <ThinkingIndicator label="Pensando…" startedAt={activeRunStartedAt} />
                   </>
                 )}
-                {isCompacting && (
-                  <div className="thinking">
-                    <span className="thinking-dots" aria-hidden="true">
-                      <i />
-                      <i />
-                      <i />
-                    </span>
-                    <span>Compactando o contexto…</span>
-                  </div>
-                )}
-                {isResuming && (
-                  <div className="thinking reconnecting">
-                    <span className="thinking-dots" aria-hidden="true">
-                      <i />
-                      <i />
-                      <i />
-                    </span>
-                    <span>Conexão caiu — retomando automaticamente…</span>
-                  </div>
+                {activeCompacting && <ThinkingIndicator label="Compactando o contexto…" startedAt={activeRunStartedAt} />}
+                {activeResuming && (
+                  <ThinkingIndicator label="Conexão caiu — retomando automaticamente…" tone="reconnecting" />
                 )}
               </div>
             )
@@ -4046,6 +4188,7 @@ export default function App(): JSX.Element {
                 .sort((a, b) => b.updatedAt - a.updatedAt)}
               status={paneStatus(secondary, Boolean(secondary && running[secondary.id]))}
               running={Boolean(secondary && running[secondary.id])}
+              runningSince={secondary ? runningSince[secondary.id] : undefined}
               compacting={Boolean(secondary && compactingIds.includes(secondary.id))}
               resuming={Boolean(secondary && resumingIds.includes(secondary.id))}
               focused={focusedPane === 'right'}

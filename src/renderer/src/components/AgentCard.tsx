@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { CheckCircle2, ChevronRight, Loader2, XCircle } from 'lucide-react'
 import type { UiMessage } from '../App'
+import { formatElapsed, useElapsedMs } from './ToolCallCard'
 
 type AgentMessage = Extract<UiMessage, { kind: 'agent' }>
 
@@ -9,6 +10,8 @@ export function AgentCard({ message }: { message: AgentMessage }): JSX.Element {
   const statusLabel =
     message.status === 'running' ? 'trabalhando…' : message.status === 'ok' ? 'concluída' : 'parou'
   const showBody = message.status === 'running' || !!message.summary
+  const elapsedMs = useElapsedMs(message.status === 'running', message.startedAt, message.endedAt)
+  const elapsed = formatElapsed(elapsedMs)
 
   return (
     <div className={`agent-card ${message.status}`}>
@@ -34,8 +37,11 @@ export function AgentCard({ message }: { message: AgentMessage }): JSX.Element {
         </span>
         <span className="tool-name">{message.name}</span>
         <span className="tool-server">{message.modelLabel}</span>
-        <span className={`tool-status ${message.status === 'error' ? 'error' : message.status === 'ok' ? 'ok' : ''}`}>
-          {statusLabel}
+        <span className="tool-card-meta">
+          {elapsed && <span className="tool-elapsed">{elapsed}</span>}
+          <span className={`tool-status ${message.status === 'error' ? 'error' : message.status === 'ok' ? 'ok' : ''}`}>
+            {statusLabel}
+          </span>
         </span>
       </button>
       {open && showBody && (
