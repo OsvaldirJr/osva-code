@@ -2,6 +2,8 @@
   /* destaque: valores padrão; a aba Aparência troca pela cor escolhida (estilo no <html>) */
   --accent-hi: #a4b3ff;
   --accent-deep: #5d6ef2;
+  /* texto sobre fundo de destaque (--accent-deep) */
+  --on-accent: #ffffff;
   --accent-hi-rgb: 164, 179, 255;
   --accent-deep-rgb: 93, 110, 242;
   /* camadas translúcidas: branco no escuro, tinta escura no claro */
@@ -9771,9 +9773,9 @@ pre.perm-preview,
 .terminal-actions .cli-account-create button {
   height: 28px;
   padding: 0 10px;
-  background: var(--accent);
-  border-color: var(--accent);
-  color: #ffffff;
+  background: var(--accent-deep);
+  border-color: var(--accent-deep);
+  color: var(--on-accent);
 }
 
 .cli-account-error {
@@ -9860,9 +9862,9 @@ pre.perm-preview,
 }
 
 .usage-hover-account-chips button.active {
-  background: var(--accent);
-  border-color: var(--accent);
-  color: #ffffff;
+  background: var(--accent-deep);
+  border-color: var(--accent-deep);
+  color: var(--on-accent);
 }
 
 .usage-hover-account-chips button.add {
@@ -9919,9 +9921,9 @@ pre.perm-preview,
 }
 
 .cli-profiles-tabs button.active {
-  background: var(--accent);
-  border-color: var(--accent);
-  color: #ffffff;
+  background: var(--accent-deep);
+  border-color: var(--accent-deep);
+  color: var(--on-accent);
 }
 
 .cli-profiles-status {
