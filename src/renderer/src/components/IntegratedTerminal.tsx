@@ -3,7 +3,14 @@ import { Terminal } from '@xterm/xterm'
 import { FitAddon } from '@xterm/addon-fit'
 import '@xterm/xterm/css/xterm.css'
 import { CornerDownLeft, FolderOpen, MessageSquare, Play, RotateCw, Square, Trash2 } from 'lucide-react'
-import type { PermissionMode, TerminalSessionInfo, TerminalTarget } from '../../../shared/types'
+import type {
+  CliAuthAction,
+  PermissionMode,
+  TerminalCliConfig,
+  TerminalSessionInfo,
+  TerminalTarget
+} from '../../../shared/types'
+import { CliAccountMenu } from './CliAccountMenu'
 
 const TARGETS: { id: TerminalTarget; label: string }[] = [
   { id: 'shell', label: 'Shell' },
@@ -31,8 +38,12 @@ export function IntegratedTerminal({
   onTargetChange,
   hideInputBar,
   login,
+  authAction,
   onExitToChat,
-  permissionMode
+  permissionMode,
+  terminalConfig,
+  onTerminalConfigChange,
+  onOpenTerminalSettings
 }: {
   conversationKey: string
   folder?: string | null
@@ -41,12 +52,21 @@ export function IntegratedTerminal({
   hideInputBar?: boolean
   /** Faz o login do CLI primeiro, se ele estiver deslogado. */
   login?: boolean
+  /** Dispara login/relogin no terminal quando o nonce muda. */
+  authAction?: { action: CliAuthAction; nonce: number } | null
   onExitToChat?: () => void
   /** Modo de permissão da conversa: o CLI abre com a flag equivalente. */
   permissionMode?: PermissionMode
+  terminalConfig?: TerminalCliConfig
+  onTerminalConfigChange?: (next: TerminalCliConfig) => void
+  onOpenTerminalSettings?: () => void
 }): JSX.Element {
   const permissionModeRef = useRef(permissionMode)
   permissionModeRef.current = permissionMode
+  const authActionRef = useRef(authAction)
+  authActionRef.current = authAction
+  const hydratedRef = useRef(false)
+  const handledAuthNonceRef = useRef<number | null>(null)
   const hostRef = useRef<HTMLDivElement>(null)
   const termRef = useRef<Terminal | null>(null)
   const fitRef = useRef<FitAddon | null>(null)
@@ -172,6 +192,7 @@ export function IntegratedTerminal({
 
     let disposed = false
     let hydrated = false
+    hydratedRef.current = false
 
     const unsubscribe = window.api.onTerminalEvent((event) => {
       if (disposed || event.sessionId !== sessionId || !hydrated) return
@@ -191,14 +212,36 @@ export function IntegratedTerminal({
       if (res.session) {
         setSessionsMap((prev) => ({ ...prev, [sessionId]: res.session! }))
       }
-      if (res.buffer) {
+      const pendingAuth = authActionRef.current
+      const shouldRunAuth = Boolean(pendingAuth && pendingAuth.nonce !== handledAuthNonceRef.current)
+      if (shouldRunAuth && pendingAuth) {
+        handledAuthNonceRef.current = pendingAuth.nonce
+        term.clear()
+      } else if (res.buffer) {
         term.write(res.buffer)
       }
       hydrated = true
+      hydratedRef.current = true
       if (hideInputBarRef.current) {
         requestAnimationFrame(() => term.focus())
       }
-      if (!res.session || (login && !res.session.running)) {
+      if (shouldRunAuth && pendingAuth) {
+        void window.api
+          .terminalStart({
+            sessionId,
+            target,
+            permissionMode: permissionModeRef.current,
+            cwd: effectiveCwd,
+            cols: term.cols,
+            rows: term.rows,
+            restart: true,
+            login: true,
+            authAction: pendingAuth.action
+          })
+          .then((info) => {
+            if (!disposed) setSessionsMap((prev) => ({ ...prev, [sessionId]: info }))
+          })
+      } else if (!res.session || (login && !res.session.running)) {
         void window.api
           .terminalStart({
             sessionId,
@@ -217,6 +260,7 @@ export function IntegratedTerminal({
 
     return () => {
       disposed = true
+      hydratedRef.current = false
       observer.disconnect()
       unsubscribe()
       dataDispose.dispose()
@@ -226,27 +270,41 @@ export function IntegratedTerminal({
     }
   }, [sessionId, target, effectiveCwd, login])
 
-  const startOrRestart = (restart: boolean, initialInput?: string): void => {
-    const cols = termRef.current?.cols ?? 96
-    const rows = termRef.current?.rows ?? 26
-    if (restart) termRef.current?.clear()
-    void window.api
-      .terminalStart({
-        sessionId,
-        target,
-        permissionMode: permissionModeRef.current,
-        cwd: effectiveCwd,
-        cols,
-        rows,
-        restart,
-        login,
-        ...(initialInput !== undefined ? { initialInput } : {})
-      })
-      .then((info) => {
-        setSessionsMap((prev) => ({ ...prev, [sessionId]: info }))
-        termRef.current?.focus()
-      })
-  }
+  const startOrRestart = useCallback(
+    (
+      restart: boolean,
+      initialInput?: string,
+      options?: { login?: boolean; authAction?: CliAuthAction }
+    ): void => {
+      const cols = termRef.current?.cols ?? 96
+      const rows = termRef.current?.rows ?? 26
+      if (restart) termRef.current?.clear()
+      void window.api
+        .terminalStart({
+          sessionId,
+          target,
+          permissionMode: permissionModeRef.current,
+          cwd: effectiveCwd,
+          cols,
+          rows,
+          restart,
+          login: options?.login ?? login,
+          ...(options?.authAction ? { authAction: options.authAction } : {}),
+          ...(initialInput !== undefined ? { initialInput } : {})
+        })
+        .then((info) => {
+          setSessionsMap((prev) => ({ ...prev, [sessionId]: info }))
+          termRef.current?.focus()
+        })
+    },
+    [sessionId, target, effectiveCwd, login]
+  )
+
+  useEffect(() => {
+    if (!hydratedRef.current || !authAction || authAction.nonce === handledAuthNonceRef.current) return
+    handledAuthNonceRef.current = authAction.nonce
+    startOrRestart(true, undefined, { authAction: authAction.action })
+  }, [authAction, startOrRestart])
 
   const pickCwd = async (): Promise<void> => {
     const picked = await window.api.pickFolder()
@@ -310,6 +368,19 @@ export function IntegratedTerminal({
         </div>
 
         <div className="terminal-actions">
+          {target !== 'shell' && onTerminalConfigChange && (
+            <CliAccountMenu
+              agent={target}
+              terminalConfig={terminalConfig}
+              sessionProfileId={currentSession?.profileId}
+              onTerminalConfigChange={onTerminalConfigChange}
+              onAfterSwitch={(mode) => {
+                if (mode === 'switch') startOrRestart(true, undefined, { login: true })
+                else startOrRestart(true, undefined, { authAction: mode })
+              }}
+              onManageAccounts={onOpenTerminalSettings}
+            />
+          )}
           {!folder && (
             <button
               type="button"

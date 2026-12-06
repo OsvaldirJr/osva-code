@@ -33,6 +33,19 @@ export type TerminalTarget = 'shell' | CliAgentId
 /** CLIs de agente que respondem no chat como um modelo, sem terminal. */
 export type CliAgentId = 'claude' | 'cursor' | 'copilot' | 'gemini' | 'opencode'
 
+export const CLI_AGENT_IDS: CliAgentId[] = ['claude', 'cursor', 'copilot', 'gemini', 'opencode']
+
+export type CliAuthAction = 'login' | 'relogin'
+
+/** Perfil de conta isolado para um CLI de agente (armazenado em ~/.osvacode/cli-profiles). */
+export interface CliProfile {
+  id: string
+  agent: CliAgentId
+  name: string
+  /** Último usuário/e-mail detectado para exibição. */
+  account?: string
+}
+
 export const CLI_AGENT_LABEL: Record<CliAgentId, string> = {
   claude: 'Claude',
   cursor: 'Cursor',
@@ -122,6 +135,8 @@ export interface CliAuthStatus {
   agent: CliAgentId
   installed: boolean
   loggedIn: boolean | null
+  account?: string | null
+  profileId?: string | null
 }
 
 /** Um limite do plano: quanto já foi usado e quando zera. */
@@ -147,11 +162,24 @@ export interface CliLimits {
 /** Destino escolhido no campo de mensagem da conversa. */
 export type ComposerDestination = 'model' | 'shell'
 
-/** Comandos configuráveis para os CLIs executados no terminal integrado. */
+/** Comandos e perfis configuráveis para os CLIs executados no terminal integrado e chat. */
 export interface TerminalCliConfig {
   claudeCommand: string
   copilotCommand: string
   shellCommand: string
+  profiles?: CliProfile[]
+  /** Perfil ativo por agente. Ausente ou null = perfil padrão do sistema. */
+  activeProfiles?: Partial<Record<CliAgentId, string | null>>
+}
+
+export function cliProfilesFor(agent: CliAgentId, config?: TerminalCliConfig): CliProfile[] {
+  return (config?.profiles ?? []).filter((profile) => profile.agent === agent)
+}
+
+export function activeCliProfile(agent: CliAgentId, config?: TerminalCliConfig): CliProfile | null {
+  const id = config?.activeProfiles?.[agent]
+  if (!id) return null
+  return cliProfilesFor(agent, config).find((profile) => profile.id === id) ?? null
 }
 
 /** Uso dos modelos acessados pelo terminal: instalado e com sessão aberta. */
@@ -177,6 +205,8 @@ export interface TerminalSessionInfo {
   command: string
   running: boolean
   exitCode?: number | null
+  profileId?: string | null
+  profileName?: string | null
 }
 
 /** Eventos emitidos pelo terminal integrado para a interface. */

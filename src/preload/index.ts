@@ -129,7 +129,12 @@ const api: OsvaCodeApi = {
     return () => ipcRenderer.removeListener('game:logs', listener)
   },
   cliLimits: (fresh) => ipcRenderer.invoke('cli:limits', fresh),
-  cliAuth: (agent) => ipcRenderer.invoke('cli:auth', agent),
+  cliAuth: (agent, profileId) => ipcRenderer.invoke('cli:auth', agent, profileId),
+  cliProfileCreate: (agent, name) => ipcRenderer.invoke('cli:profile-create', agent, name),
+  cliProfileSelect: (agent, profileId) => ipcRenderer.invoke('cli:profile-select', agent, profileId),
+  cliProfileRename: (agent, profileId, name) => ipcRenderer.invoke('cli:profile-rename', agent, profileId, name),
+  cliProfileDelete: (agent, profileId) => ipcRenderer.invoke('cli:profile-delete', agent, profileId),
+  cliLogout: (agent, profileId) => ipcRenderer.invoke('cli:logout', agent, profileId),
   listSubagents: (folder) => ipcRenderer.invoke('cli:subagents', folder),
   terminalTools: () => ipcRenderer.invoke('terminal:tools'),
   terminalStart: (input) => ipcRenderer.invoke('terminal:start', input),

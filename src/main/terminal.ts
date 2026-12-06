@@ -5,14 +5,17 @@ import { homedir } from 'os'
 import { basename, join } from 'path'
 import { StringDecoder } from 'string_decoder'
 import type { IPty } from 'node-pty'
-import type {
-  CliUsageStatus,
-  TerminalCliConfig,
-  TerminalEvent,
-  TerminalSessionInfo,
-  TerminalTarget,
-  TerminalToolStatus
+import {
+  activeCliProfile,
+  type CliAuthAction,
+  type CliUsageStatus,
+  type TerminalCliConfig,
+  type TerminalEvent,
+  type TerminalSessionInfo,
+  type TerminalTarget,
+  type TerminalToolStatus
 } from '../shared/types'
+import { cliProfileEnv } from './cliProfiles'
 
 const MAX_HISTORY_CHARS = 200_000
 const nodeRequire = createRequire(import.meta.url)
@@ -462,11 +465,34 @@ function resolveCwd(cwd?: string | null): string {
   return homedir()
 }
 
+function chainAuth(
+  shell: string,
+  logoutCmd: string | null,
+  loginCmd: string | null,
+  runCmd: string
+): string {
+  const name = basename(shell).toLowerCase()
+  const powershell = name === 'powershell.exe' || name === 'pwsh.exe' || name === 'powershell' || name === 'pwsh'
+  if (powershell) {
+    const parts: string[] = []
+    if (logoutCmd) parts.push(logoutCmd)
+    if (loginCmd) parts.push(`${loginCmd}; if ($LASTEXITCODE -eq 0) { ${runCmd} }`)
+    else parts.push(runCmd)
+    return parts.join('; ')
+  }
+  const sep = process.platform === 'win32' ? ' & ' : ' ; '
+  if (logoutCmd && loginCmd) return `${logoutCmd}${sep}${loginCmd} && ${runCmd}`
+  if (loginCmd) return `${loginCmd} && ${runCmd}`
+  if (logoutCmd) return `${logoutCmd}${sep}${runCmd}`
+  return runCmd
+}
+
 function resolveCommandSpec(
   target: TerminalTarget,
   config: TerminalCliConfig | undefined,
   tools: TerminalToolStatus,
-  login: boolean
+  authAction: CliAuthAction | null,
+  extraArgs: string[] = []
 ): { shell: string; mode: 'interactive' | 'command'; command: string; display: string; missingHint?: string } {
   const userShell = config?.shellCommand?.trim() || defaultShell()
 
@@ -479,9 +505,14 @@ function resolveCommandSpec(
     }
   }
 
-  // Primeiro o login; se der certo, o próprio CLI continua aberto no terminal.
-  const withLogin = (command: string, loginArgs: string): string =>
-    login ? `${command} ${loginArgs} && ${command}` : command
+  const suffix = extraArgs.length ? ` ${extraArgs.join(' ')}` : ''
+  const withAuth = (baseCmd: string, logoutArgs: string | null, loginArgs: string | null): string => {
+    const runCmd = `${baseCmd}${suffix}`
+    if (!authAction) return runCmd
+    const logoutCmd = authAction === 'relogin' && logoutArgs ? `${baseCmd} ${logoutArgs}` : null
+    const loginCmd = loginArgs ? `${baseCmd} ${loginArgs}` : null
+    return chainAuth(userShell, logoutCmd, loginCmd, runCmd)
+  }
 
   if (target === 'cursor' || target === 'gemini') {
     const envPath = resolveShellPath()
@@ -489,8 +520,8 @@ function resolveCommandSpec(
     return {
       shell: userShell,
       mode: 'command',
-      // O Gemini pede o login sozinho ao abrir.
-      command: target === 'cursor' ? withLogin(name, 'login') : name,
+      // O Gemini usa /auth no modo interativo; para relogin enviamos /auth após abrir.
+      command: target === 'cursor' ? withAuth(name, 'logout', 'login') : `${name}${suffix}`,
       display: name,
       missingHint: findBinary(name, envPath)
         ? undefined
@@ -504,7 +535,7 @@ function resolveCommandSpec(
     return {
       shell: userShell,
       mode: 'command',
-      command: withLogin(name, 'auth login'),
+      command: withAuth(name, null, 'auth login'),
       display: 'opencode',
       missingHint: found
         ? undefined
@@ -514,9 +545,7 @@ function resolveCommandSpec(
 
   if (target === 'claude') {
     const custom = config?.claudeCommand?.trim()
-    const command = login
-      ? withLogin(custom || 'claude', 'auth login')
-      : custom || (process.platform === 'win32' && tools.claude ? tools.claude : 'claude')
+    const base = custom || (process.platform === 'win32' && tools.claude ? tools.claude : 'claude')
     const missingHint =
       !custom && !tools.claude
         ? 'Aviso: binário "claude" não encontrado no PATH. Instale o Claude Code (`npm i -g @anthropic-ai/claude-code`) ou ajuste o comando em Configurações → Terminal.\r\n'
@@ -524,7 +553,7 @@ function resolveCommandSpec(
     return {
       shell: userShell,
       mode: 'command',
-      command,
+      command: withAuth(base, 'auth logout', 'auth login'),
       display: custom || 'claude',
       missingHint
     }
@@ -532,11 +561,15 @@ function resolveCommandSpec(
 
   const custom = config?.copilotCommand?.trim()
   const detected = tools.copilot ? 'copilot' : tools.gh ? 'gh copilot' : 'copilot'
-  const command = custom || (process.platform === 'win32' && tools.copilot ? tools.copilot : detected)
+  const base = custom || (process.platform === 'win32' && tools.copilot ? tools.copilot : detected)
   const missingHint =
     !custom && !tools.copilot && !tools.gh
       ? 'Aviso: "copilot" e "gh" não encontrados no PATH. Instale o GitHub Copilot CLI ou ajuste o comando em Configurações → Terminal.\r\n'
       : undefined
+  const command =
+    authAction && /^gh\s+copilot\b/.test(base)
+      ? chainAuth(userShell, null, 'gh auth login', `${base}${suffix}`)
+      : withAuth(base, null, 'login')
   return {
     shell: userShell,
     mode: 'command',
@@ -597,6 +630,7 @@ export function startTerminalSession(input: {
   restart?: boolean
   adoptSessionId?: string
   login?: boolean
+  authAction?: CliAuthAction
   config?: TerminalCliConfig
   /** Flags do modo de permissão, anexadas ao comando do CLI. */
   extraArgs?: string[]
@@ -635,12 +669,15 @@ export function startTerminalSession(input: {
   const cwd = resolveCwd(input.cwd)
   const cols = Math.max(10, Math.round(input.cols ?? 96))
   const rows = Math.max(4, Math.round(input.rows ?? 26))
-  const spec = resolveCommandSpec(input.target, input.config, tools, input.login === true)
-  // flags fixas do app (nunca texto do usuário); com login, valem para o CLI aberto depois dele
-  if (spec.mode === 'command' && input.extraArgs?.length) spec.command = `${spec.command} ${input.extraArgs.join(' ')}`
+  const authAction: CliAuthAction | null = input.authAction ?? (input.login === true ? 'login' : null)
+  const spec = resolveCommandSpec(input.target, input.config, tools, authAction, input.extraArgs ?? [])
+
+  const profile = input.target !== 'shell' ? activeCliProfile(input.target, input.config) : null
+  const profileEnv = input.target !== 'shell' ? cliProfileEnv(input.target, input.config) : {}
 
   const env: NodeJS.ProcessEnv = {
     ...process.env,
+    ...profileEnv,
     PATH: envPath,
     TERM: 'xterm-256color',
     COLORTERM: 'truecolor',
@@ -660,8 +697,16 @@ export function startTerminalSession(input: {
     cwd,
     command: spec.display,
     running: true,
-    exitCode: null
+    exitCode: null,
+    ...(input.target !== 'shell' ? { profileId: profile?.id ?? null, profileName: profile?.name ?? null } : {})
   }
+
+  const initialInput =
+    input.initialInput !== undefined
+      ? input.initialInput
+      : input.target === 'gemini' && authAction === 'relogin'
+        ? '/auth'
+        : undefined
 
   const session: ActiveSession = {
     info,
@@ -669,11 +714,12 @@ export function startTerminalSession(input: {
     decoder: new StringDecoder('utf8'),
     history: '',
     stdoutBuffer: '',
-    ...(input.initialInput !== undefined ? { pendingInitialInput: input.initialInput } : {})
+    ...(initialInput !== undefined ? { pendingInitialInput: initialInput } : {})
   }
   sessions.set(input.sessionId, session)
 
-  const headerLine = `\x1b[90m[${spec.display} · ${cwd}]\x1b[0m\r\n`
+  const profileTag = profile ? ` · ${profile.name}` : ''
+  const headerLine = `\x1b[90m[${spec.display}${profileTag} · ${cwd}]\x1b[0m\r\n`
   appendHistory(session, headerLine)
   emitEvent({ sessionId: input.sessionId, type: 'status', session: { ...info } })
   emitEvent({ sessionId: input.sessionId, type: 'data', data: headerLine })

@@ -22,6 +22,7 @@ import type {
   BrowserState,
   DiffLine,
   FileChange,
+  TerminalCliConfig,
   TerminalTarget,
   WorkspaceDocument,
   WorkspaceFileContent
@@ -93,6 +94,9 @@ export function Workbench({
   onToggleMainTerminal,
   terminalTarget,
   onTerminalTarget,
+  terminalConfig,
+  onTerminalConfigChange,
+  onOpenTerminalSettings,
   terminalInMainView,
   onBringTerminalToPanel,
   changes,
@@ -125,6 +129,9 @@ export function Workbench({
   onToggleMainTerminal?: () => void
   terminalTarget: TerminalTarget
   onTerminalTarget: (target: TerminalTarget) => void
+  terminalConfig?: TerminalCliConfig
+  onTerminalConfigChange?: (next: TerminalCliConfig) => void
+  onOpenTerminalSettings?: () => void
   terminalInMainView?: boolean
   onBringTerminalToPanel?: () => void
   changes: FileChange[]
@@ -706,6 +713,9 @@ export function Workbench({
               folder={folder}
               target={terminalTarget}
               onTargetChange={onTerminalTarget}
+              terminalConfig={terminalConfig}
+              onTerminalConfigChange={onTerminalConfigChange}
+              onOpenTerminalSettings={onOpenTerminalSettings}
             />
           )}
         </div>

@@ -15,6 +15,7 @@ import type {
   ChatMessage,
   ChatSendOptions,
   CliAgentId,
+  CliAuthAction,
   CliLimits,
   CliUsageStatus,
   ComposerDestination,
@@ -26,9 +27,25 @@ import type {
   RemoteChatStub,
   SlashCommand,
   StreamEvent,
+  TerminalCliConfig,
   TerminalTarget
 } from '../../shared/types'
-import { AUTOMATION_HOOK_PORT, CLI_AGENT_LABEL, CLI_PREFIX, CLI_AGENT_EFFORTS, cliAgentLabel, cliChoiceValue, modelChoiceValue, normalizeCliEffort, normalizePermissionMode, parseCliChoice, parseCliModel, parseModelChoice } from '../../shared/types'
+import {
+  activeCliProfile,
+  AUTOMATION_HOOK_PORT,
+  CLI_AGENT_LABEL,
+  CLI_PREFIX,
+  CLI_AGENT_EFFORTS,
+  cliAgentLabel,
+  cliChoiceValue,
+  cliProfilesFor,
+  modelChoiceValue,
+  normalizeCliEffort,
+  normalizePermissionMode,
+  parseCliChoice,
+  parseCliModel,
+  parseModelChoice
+} from '../../shared/types'
 import type { DesignKind } from '../../shared/design'
 import { DESIGN_KINDS } from '../../shared/design'
 import { AgentCard } from './components/AgentCard'
@@ -410,7 +427,11 @@ function UsageFooter({
   runningTerminals,
   runningIds,
   compactingIds,
-  onCompact
+  onCompact,
+  terminalConfig,
+  onTerminalConfigChange,
+  onSwitchAccount,
+  onManageAccounts
 }: {
   items: CliUsageStatus[]
   limits: CliLimits[]
@@ -423,11 +444,18 @@ function UsageFooter({
   runningIds: string[]
   compactingIds: string[]
   onCompact: (conversationId: string) => void
+  terminalConfig?: TerminalCliConfig
+  onTerminalConfigChange: (next: TerminalCliConfig) => void
+  onSwitchAccount: (agent: CliAgentId, action: CliAuthAction) => void
+  onManageAccounts: () => void
 }): JSX.Element {
   const [openId, setOpenId] = useState<string | null>(null)
   const open = openId === ALL_SESSIONS
   const [view, setView] = useState<'compact' | 'detailed'>('compact')
   const [hoverId, setHoverId] = useState<string | null>(null)
+  const [creatingAgent, setCreatingAgent] = useState<CliAgentId | null>(null)
+  const [newProfileName, setNewProfileName] = useState('')
+  const [profileBusy, setProfileBusy] = useState(false)
   const [, setTick] = useState(0)
 
   // mantém "atualizado há…" andando entre uma leitura e outra
@@ -493,12 +521,15 @@ function UsageFooter({
     <div
       className="app-footer-usage"
       onMouseLeave={() => {
+        if (creatingAgent) return
         setOpenId(null)
         setHoverId(null)
       }}
     >
       {items.map((item) => {
         const plan = limits.find((entry) => entry.agent === item.id)
+        const profiles = cliProfilesFor(item.id, terminalConfig)
+        const activeProfile = activeCliProfile(item.id, terminalConfig)
         const label = !item.installed
           ? 'não instalado'
           : plan?.problem === 'login'
@@ -531,6 +562,7 @@ function UsageFooter({
           >
             <span className={`app-footer-cli-dot ${item.running ? 'on' : item.installed ? 'idle' : ''}`} />
             <span className="app-footer-model">{item.label}</span>
+            {activeProfile && <span className="app-footer-profile">{activeProfile.name}</span>}
             {hasLimits ? (
               plan.limits.filter((limit) => !limit.detail).map((limit) => (
                 <span key={`${limit.kind}:${limit.label}`} className="app-footer-meta">
@@ -571,6 +603,125 @@ function UsageFooter({
                   )}
                   {item.installed && (
                     <>
+                      <div className="usage-hover-accounts">
+                        <div className="usage-hover-accounts-head">
+                          <span>Conta</span>
+                          <button
+                            type="button"
+                            className="usage-hover-link"
+                            onClick={() => {
+                              setOpenId(null)
+                              setCreatingAgent(null)
+                              onSwitchAccount(item.id, plan?.problem === 'login' ? 'login' : 'relogin')
+                            }}
+                          >
+                            {plan?.problem === 'login' ? 'Fazer login' : 'Trocar login'}
+                          </button>
+                          <button
+                            type="button"
+                            className="usage-hover-link"
+                            onClick={() => {
+                              setOpenId(null)
+                              setCreatingAgent(null)
+                              onManageAccounts()
+                            }}
+                          >
+                            Gerenciar
+                          </button>
+                        </div>
+                        <div className="usage-hover-account-chips">
+                          <button
+                            type="button"
+                            className={!activeProfile ? 'active' : ''}
+                            disabled={profileBusy}
+                            onClick={() => {
+                              if (!activeProfile || profileBusy) return
+                              setProfileBusy(true)
+                              void window.api
+                                .cliProfileSelect(item.id, null)
+                                .then(onTerminalConfigChange)
+                                .finally(() => setProfileBusy(false))
+                            }}
+                          >
+                            Padrão
+                          </button>
+                          {profiles.map((profile) => {
+                            const isActive = activeProfile?.id === profile.id
+                            return (
+                              <button
+                                key={profile.id}
+                                type="button"
+                                className={isActive ? 'active' : ''}
+                                title={profile.account || profile.name}
+                                disabled={profileBusy}
+                                onClick={() => {
+                                  if (isActive || profileBusy) return
+                                  setProfileBusy(true)
+                                  void window.api
+                                    .cliProfileSelect(item.id, profile.id)
+                                    .then(onTerminalConfigChange)
+                                    .finally(() => setProfileBusy(false))
+                                }}
+                              >
+                                {profile.name}
+                              </button>
+                            )
+                          })}
+                          {creatingAgent !== item.id && (
+                            <button
+                              type="button"
+                              className="add"
+                              onClick={() => {
+                                setCreatingAgent(item.id)
+                                setNewProfileName('')
+                              }}
+                            >
+                              + Nova
+                            </button>
+                          )}
+                        </div>
+                        {creatingAgent === item.id && (
+                          <form
+                            className="usage-hover-account-form"
+                            onSubmit={(event) => {
+                              event.preventDefault()
+                              const clean = newProfileName.trim()
+                              if (!clean || profileBusy) return
+                              setProfileBusy(true)
+                              void window.api
+                                .cliProfileCreate(item.id, clean)
+                                .then((res) => {
+                                  onTerminalConfigChange(res.terminal)
+                                  setCreatingAgent(null)
+                                  setNewProfileName('')
+                                  setOpenId(null)
+                                  onSwitchAccount(item.id, 'login')
+                                })
+                                .finally(() => setProfileBusy(false))
+                            }}
+                          >
+                            <input
+                              value={newProfileName}
+                              placeholder="Nome da conta (ex.: Trabalho)"
+                              autoFocus
+                              onChange={(event) => setNewProfileName(event.target.value)}
+                              disabled={profileBusy}
+                            />
+                            <button type="submit" disabled={profileBusy || !newProfileName.trim()}>
+                              Criar
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setCreatingAgent(null)
+                                setNewProfileName('')
+                              }}
+                            >
+                              Cancelar
+                            </button>
+                          </form>
+                        )}
+                      </div>
                       <p className="usage-hover-updated">
                         {agentSessions.length === 0
                           ? 'Nenhuma sessão deste agente.'
@@ -1157,9 +1308,11 @@ export default function App(): JSX.Element {
   const [draftAgent, setDraftAgent] = useState<CliAgentId | null>(readDraftAgent)
   const [draftModel, setDraftModel] = useState<string | null>(readDraftModel)
   const [draftEffort, setDraftEffort] = useState<string | null>(readDraftEffort)
-  // terminal do agente no lugar do chat, para o login
+  // terminal do agente no lugar do chat, para o login ou troca de conta
   const [agentTerminal, setAgentTerminal] = useState<CliAgentId | null>(null)
+  const [agentAuthRequest, setAgentAuthRequest] = useState<{ action: CliAuthAction; nonce: number } | null>(null)
   const [agentLogged, setAgentLogged] = useState<boolean | null>(null)
+  const [agentAuthAccount, setAgentAuthAccount] = useState<string | null>(null)
   const pendingLogin = useRef(new Map<string, CliAgentId>())
   const [runningTerminals, setRunningTerminals] = useState<string[]>([])
   const [fileChanges, setFileChanges] = useState<Record<string, FileChange[]>>({})
@@ -1489,12 +1642,16 @@ export default function App(): JSX.Element {
   useEffect(() => {
     if (!anonymous) {
       setAgentTerminal(null)
+      setAgentAuthRequest(null)
       return
     }
     let cancelled = false
     const agent = readDraftAgent() ?? 'claude'
     void window.api.cliAuth(agent).then((status) => {
-      if (!cancelled && status.installed && status.loggedIn === false && !activeIdRef.current) setAgentTerminal(agent)
+      if (!cancelled && status.installed && status.loggedIn === false && !activeIdRef.current) {
+        setAgentAuthRequest(null)
+        setAgentTerminal(agent)
+      }
     })
     return () => {
       cancelled = true
@@ -1502,8 +1659,10 @@ export default function App(): JSX.Element {
   }, [anonymous])
 
   // Enquanto o terminal de login está aberto, percebe quando o login termina.
+  const activeAgentProfileId = agentTerminal ? activeCliProfile(agentTerminal, settings?.terminal)?.id ?? null : null
   useEffect(() => {
     setAgentLogged(null)
+    setAgentAuthAccount(null)
     if (!agentTerminal) return
     let cancelled = false
     let timer = 0
@@ -1511,14 +1670,19 @@ export default function App(): JSX.Element {
       const status = await window.api.cliAuth(agentTerminal).catch(() => null)
       if (cancelled) return
       setAgentLogged(status?.loggedIn ?? null)
+      setAgentAuthAccount(status?.account ?? null)
       if (status?.loggedIn !== true) timer = window.setTimeout(() => void check(), 3000)
     }
-    void check()
+    if (agentAuthRequest?.action === 'relogin') {
+      timer = window.setTimeout(() => void check(), 2500)
+    } else {
+      void check()
+    }
     return () => {
       cancelled = true
       window.clearTimeout(timer)
     }
-  }, [agentTerminal])
+  }, [agentTerminal, activeAgentProfileId, agentAuthRequest?.nonce])
 
   useEffect(() => {
     void window.api.getSettings().then(setSettings)
@@ -2540,6 +2704,7 @@ export default function App(): JSX.Element {
       const chosen = conversationsRef.current.find((c) => c.id === id)
       setActiveId(id)
       setAgentTerminal(null)
+      setAgentAuthRequest(null)
       setSection('chats')
       setOpenTabIds((prev) => (prev.includes(id) ? prev : [...prev, id]))
       // só uma conversa vazia pode passar a pertencer ao Shell aberto
@@ -2771,6 +2936,20 @@ export default function App(): JSX.Element {
     },
     []
   )
+
+  const syncTerminalConfig = useCallback(
+    (nextTerminal: TerminalCliConfig) => {
+      setSettings((current) => (current ? { ...current, terminal: nextTerminal } : current))
+      void refreshLimits(true)
+    },
+    [refreshLimits]
+  )
+
+  const openAgentAuth = useCallback((agent: CliAgentId, action: CliAuthAction) => {
+    setSection('chats')
+    setAgentTerminal(agent)
+    setAgentAuthRequest({ action, nonce: Date.now() })
+  }, [])
 
   const createDesign = useCallback((kind: DesignKind) => {
     const label = DESIGN_KINDS.find((item) => item.kind === kind)?.label ?? 'Design'
@@ -3183,6 +3362,7 @@ export default function App(): JSX.Element {
     // com o login feito, o chat já abre falando com esse agente
     if (agentTerminal && agentLogged) changeProvider(`${CLI_PREFIX}${agentTerminal}`)
     setAgentTerminal(null)
+    setAgentAuthRequest(null)
   }
   const activeProvider =
     settings?.providers.find((p) => p.id === (activeChoice.providerId ?? settings.activeProviderId)) ??
@@ -3283,6 +3463,7 @@ export default function App(): JSX.Element {
             setSection('chats')
             setComposerDestination('model')
             setAgentTerminal(null)
+            setAgentAuthRequest(null)
             void startNewConversation()
           }}
           onDelete={deleteConversation}
@@ -3599,9 +3780,14 @@ export default function App(): JSX.Element {
           <div className="chat-terminal-stage">
             <div className="agent-login-bar">
               <span>
-                {agentLogged
-                  ? `Login no ${CLI_AGENT_LABEL[agentStage]} feito. Continue no terminal ou passe para o chat.`
-                  : `Faça o login no ${CLI_AGENT_LABEL[agentStage]} abaixo. Depois, se quiser, passe para o chat.`}
+                {(() => {
+                  const profile = activeCliProfile(agentStage, settings?.terminal)
+                  const profileSuffix = profile ? ` (${profile.name})` : ''
+                  const accountSuffix = agentAuthAccount ? ` · ${agentAuthAccount}` : ''
+                  return agentLogged
+                    ? `Login no ${CLI_AGENT_LABEL[agentStage]}${profileSuffix} feito${accountSuffix}. Continue no terminal ou passe para o chat.`
+                    : `Faça o login no ${CLI_AGENT_LABEL[agentStage]}${profileSuffix} abaixo. Depois, se quiser, passe para o chat.`
+                })()}
               </span>
               <button type="button" onClick={exitAgentTerminal}>
                 Ir para o chat
@@ -3611,6 +3797,7 @@ export default function App(): JSX.Element {
               conversationKey="__login__"
               target={agentStage}
               onTargetChange={(next) => {
+                setAgentAuthRequest(null)
                 if (next !== 'shell') {
                   setAgentTerminal(next)
                   return
@@ -3621,6 +3808,13 @@ export default function App(): JSX.Element {
               }}
               hideInputBar
               login
+              authAction={agentAuthRequest}
+              terminalConfig={settings?.terminal}
+              onTerminalConfigChange={syncTerminalConfig}
+              onOpenTerminalSettings={() => {
+                setSettingsTab('terminal')
+                setSettingsOpen(true)
+              }}
             />
           </div>
         ) : composerDestination !== 'model' ? (
@@ -3635,11 +3829,18 @@ export default function App(): JSX.Element {
                   return
                 }
                 setComposerDestination('model')
+                setAgentAuthRequest(null)
                 setAgentTerminal(next)
               }}
               hideInputBar
               onExitToChat={() => setComposerDestination('model')}
               permissionMode={activeKind === 'dev' ? mode : undefined}
+              terminalConfig={settings?.terminal}
+              onTerminalConfigChange={syncTerminalConfig}
+              onOpenTerminalSettings={() => {
+                setSettingsTab('terminal')
+                setSettingsOpen(true)
+              }}
             />
           </div>
         ) : (
@@ -3757,7 +3958,14 @@ export default function App(): JSX.Element {
                         <ErrorBubble
                           message={item.content}
                           resumable={item.resumable}
-                          onLogin={item.loginAgent ? () => setAgentTerminal(item.loginAgent ?? null) : undefined}
+                          onLogin={
+                            item.loginAgent
+                              ? () => {
+                                  setAgentAuthRequest(null)
+                                  setAgentTerminal(item.loginAgent ?? null)
+                                }
+                              : undefined
+                          }
                           canRetry={!busy}
                           onRetry={retry}
                         />
@@ -4107,6 +4315,7 @@ export default function App(): JSX.Element {
                     onChange={(e) => {
                       if (e.target.value === 'agent') {
                         setComposerDestination('model')
+                        setAgentAuthRequest(null)
                         setAgentTerminal(activeAgent ?? 'claude')
                         return
                       }
@@ -4237,7 +4446,10 @@ export default function App(): JSX.Element {
                 swapPanes()
                 openArtifactIn(id, draft)
               }}
-              onLogin={(agent) => setAgentTerminal(agent)}
+              onLogin={(agent) => {
+                setAgentAuthRequest(null)
+                setAgentTerminal(agent)
+              }}
             />
           </>
         )}
@@ -4269,6 +4481,12 @@ export default function App(): JSX.Element {
             }}
             terminalTarget={terminalTarget}
             onTerminalTarget={setTerminalTarget}
+            terminalConfig={settings?.terminal}
+            onTerminalConfigChange={syncTerminalConfig}
+            onOpenTerminalSettings={() => {
+              setSettingsTab('terminal')
+              setSettingsOpen(true)
+            }}
             terminalInMainView={terminalModeActive}
             onBringTerminalToPanel={() => {
               setComposerDestination('model')
@@ -4360,6 +4578,13 @@ export default function App(): JSX.Element {
           runningIds={Object.keys(running)}
           compactingIds={compactingIds}
           onCompact={compactConversation}
+          terminalConfig={settings?.terminal}
+          onTerminalConfigChange={syncTerminalConfig}
+          onSwitchAccount={openAgentAuth}
+          onManageAccounts={() => {
+            setSettingsTab('terminal')
+            setSettingsOpen(true)
+          }}
         />
       </footer>
 
@@ -4385,6 +4610,13 @@ export default function App(): JSX.Element {
             setSettings(next)
             const status = await window.api.saveSettings(next)
             setMcpStatus(status)
+            void refreshLimits(true)
+          }}
+          onTerminalConfigSync={syncTerminalConfig}
+          onCliAuthAction={(agent, action) => {
+            setSettingsOpen(false)
+            setSettingsTab('modelos')
+            openAgentAuth(agent, action)
           }}
         />
       )}

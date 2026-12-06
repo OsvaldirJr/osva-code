@@ -26,7 +26,26 @@ import { join } from 'path'
 import { randomUUID } from 'crypto'
 import { DEFAULT_OPENWEBUI_URL, loadSettings, saveSettings } from './config'
 import { listSubagents } from './subagents'
-import { cliAuthStatus, readCliLimits, closeAllCliAgents, isCliAgentRunning, runCliAgent, ptyModeArgs, COMPACT_PROMPT, compactEmit } from './cliAgents'
+import {
+  clearCliLimitsCache,
+  cliAuthStatus,
+  closeAllCliAgents,
+  compactEmit,
+  COMPACT_PROMPT,
+  isCliAgentRunning,
+  logoutCliAgent,
+  ptyModeArgs,
+  readCliLimits,
+  runCliAgent
+} from './cliAgents'
+import {
+  createCliProfile,
+  deleteCliProfile,
+  normalizeTerminalConfig,
+  renameCliProfile,
+  selectCliProfile,
+  setCliProfileAccount
+} from './cliProfiles'
 import { McpManager } from './mcp'
 import { runTeam } from './agents'
 import { runFlow } from './flows'
@@ -105,8 +124,10 @@ import { designInstructions } from '../shared/design'
 import { ARTIFACT_INSTRUCTIONS } from '../shared/artifactPrompt'
 import type {
   CliAgentId,
+  CliAuthAction,
   TerminalTarget,
- AutomationHookEvent } from '../shared/types'
+  AutomationHookEvent
+} from '../shared/types'
 import type {
   AppSettings,
   AuthSession,
@@ -364,8 +385,13 @@ function registerIpc(): void {
   ipcMain.handle('settings:get', () => settings)
 
   ipcMain.handle('settings:save', async (_event, next: AppSettings) => {
-    settings = next
+    const prevActive = JSON.stringify(settings.terminal?.activeProfiles ?? {})
+    const normalizedTerminal = normalizeTerminalConfig(next.terminal)
+    settings = { ...next, terminal: normalizedTerminal }
     saveSettings(settings)
+    if (prevActive !== JSON.stringify(normalizedTerminal.activeProfiles ?? {})) {
+      clearCliLimitsCache()
+    }
     const servers = allMcpServers()
     await mcp.sync(servers)
     return mcp.status(servers)
@@ -1008,8 +1034,54 @@ function registerIpc(): void {
   })
   ipcMain.handle('terminal:tools', () => detectTerminalTools())
   ipcMain.handle('cli:limits', (_event, fresh?: boolean) => readCliLimits(settings.terminal, fresh === true))
-  ipcMain.handle('cli:auth', (_event, agent: CliAgentId) => cliAuthStatus(agent, settings.terminal))
-  ipcMain.handle('cli:subagents', (_event, folder: string | null) => listSubagents(folder || null))
+  ipcMain.handle('cli:auth', async (_event, agent: CliAgentId, profileId?: string | null) => {
+    const status = await cliAuthStatus(agent, settings.terminal, profileId)
+    if (status.profileId && status.account) {
+      const current = settings.terminal?.profiles?.find((p) => p.agent === agent && p.id === status.profileId)
+      if (current && current.account !== status.account) {
+        settings = {
+          ...settings,
+          terminal: setCliProfileAccount(settings.terminal, agent, status.profileId, status.account)
+        }
+        saveSettings(settings)
+      }
+    }
+    return status
+  })
+  ipcMain.handle('cli:profile-create', (_event, agent: CliAgentId, name: string) => {
+    const { profile, terminal } = createCliProfile(settings.terminal, agent, name)
+    settings = { ...settings, terminal }
+    saveSettings(settings)
+    clearCliLimitsCache(agent)
+    return { profile, terminal }
+  })
+  ipcMain.handle('cli:profile-select', (_event, agent: CliAgentId, profileId: string | null) => {
+    const terminal = selectCliProfile(settings.terminal, agent, profileId)
+    settings = { ...settings, terminal }
+    saveSettings(settings)
+    clearCliLimitsCache(agent)
+    return terminal
+  })
+  ipcMain.handle('cli:profile-rename', (_event, agent: CliAgentId, profileId: string, name: string) => {
+    const terminal = renameCliProfile(settings.terminal, agent, profileId, name)
+    settings = { ...settings, terminal }
+    saveSettings(settings)
+    return terminal
+  })
+  ipcMain.handle('cli:profile-delete', async (_event, agent: CliAgentId, profileId: string) => {
+    await logoutCliAgent(agent, settings.terminal, profileId).catch(() => {})
+    const terminal = deleteCliProfile(settings.terminal, agent, profileId)
+    settings = { ...settings, terminal }
+    saveSettings(settings)
+    clearCliLimitsCache(agent)
+    return terminal
+  })
+  ipcMain.handle('cli:logout', async (_event, agent: CliAgentId, profileId?: string | null) => {
+    const res = await logoutCliAgent(agent, settings.terminal, profileId)
+    clearCliLimitsCache(agent)
+    return res
+  })
+  ipcMain.handle('cli:subagents', (_event, folder: string | null) => listSubagents(folder || null, settings.terminal))
   ipcMain.handle('cli:usage', () =>
     listCliUsage().map((item) => ({ ...item, running: item.running || isCliAgentRunning(item.id) }))
   )
@@ -1027,22 +1099,33 @@ function registerIpc(): void {
         restart?: boolean
         adoptSessionId?: string
         login?: boolean
+        authAction?: CliAuthAction
         permissionMode?: PermissionMode
       }
     ) => {
-      let { cwd, login } = input
+      let { cwd, login, authAction } = input
       const extraArgs =
         input.target !== 'shell' && input.permissionMode
           ? ptyModeArgs(input.target, normalizePermissionMode(input.permissionMode), settings.terminal)
           : []
-      if (login && input.target !== 'shell') {
-        login = (await cliAuthStatus(input.target, settings.terminal)).loggedIn === false
-        if (!cwd) {
-          cwd = join(app.getPath('userData'), 'cli-chat')
-          mkdirSync(cwd, { recursive: true })
+      if (input.target !== 'shell') {
+        if (authAction) {
+          login = true
+          if (!cwd) {
+            cwd = join(app.getPath('userData'), 'cli-chat')
+            mkdirSync(cwd, { recursive: true })
+          }
+        } else if (login) {
+          const shouldLogin = (await cliAuthStatus(input.target, settings.terminal)).loggedIn === false
+          login = shouldLogin
+          if (shouldLogin) authAction = 'login'
+          if (!cwd) {
+            cwd = join(app.getPath('userData'), 'cli-chat')
+            mkdirSync(cwd, { recursive: true })
+          }
         }
       }
-      return startTerminalSession({ ...input, cwd, login, config: settings.terminal, extraArgs })
+      return startTerminalSession({ ...input, cwd, login, authAction, config: settings.terminal, extraArgs })
     }
   )
   ipcMain.handle('terminal:write', (_event, sessionId: string, data: string) => {
