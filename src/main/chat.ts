@@ -5,12 +5,14 @@ import type {
   ChatCompletionMessageParam,
   ChatCompletionTool
 } from 'openai/resources/chat/completions'
-import type { ChatMessage, FileChange, ProviderConfig, StreamEvent } from '../shared/types'
+import type { ChatMessage, FileChange, PermissionKind, PermissionPreview, ProviderConfig, StreamEvent } from '../shared/types'
 import { normalizeDesign, type DesignContext } from '../shared/design'
-import type { McpManager } from './mcp'
+import type { McpTools } from './mcp'
 import { beginFileChange } from './changes'
 import { applyWorkspaceEdit, normalizeWorkspacePath } from './fileEdit'
+import { insideFolder } from './permissionModes'
 import { runInFolder, searchWorkspace } from './workspaceActions'
+import { designsFromToolResult, isCanvaServer } from '../shared/canva'
 import { explainToolCall, summarizeToolResult, SIMPLIFY_SYSTEM_PROMPT } from './humanizer'
 
 /**
@@ -203,7 +205,7 @@ const DESIGN_TOOL: ChatCompletionTool = {
   }
 }
 
-function buildTools(mcp: McpManager, design: boolean): ChatCompletionTool[] {
+function buildTools(mcp: McpTools, design: boolean): ChatCompletionTool[] {
   const all = mcp.listNamespacedTools()
   const hasReadText = all.some(
     (entry) => entry.serverId === '__workspace' && entry.tool.name === 'read_text_file'
@@ -470,7 +472,7 @@ function findJsonObjects(text: string): string[] {
  * (ex.: {"name": "tool", "arguments": {...}}) em vez de usar o mecanismo
  * nativo. Este fallback detecta esses casos e converte em chamadas reais.
  */
-function extractTextualToolCalls(text: string, mcp: McpManager): PendingToolCall[] {
+function extractTextualToolCalls(text: string, mcp: McpTools): PendingToolCall[] {
   const calls: PendingToolCall[] = []
   for (const candidate of findJsonObjects(text)) {
     try {
@@ -508,6 +510,50 @@ export interface PermissionRequest {
   toolName: string
   serverName: string
   explanation: string
+  /** O que a ferramenta faz; o modo de permissão decide por aqui. Ausente = 'other'. */
+  kind?: PermissionKind
+  /** Arquivo que a edição toca, para saber se está dentro da pasta. */
+  path?: string
+  /** Diff ou comando exato mostrado no cartão. */
+  preview?: PermissionPreview
+  /** Recebe o texto editado pelo usuário antes de aprovar; ausente = não editável. */
+  applyEdit?: (text: string) => void
+}
+
+/** Caminho que decide o modo: num move_file, a ponta que estiver fora da pasta. */
+function editTarget(folder: string | null, args: Record<string, unknown>): string | undefined {
+  const paths = [args.path, args.source, args.destination].filter((p): p is string => typeof p === 'string' && !!p)
+  return paths.find((p) => !insideFolder(folder, p)) ?? paths[0]
+}
+
+const WORKSPACE_KIND: Record<string, PermissionKind> = {
+  list_directory: 'read',
+  read_text_file: 'read',
+  read_file: 'read',
+  read_multiple_files: 'read',
+  search_files: 'read',
+  get_file_info: 'read',
+  directory_tree: 'read',
+  list_allowed_directories: 'read',
+  write_file: 'edit',
+  edit_file: 'edit',
+  create_directory: 'edit',
+  move_file: 'edit'
+}
+
+/** Prévia da edição de uma ferramenta de arquivo do app (write_file/edit_file). */
+function workspacePreview(toolName: string, args: Record<string, unknown>): PermissionPreview | undefined {
+  const path = typeof args.path === 'string' ? args.path : ''
+  if (!path) return undefined
+  if (toolName === 'write_file' && typeof args.content === 'string') {
+    return { kind: 'diff', path, before: '', after: args.content }
+  }
+  if (toolName === 'edit_file' && Array.isArray(args.edits)) {
+    const edits = args.edits.filter((e): e is Record<string, unknown> => !!e && typeof e === 'object')
+    const text = (key: string): string => edits.map((e) => (typeof e[key] === 'string' ? e[key] : '')).join('\n…\n')
+    return { kind: 'diff', path, before: text('oldText'), after: text('newText') }
+  }
+  return undefined
 }
 
 export interface ChatRunResult {
@@ -545,7 +591,7 @@ export async function runChat(options: {
   provider: ProviderConfig
   systemPrompt: string
   history: ChatMessage[]
-  mcp: McpManager
+  mcp: McpTools
   emit: (event: StreamEvent) => void
   requestPermission: (request: PermissionRequest) => Promise<'allow' | 'deny'>
   signal: AbortSignal
@@ -740,9 +786,9 @@ export async function runChat(options: {
           } catch {
             parsed = {}
           }
-          const command = typeof parsed.command === 'string' ? parsed.command : ''
+          let command = typeof parsed.command === 'string' ? parsed.command : ''
           const query = typeof parsed.query === 'string' ? parsed.query : ''
-          const explanation =
+          let explanation =
             localName === 'run_command'
               ? `Vou rodar este comando na pasta de trabalho:\n${command || '(vazio)'}`
               : `Vou buscar “${query || '(vazio)'}” nos arquivos da pasta.`
@@ -751,7 +797,17 @@ export async function runChat(options: {
             fullName: localName,
             toolName: localName,
             serverName: 'Pasta de trabalho',
-            explanation
+            explanation,
+            kind: localName === 'run_command' ? 'execute' : 'read',
+            ...(localName === 'run_command'
+              ? {
+                  preview: { kind: 'command' as const, command },
+                  applyEdit: (text: string) => {
+                    command = text
+                    explanation = `Vou rodar este comando na pasta de trabalho:\n${command || '(vazio)'}`
+                  }
+                }
+              : {})
           })
           if (signal.aborted) {
             emit({ type: 'done' })
@@ -826,13 +882,23 @@ export async function runChat(options: {
             ? WORKSPACE_DESCRIPTION[toolName]
             : entry?.tool.description
         const explanation = explainToolCall(serverName, toolName, shownDescription, tc.args)
+        const workspaceTool = entry?.serverId === '__workspace'
+        let previewArgs: Record<string, unknown> = {}
+        try {
+          previewArgs = tc.args ? (JSON.parse(tc.args) as Record<string, unknown>) : {}
+        } catch {
+          previewArgs = {}
+        }
 
         const decision = await requestPermission({
           callId: tc.id,
           fullName: tc.name,
           toolName,
           serverName,
-          explanation
+          explanation,
+          kind: workspaceTool ? (WORKSPACE_KIND[toolName] ?? 'other') : 'other',
+          path: workspaceTool ? editTarget(folder, previewArgs) : undefined,
+          preview: workspaceTool ? workspacePreview(toolName, previewArgs) : undefined
         })
         if (signal.aborted) {
           emit({ type: 'done' })
@@ -895,6 +961,13 @@ export async function runChat(options: {
 
         if (ok && finishChange) {
           for (const change of finishChange()) emit({ type: 'file-change', change })
+        }
+
+        const serverConfig = entry ? mcp.serverConfig(entry.serverId) : undefined
+        if (ok && serverConfig && isCanvaServer(serverConfig)) {
+          for (const design of designsFromToolResult(resultText)) {
+            emit({ type: 'canva-design', callId: tc.id, design })
+          }
         }
 
         const summary =

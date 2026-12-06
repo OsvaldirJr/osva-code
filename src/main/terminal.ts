@@ -336,6 +336,11 @@ function nvmBinDirs(home: string): string[] {
   }
 }
 
+/** PATH já resolvido, sem abrir o shell de login (null se ainda não foi calculado). */
+export function cachedShellPath(): string | null {
+  return cachedEnvPath
+}
+
 export function resolveShellPath(forceRefresh = false): string {
   if (cachedEnvPath && !forceRefresh) return cachedEnvPath
   const home = homedir()
@@ -405,16 +410,22 @@ function binaryExtensions(): string[] {
 }
 
 export function findBinary(name: string, envPath: string): string | null {
+  return findAllBinaries(name, envPath)[0] ?? null
+}
+
+/** Todas as cópias executáveis de `name` no PATH, na ordem em que aparecem. */
+export function findAllBinaries(name: string, envPath: string): string[] {
   const extensions = binaryExtensions()
+  const found: string[] = []
   for (const dir of envPath.split(pathDelimiter())) {
     if (!dir) continue
     for (const ext of extensions) {
       const suffix = ext && name.toLowerCase().endsWith(ext.toLowerCase()) ? '' : ext
       const candidate = join(dir, name + suffix)
-      if (isExecutable(candidate)) return candidate
+      if (!found.includes(candidate) && isExecutable(candidate)) found.push(candidate)
     }
   }
-  return null
+  return found
 }
 
 /** O instalador oficial do OpenCode põe o binário em ~/.opencode/bin, que nem sempre está no PATH. */
@@ -587,6 +598,8 @@ export function startTerminalSession(input: {
   adoptSessionId?: string
   login?: boolean
   config?: TerminalCliConfig
+  /** Flags do modo de permissão, anexadas ao comando do CLI. */
+  extraArgs?: string[]
 }): TerminalSessionInfo {
   const previous = sessions.get(input.sessionId)
   if (!input.restart && previous?.info.running) {
@@ -623,6 +636,8 @@ export function startTerminalSession(input: {
   const cols = Math.max(10, Math.round(input.cols ?? 96))
   const rows = Math.max(4, Math.round(input.rows ?? 26))
   const spec = resolveCommandSpec(input.target, input.config, tools, input.login === true)
+  // flags fixas do app (nunca texto do usuário); com login, valem para o CLI aberto depois dele
+  if (spec.mode === 'command' && input.extraArgs?.length) spec.command = `${spec.command} ${input.extraArgs.join(' ')}`
 
   const env: NodeJS.ProcessEnv = {
     ...process.env,

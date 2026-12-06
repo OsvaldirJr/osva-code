@@ -1,6 +1,6 @@
 import type { AgentTeam, ChatMessage, ProviderConfig, StreamEvent } from '../shared/types'
 import { runChat, type PermissionRequest } from './chat'
-import type { McpManager } from './mcp'
+import type { McpTools } from './mcp'
 
 const HANDOFF_LIMIT = 8000
 
@@ -13,7 +13,7 @@ export async function runTeam(options: {
   providers: ProviderConfig[]
   systemPrompt: string
   history: ChatMessage[]
-  mcp: McpManager
+  mcp: McpTools
   emit: (event: StreamEvent) => void
   requestPermission: (request: PermissionRequest) => Promise<'allow' | 'deny'>
   signal: AbortSignal

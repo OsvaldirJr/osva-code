@@ -23,6 +23,7 @@ directories:
 files:
   - '!**/.vscode/*'
   - '!src/**/*'
+  - '!mobile/**/*'
   - '!release/**/*'
   - '!electron.vite.config.{js,ts,mjs,cjs}'
   - '!electron-builder.yml'
@@ -33,8 +34,13 @@ files:
 
 mac:
   # Apple Silicon (o Mac deste projeto). Para gerar também Intel, use [arm64, x64].
+  # O .zip é o pacote que a atualização automática baixa (o app troca o
+  # OsvaCode.app por conta própria, já que o build não tem assinatura da Apple).
   target:
     - target: dmg
+      arch:
+        - arm64
+    - target: zip
       arch:
         - arm64
   category: public.app-category.developer-tools
@@ -61,13 +67,18 @@ nsis:
   allowToChangeInstallationDirectory: true
   artifactName: ${productName}-${version}-setup.${ext}
 
-# Linux: AppImage (arquivo único, roda sem instalar). O electron-builder baixa
-# as ferramentas necessárias — builda direto do Mac.
+# Linux: AppImage (arquivo único, roda sem instalar) e .deb. Os dois se
+# atualizam sozinhos (o .deb pede a senha de administrador ao instalar).
+# O electron-builder baixa as ferramentas necessárias — builda direto do Mac.
 linux:
   target:
     - target: AppImage
       arch:
         - x64
+    - target: deb
+      arch:
+        - x64
   category: Development
+  maintainer: OsvaldirJr <OsvaldirJr@users.noreply.github.com>
   synopsis: Chat desktop para modelos de IA próprios, com MCP e respostas humanizadas
   artifactName: ${productName}-${version}-${arch}.${ext}

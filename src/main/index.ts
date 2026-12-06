@@ -1,4 +1,4 @@
-import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, Notification, powerMonitor, shell, Tray } from 'electron'
+import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, Notification, powerMonitor, protocol, shell, Tray } from 'electron'
 import {
   attachEmbeddedBrowser,
   browserCommand,
@@ -8,12 +8,25 @@ import {
   browserState,
   setBrowserBounds
 } from './browser'
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'fs'
+import {
+  attachGamePreview,
+  clearGameLogs,
+  detectGameSources,
+  gameCommand,
+  gameLogs,
+  gameState,
+  loadGame,
+  setGameAutoReload,
+  setGameBounds
+} from './gamePreview'
+import { mobileDevicesPromptBlock, scanMobileDevices, startMobileDevice } from './devices'
+import type { MobilePlatform } from '../shared/devices'
+import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'fs'
 import { join } from 'path'
 import { randomUUID } from 'crypto'
 import { DEFAULT_OPENWEBUI_URL, loadSettings, saveSettings } from './config'
 import { listSubagents } from './subagents'
-import { cliAuthStatus, readCliLimits, closeAllCliAgents, isCliAgentRunning, runCliAgent, COMPACT_PROMPT, compactEmit } from './cliAgents'
+import { cliAuthStatus, readCliLimits, closeAllCliAgents, isCliAgentRunning, runCliAgent, ptyModeArgs, COMPACT_PROMPT, compactEmit } from './cliAgents'
 import { McpManager } from './mcp'
 import { runTeam } from './agents'
 import { runFlow } from './flows'
@@ -41,7 +54,27 @@ import {
 import { expandSlashCommands, listSlashCommands } from './slashCommands'
 import { readFileAttachment, readFolderAttachment, readImageAttachment } from './attach'
 import { startAutomationHooks } from './automationHooks'
+import { canvaExport, canvaStatus, downloadUrlTo, saveArtifactFile } from './artifacts'
+import type { CanvaExportFormat } from '../shared/canva'
 import { startTunnel, stopTunnel, tunnelUrl } from './tunnel'
+import { RemoteHost } from './remoteHost'
+import type { RemoteSnapshot } from '../shared/remote'
+import {
+  callMiniApp,
+  cancelMiniAppImport,
+  createMiniAppFromHtml,
+  createMiniAppFromTemplate,
+  exportMiniApp,
+  flushMiniAppStores,
+  handleMiniAppRequest,
+  installMiniApp,
+  listMiniApps,
+  previewMiniAppFolder,
+  previewMiniAppUrl,
+  previewMiniAppZip,
+  removeMiniApp
+} from './miniApps'
+import { MINI_APP_EXTENSION, MINI_APP_SCHEME, type MiniAppCallMethod, type MiniAppPermission } from '../shared/miniApps'
 import {
   createWorkspaceWorktree,
   listWorkspaceFiles,
@@ -53,6 +86,7 @@ import {
   type HunkEdit
 } from './workspaceActions'
 import { fetchPluginsCatalog, pluginMcpServers } from './plugins'
+import { applyUpdateOnQuit, checkForUpdates, getUpdateStatus, initUpdater, installUpdateNow, RELEASES_URL } from './updater'
 import {
   closeAllTerminals,
   detectTerminalTools,
@@ -68,6 +102,7 @@ import {
 } from './terminal'
 import { AUTOMATION_HOOK_PORT } from '../shared/types'
 import { designInstructions } from '../shared/design'
+import { ARTIFACT_INSTRUCTIONS } from '../shared/artifactPrompt'
 import type {
   CliAgentId,
   TerminalTarget,
@@ -79,13 +114,18 @@ import type {
   ChatMessage,
   BrowserBounds,
   ChatSendOptions,
+  GameCommand,
+  GameSource,
   DecisionProviderConfig,
   DecisionRequest,
   OpenBotServerConfig,
   PermissionDecision,
+  PermissionMode,
   StreamEvent,
   SyncPushPayload
 } from '../shared/types'
+import { normalizePermissionMode } from '../shared/types'
+import { createModeChannel, decideByMode } from './permissionModes'
 
 let mainWindow: BrowserWindow | null = null
 let settings: AppSettings = {
@@ -105,11 +145,19 @@ let settings: AppSettings = {
 }
 const mcp = new McpManager()
 const activeRequests = new Map<string, AbortController>()
-const pendingPermissions = new Map<string, (decision: PermissionDecision) => void>()
+const pendingPermissions = new Map<string, (decision: PermissionDecision, edited?: string) => void>()
+/** Modo de permissão de cada geração em andamento; a tela pode trocá-lo no meio. */
+const requestModes = new Map<string, { channel: ReturnType<typeof createModeChannel>; folder: string | null }>()
 let session: AuthSession | null = null
 let hookPort = AUTOMATION_HOOK_PORT
 let tray: Tray | null = null
 let quitting = false
+let remoteHost: RemoteHost | null = null
+
+// Mini Apps rodam em osva-app://<id>/, uma origem própria fora do app.
+protocol.registerSchemesAsPrivileged([
+  { scheme: MINI_APP_SCHEME, privileges: { standard: true, secure: true, supportFetchAPI: true } }
+])
 
 /** Normaliza a URL do servidor de login (aceita sem protocolo, remove barra final). */
 function resolveServerUrl(raw?: string): string {
@@ -137,6 +185,28 @@ function syncAuth(): OwuiAuth | null {
   return null
 }
 
+function endChatRequest(requestId: string): void {
+  activeRequests.delete(requestId)
+  requestModes.delete(requestId)
+}
+
+/** Regras do modo no prompt: o agente sabe o que pode antes de tentar. */
+function permissionModePrompt(mode: PermissionMode): string {
+  if (mode === 'plan') {
+    return (
+      '\n\nMODO PLANEJAMENTO (somente leitura): você pode ler arquivos e pesquisar no código, mas está PROIBIDO de ' +
+      'criar, editar ou apagar arquivos e de rodar comandos no terminal. Investigue o necessário e responda com um ' +
+      'plano estruturado em Markdown: um título "## Plano", um resumo curto e passos numerados com os arquivos que ' +
+      'cada passo vai tocar. Não execute o plano; o usuário vai aprová-lo antes.'
+    )
+  }
+  if (mode === 'auto') return '\n\nModo automático: você pode editar arquivos e rodar comandos sem pedir confirmação.'
+  if (mode === 'acceptEdits') {
+    return '\n\nModo aceitar edições: edições na pasta de trabalho são aplicadas direto; comandos pedem aprovação do usuário.'
+  }
+  return ''
+}
+
 /**
  * Decide se uma ferramenta pode rodar: permissões salvas liberam direto;
  * caso contrário pergunta na tela e aguarda a escolha do usuário.
@@ -148,6 +218,11 @@ async function resolvePermission(
   /** Manda o pedido para outra aba (um agente do Multiagentes) em vez da conversa. */
   via?: (event: StreamEvent) => void
 ): Promise<'allow' | 'deny'> {
+  const live = requestModes.get(requestId)
+  if (live) {
+    const byMode = decideByMode(live.channel.get(), request.kind, live.folder, request.path)
+    if (byMode !== 'ask') return byMode
+  }
   if (settings.toolPermissions[request.fullName] === 'always') return 'allow'
 
   const permissionId = randomUUID()
@@ -158,14 +233,22 @@ async function resolvePermission(
     permissionId,
     toolName: request.toolName,
     serverName: request.serverName,
-    explanation: request.explanation
+    explanation: request.explanation,
+    ...(request.preview ? { preview: request.preview } : {}),
+    ...(request.applyEdit ? { editable: true } : {})
   })
 
   const decision = await new Promise<PermissionDecision>((resolve) => {
     const onAbort = (): void => resolve('deny')
     // remove o listener ao responder para não acumular um por ferramenta no mesmo signal
-    pendingPermissions.set(permissionId, (d) => {
+    pendingPermissions.set(permissionId, (d, edited) => {
       signal.removeEventListener('abort', onAbort)
+      // o texto editado só vale para quem aceita edição, e só quando aprovado
+      if (d !== 'deny' && typeof edited === 'string' && edited.trim() && request.applyEdit) {
+        request.applyEdit(edited)
+        resolve('allow') // editado não vira "sempre permitir"
+        return
+      }
       resolve(d)
     })
     signal.addEventListener('abort', onAbort, { once: true })
@@ -185,6 +268,34 @@ function resolveAppIcon(): Electron.NativeImage | undefined {
   if (!existsSync(candidate)) return undefined
   const img = nativeImage.createFromPath(candidate)
   return img.isEmpty() ? undefined : img
+}
+
+function respondPermission(permissionId: string, decision: PermissionDecision, edited?: string): void {
+  pendingPermissions.get(permissionId)?.(decision, edited)
+}
+
+function sendToWindow(channel: string, payload: unknown): void {
+  if (!mainWindow || mainWindow.isDestroyed() || mainWindow.webContents.isDestroyed()) return
+  mainWindow.webContents.send(channel, payload)
+}
+
+function createRemoteHost(): RemoteHost {
+  return new RemoteHost({
+    appVersion: app.getVersion(),
+    terminals: {
+      start: ({ sessionId, cwd, cols, rows }) =>
+        startTerminalSession({ sessionId, target: 'shell', cwd, cols, rows, config: settings.terminal }),
+      write: (sessionId, data) => writeTerminalSession(sessionId, data),
+      resize: (sessionId, cols, rows) => resizeTerminalSession(sessionId, cols, rows),
+      stop: (sessionId) => stopTerminalSession(sessionId),
+      history: (sessionId) => getTerminalHistory(sessionId),
+      list: () => listTerminalSessions()
+    },
+    toRenderer: (command) => sendToWindow('remote:command', command),
+    respondPermission: (permissionId, decision) => respondPermission(permissionId, decision),
+    onState: (state) => sendToWindow('remote:state', state),
+    onPaired: (deviceName) => sendToWindow('remote:paired', deviceName)
+  })
 }
 
 function createWindow(): void {
@@ -219,6 +330,7 @@ function createWindow(): void {
   })
 
   attachEmbeddedBrowser(mainWindow, () => mcp.workspaceFolder())
+  attachGamePreview(mainWindow, join(__dirname, '../preload/game.js'))
 
   if (process.env.ELECTRON_RENDERER_URL) {
     mainWindow.loadURL(process.env.ELECTRON_RENDERER_URL)
@@ -260,6 +372,27 @@ function registerIpc(): void {
   })
 
   ipcMain.handle('mcp:status', () => mcp.status(allMcpServers()))
+
+  ipcMain.handle('update:status', () => getUpdateStatus())
+  ipcMain.handle('update:check', () => checkForUpdates(true))
+  ipcMain.handle('update:install', () => installUpdateNow())
+  ipcMain.handle('update:open-page', () => {
+    const current = getUpdateStatus()
+    const url = 'update' in current && current.update ? current.update.url : RELEASES_URL
+    if (url.startsWith('https://github.com/')) void shell.openExternal(url)
+  })
+
+  ipcMain.handle('artifact:save', async (_event, folder: string | null, defaultName: string, content: string) => {
+    if (!mainWindow) return null
+    return saveArtifactFile(mainWindow, folder || null, defaultName, content, app.getPath('downloads'))
+  })
+  ipcMain.handle('artifact:download-url', async (_event, url: string, defaultName: string, folder: string | null) => {
+    if (!mainWindow) return null
+    return downloadUrlTo(mainWindow, url, defaultName, folder || null, app.getPath('downloads'))
+  })
+  ipcMain.handle('canva:export', (_event, designId: string, format: CanvaExportFormat) =>
+    canvaExport(mcp, allMcpServers(), designId, format)
+  )
   ipcMain.handle('hooks:port', () => hookPort)
 
 
@@ -379,6 +512,88 @@ function registerIpc(): void {
     const file = result.canceled ? null : result.filePaths[0]
     return file ? readFileSync(file, 'utf8') : null
   })
+  ipcMain.handle('dialog:saveShareFile', async (_event, defaultName: string, content: string) => {
+    if (!mainWindow) return false
+    const result = await dialog.showSaveDialog(mainWindow, {
+      title: 'Exportar automatização',
+      buttonLabel: 'Exportar',
+      defaultPath: join(app.getPath('downloads'), String(defaultName).replace(/[\\/]/g, '-')),
+      filters: [{ name: 'Automatização do OsvaCode', extensions: ['json'] }]
+    })
+    if (result.canceled || !result.filePath) return false
+    writeFileSync(result.filePath, String(content), 'utf-8')
+    return true
+  })
+
+  ipcMain.handle('dialog:openShareFile', async () => {
+    if (!mainWindow) return null
+    const result = await dialog.showOpenDialog(mainWindow, {
+      title: 'Importar automatização',
+      buttonLabel: 'Importar',
+      properties: ['openFile'],
+      filters: [{ name: 'Automatização do OsvaCode', extensions: ['json'] }]
+    })
+    const file = result.canceled ? null : (result.filePaths[0] ?? null)
+    if (!file) return null
+    if (statSync(file).size > 1024 * 1024) throw new Error('Arquivo grande demais (máximo 1 MB).')
+    return readFileSync(file, 'utf-8')
+  })
+
+  ipcMain.handle('miniapps:list', () => listMiniApps())
+  ipcMain.handle('miniapps:call', (_event, id: string, method: MiniAppCallMethod, args: unknown[], folder: string | null) =>
+    callMiniApp(id, method, args, folder)
+  )
+  ipcMain.handle('miniapps:create-template', () => createMiniAppFromTemplate(settings.userName || ''))
+  ipcMain.handle(
+    'miniapps:create-from-html',
+    (
+      _event,
+      input: { name: string; description: string; icon: string; permissions: MiniAppPermission[]; html: string }
+    ) => createMiniAppFromHtml({ ...input, author: settings.userName || '' })
+  )
+  ipcMain.handle('miniapps:remove', (_event, id: string) => removeMiniApp(id))
+  ipcMain.handle('miniapps:reveal', (_event, id: string) => {
+    const found = listMiniApps().find((item) => item.manifest.id === id)
+    if (found) shell.showItemInFolder(join(found.path, 'manifest.json'))
+  })
+  ipcMain.handle('miniapps:export', async (_event, id: string) => {
+    if (!mainWindow) return null
+    const { name, data } = exportMiniApp(id)
+    const result = await dialog.showSaveDialog(mainWindow, {
+      title: 'Exportar Mini App',
+      buttonLabel: 'Exportar',
+      defaultPath: join(app.getPath('downloads'), name),
+      filters: [{ name: 'Mini App do OsvaCode', extensions: [MINI_APP_EXTENSION] }]
+    })
+    if (result.canceled || !result.filePath) return null
+    writeFileSync(result.filePath, data)
+    return result.filePath
+  })
+  ipcMain.handle('miniapps:import-file', async () => {
+    if (!mainWindow) return null
+    const result = await dialog.showOpenDialog(mainWindow, {
+      title: 'Importar Mini App',
+      buttonLabel: 'Importar',
+      properties: ['openFile'],
+      filters: [{ name: 'Mini App do OsvaCode', extensions: [MINI_APP_EXTENSION, 'zip'] }]
+    })
+    const file = result.canceled ? null : (result.filePaths[0] ?? null)
+    if (!file) return null
+    return previewMiniAppZip(readFileSync(file), file)
+  })
+  ipcMain.handle('miniapps:import-folder', async () => {
+    if (!mainWindow) return null
+    const result = await dialog.showOpenDialog(mainWindow, {
+      title: 'Registrar pasta de Mini App',
+      buttonLabel: 'Registrar',
+      properties: ['openDirectory']
+    })
+    const folder = result.canceled ? null : (result.filePaths[0] ?? null)
+    return folder ? previewMiniAppFolder(folder) : null
+  })
+  ipcMain.handle('miniapps:import-url', (_event, url: string) => previewMiniAppUrl(url))
+  ipcMain.handle('miniapps:install', (_event, token: string, replace: boolean) => installMiniApp(token, replace))
+  ipcMain.handle('miniapps:cancel-import', (_event, token: string) => cancelMiniAppImport(token))
 
   ipcMain.handle('dialog:pickAttachment', async (_event, kind: 'image' | 'file' | 'folder') => {
     if (!mainWindow) return null
@@ -442,7 +657,7 @@ function registerIpc(): void {
       }
 
       const folder = options?.folder ?? null
-      const mode = options?.mode ?? 'edit'
+      const mode = normalizePermissionMode(options?.mode, settings.defaultPermissionMode ?? 'ask')
       await mcp.setWorkspace(folder)
 
       // "/acao args" e "/skill" viram o prompt completo só no que vai ao modelo;
@@ -469,16 +684,32 @@ function registerIpc(): void {
         systemPrompt += projectPromptBlock(folder, loadProjectContext(folder))
       }
 
-      if (mode === 'propose') {
-        systemPrompt += '\n\nATENÇÃO: Você está no modo "APENAS PROPOR". VOCÊ ESTÁ PROIBIDO DE MODIFICAR, ESCREVER OU CRIAR ARQUIVOS. Apenas sugira e mostre os códigos na resposta.'
+      systemPrompt += await mobileDevicesPromptBlock(folder)
+
+      // desenho e compactação só usam o plano para travar a escrita; não respondem com um plano
+      if (options?.design || options?.compact) {
+        if (mode === 'plan') systemPrompt += '\n\nNão crie, edite nem apague arquivos e não rode comandos.'
+      } else {
+        systemPrompt += permissionModePrompt(mode)
       }
 
       if (options?.design) {
         systemPrompt += `\n\n${designInstructions(options.design)}`
+      } else {
+        systemPrompt += `\n\n${ARTIFACT_INSTRUCTIONS}`
+        // os CLIs (Claude, Cursor…) usam os MCPs deles, não os do app
+        if (!options?.cliAgent && canvaStatus(mcp, allMcpServers()).connected) {
+          systemPrompt +=
+            '\n\nCanva: as ferramentas do Canva estão conectadas. Quando o usuário pedir uma apresentação, ' +
+            'documento, banner ou post, crie o design no Canva com elas (não em HTML) e diga o título do design. ' +
+            'Para editar um design existente, use o design_id informado e as ferramentas de edição do Canva.'
+        }
       }
 
       const controller = new AbortController()
       activeRequests.set(requestId, controller)
+      const modeChannel = createModeChannel(mode)
+      requestModes.set(requestId, { channel: modeChannel, folder })
       const emit = (event: Parameters<typeof emitTo>[1]): void => emitTo(requestId, event)
       const requestPermission = (
         request: PermissionRequest,
@@ -486,6 +717,8 @@ function registerIpc(): void {
       ): Promise<'allow' | 'deny'> => resolvePermission(requestId, request, controller.signal, via)
       if (cliAgent) {
         const cwd = cliCwd(folder)
+        // o CLI trabalha em cwd: é essa a pasta que "Aceitar edições" libera
+        requestModes.set(requestId, { channel: modeChannel, folder: cwd })
         void runCliAgent({
           agent: cliAgent,
           config: settings.terminal,
@@ -496,32 +729,39 @@ function registerIpc(): void {
           effort: options?.cliEffort,
           history,
           resume: options?.cliSession,
-          allowFileWrites: mode !== 'propose',
+          allowFileWrites: mode !== 'plan',
+          mode: modeChannel,
           compact: options?.compact,
           emit,
           requestPermission,
           signal: controller.signal
-        }).finally(() => activeRequests.delete(requestId))
+        }).finally(() => endChatRequest(requestId))
         return
       }
+      // cada geração fica presa à pasta da conversa dela, mesmo com outra rodando ao lado
+      const scope = await mcp.acquire(folder)
       if (options?.compact) {
         // Modelo comum: o resumo vem do próprio modelo ativo, sem ferramentas que alterem arquivos.
         if (!provider) {
           emit({ type: 'error', message: 'Nenhum provedor de modelo configurado para compactar.' })
           emit({ type: 'done' })
-          activeRequests.delete(requestId)
+          endChatRequest(requestId)
+          scope.release()
           return
         }
         void runChat({
           provider,
           systemPrompt,
           history: [...history, { role: 'user', content: COMPACT_PROMPT }],
-          mcp,
+          mcp: scope,
           emit: compactEmit(emit, controller.signal),
           requestPermission: async () => 'deny',
           signal: controller.signal,
           allowFileWrites: false
-        }).finally(() => activeRequests.delete(requestId))
+        }).finally(() => {
+          endChatRequest(requestId)
+          scope.release()
+        })
         return
       }
       const run = useFlow
@@ -530,11 +770,11 @@ function registerIpc(): void {
             providers: settings.providers,
             systemPrompt,
             history,
-            mcp,
+            mcp: scope,
             emit,
             requestPermission,
             signal: controller.signal,
-            allowFileWrites: mode !== 'propose',
+            allowFileWrites: mode !== 'plan',
             cli: { cwd: cliCwd(folder), folder, config: settings.terminal },
             decisionProviders: settings.decisions?.providers ?? [],
             decide: (request) => runDecision(settings, request)
@@ -545,33 +785,41 @@ function registerIpc(): void {
               providers: settings.providers,
               systemPrompt,
               history,
-              mcp,
+              mcp: scope,
               emit,
               requestPermission,
               signal: controller.signal,
-              allowFileWrites: mode !== 'propose'
+              allowFileWrites: mode !== 'plan'
             })
           : runChat({
             provider: provider!,
             systemPrompt,
             history,
-            mcp,
+            mcp: scope,
             emit,
             requestPermission,
             signal: controller.signal,
-            allowFileWrites: mode !== 'propose',
+            allowFileWrites: mode !== 'plan',
             design: options?.design
           })
-      void run.finally(() => activeRequests.delete(requestId))
+      void run.finally(() => {
+        endChatRequest(requestId)
+        scope.release()
+      })
     }
   )
 
   ipcMain.handle(
     'chat:permission-response',
-    (_event, permissionId: string, decision: PermissionDecision) => {
-      pendingPermissions.get(permissionId)?.(decision)
+    (_event, permissionId: string, decision: PermissionDecision, edited?: string) => {
+      respondPermission(permissionId, decision, typeof edited === 'string' ? edited : undefined)
     }
   )
+
+  // Troca o modo de uma geração em andamento: vale já para o próximo pedido de permissão.
+  ipcMain.handle('chat:set-mode', (_event, requestId: string, mode: unknown) => {
+    requestModes.get(requestId)?.channel.set(normalizePermissionMode(mode))
+  })
 
   ipcMain.handle('chat:simplify', (_event, requestId: string, text: string) => {
     const provider = activeProvider()
@@ -737,9 +985,26 @@ function registerIpc(): void {
     browserOpenExternal()
   })
 
+  ipcMain.handle('devices:scan', (_event, folder: string | null) => scanMobileDevices(folder))
+  ipcMain.handle('devices:start', (_event, platform: MobilePlatform, id: string) =>
+    startMobileDevice(platform, String(id))
+  )
+  ipcMain.handle('game:detect', (_event, folder: string | null) => detectGameSources(folder))
+  ipcMain.handle('game:load', (_event, source: GameSource, folder: string | null) => loadGame(source, folder))
+  ipcMain.handle('game:command', (_event, command: GameCommand) => gameCommand(command))
+  ipcMain.handle('game:auto-reload', (_event, enabled: boolean) => setGameAutoReload(Boolean(enabled)))
+  ipcMain.handle('game:bounds', (_event, bounds: BrowserBounds | null) => {
+    setGameBounds(bounds)
+  })
+  ipcMain.handle('game:state', () => gameState())
+  ipcMain.handle('game:logs', () => gameLogs())
+  ipcMain.handle('game:clear-logs', () => {
+    clearGameLogs()
+  })
+
   setTerminalEventSink((event) => {
-    if (!mainWindow || mainWindow.isDestroyed() || mainWindow.webContents.isDestroyed()) return
-    mainWindow.webContents.send('terminal:event', event)
+    remoteHost?.onTerminalEvent(event)
+    sendToWindow('terminal:event', event)
   })
   ipcMain.handle('terminal:tools', () => detectTerminalTools())
   ipcMain.handle('cli:limits', (_event, fresh?: boolean) => readCliLimits(settings.terminal, fresh === true))
@@ -762,9 +1027,14 @@ function registerIpc(): void {
         restart?: boolean
         adoptSessionId?: string
         login?: boolean
+        permissionMode?: PermissionMode
       }
     ) => {
       let { cwd, login } = input
+      const extraArgs =
+        input.target !== 'shell' && input.permissionMode
+          ? ptyModeArgs(input.target, normalizePermissionMode(input.permissionMode), settings.terminal)
+          : []
       if (login && input.target !== 'shell') {
         login = (await cliAuthStatus(input.target, settings.terminal)).loggedIn === false
         if (!cwd) {
@@ -772,7 +1042,7 @@ function registerIpc(): void {
           mkdirSync(cwd, { recursive: true })
         }
       }
-      return startTerminalSession({ ...input, cwd, login, config: settings.terminal })
+      return startTerminalSession({ ...input, cwd, login, config: settings.terminal, extraArgs })
     }
   )
   ipcMain.handle('terminal:write', (_event, sessionId: string, data: string) => {
@@ -789,6 +1059,22 @@ function registerIpc(): void {
   })
   ipcMain.handle('terminal:history', (_event, sessionId: string) => getTerminalHistory(sessionId))
   ipcMain.handle('terminal:list', () => listTerminalSessions())
+
+  // Acesso remoto (app do celular)
+  const remote = (): RemoteHost => {
+    if (!remoteHost) throw new Error('O acesso remoto ainda está iniciando.')
+    return remoteHost
+  }
+  ipcMain.handle('remote:state', () => remote().state())
+  ipcMain.handle('remote:set-enabled', (_event, enabled: boolean) => remote().setEnabled(enabled === true))
+  ipcMain.handle('remote:start-pairing', () => remote().startPairing())
+  ipcMain.handle('remote:cancel-pairing', () => remote().cancelPairing())
+  ipcMain.handle('remote:revoke', (_event, deviceId: string) => remote().revoke(deviceId))
+  ipcMain.handle('remote:set-tunnel', (_event, on: boolean) => remote().setTunnel(on === true))
+  ipcMain.on('remote:publish', (_event, snapshot: RemoteSnapshot) => remoteHost?.updateSnapshot(snapshot))
+  ipcMain.on('remote:prompt-rejected', (_event, conversationId: string, message: string) =>
+    remoteHost?.promptRejected(String(conversationId), String(message))
+  )
 }
 
 /**
@@ -935,15 +1221,23 @@ app.whenReady().then(async () => {
   }
   settings = loadSettings()
   session = loadSessionFile()
+  remoteHost = createRemoteHost()
+  protocol.handle(MINI_APP_SCHEME, (request) => handleMiniAppRequest(request))
   registerIpc()
   try {
     hookPort = await startAutomationHooks(() => settings, deliverHook)
   } catch (err) {
     console.error('Não foi possível abrir o endereço das automações:', err)
   }
+  try {
+    await remoteHost.init()
+  } catch (err) {
+    console.error('Não foi possível iniciar o acesso remoto:', err)
+  }
   registerPowerHandlers()
   installTray()
   createWindow()
+  initUpdater((status) => mainWindow?.webContents.send('update:status', status))
   await mcp.sync(allMcpServers())
 
   app.on('activate', () => {
@@ -958,7 +1252,11 @@ app.on('window-all-closed', () => {
 app.on('before-quit', () => {
   quitting = true
   stopTunnel()
+  remoteHost?.shutdown()
   closeAllTerminals()
   closeAllCliAgents()
+  flushMiniAppStores()
   void mcp.closeAll()
+  // Depois de gravar tudo: troca os binários ao fechar se houver update baixado.
+  applyUpdateOnQuit()
 })

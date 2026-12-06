@@ -1,49 +1,211 @@
 import type { FileChange } from '../../shared/types'
+import type { CanvaDesign } from '../../shared/canva'
+import { ARTIFACT_CONTEXT_MARKER } from '../../shared/artifactPrompt'
 
-export type ArtifactKind = 'html' | 'svg' | 'markdown' | 'code'
+export { ARTIFACT_CONTEXT_MARKER }
 
+export type ArtifactKind = 'html' | 'svg' | 'markdown' | 'code' | 'canva'
+
+export type ArtifactSource = 'model' | 'manual' | 'visual' | 'file' | 'restore' | 'canva'
+
+export interface ArtifactVersion {
+  content: string
+  canva?: CanvaDesign
+  at: number
+  source: ArtifactSource
+  /** Mensagem (ou cartão de ferramenta) que gerou esta versão. */
+  messageId?: string
+}
+
+/** Artefato da conversa, com todas as versões da sessão. */
 export interface Artifact {
   id: string
   title: string
   kind: ArtifactKind
   language: string
-  content: string
+  versions: ArtifactVersion[]
+  /** Índice da versão aberta no painel. */
+  current: number
 }
 
-const PREVIEW_LANG = /^(html|svg|xml|markdown|md)$/i
+/** Uma versão candidata, antes de entrar na lista. */
+export interface ArtifactDraft {
+  id: string
+  title: string
+  kind: ArtifactKind
+  language: string
+  content: string
+  canva?: CanvaDesign
+  messageId?: string
+  /** O modelo marcou o bloco com "artifact". */
+  explicit?: boolean
+}
 
-/** Maior bloco cercado da resposta, preferindo HTML, SVG e Markdown. */
-export function artifactFromMessage(messageId: string, content: string): Artifact | null {
-  const fences = [...content.matchAll(/```([^\n`]*)\n([\s\S]*?)```/g)]
-  if (fences.length === 0) return null
-  const preferred = fences.find((match) => PREVIEW_LANG.test(match[1].trim()))
-  const chosen =
-    preferred ??
-    fences.reduce((best, match) => (match[2].trim().length > best[2].trim().length ? match : best))
-  const body = chosen[2].replace(/\s+$/, '')
-  if (!preferred && body.length < 20) return null
-  const language = chosen[1].trim().toLowerCase() || 'text'
+const PREVIEW_LANG = /^(html|htm|svg|xml|markdown|md)$/i
+
+interface FenceMeta {
+  language: string
+  id?: string
+  title?: string
+  artifact: boolean
+}
+
+function parseInfo(info: string): FenceMeta {
+  const trimmed = info.trim()
+  const language = (trimmed.split(/\s+/)[0] ?? '').toLowerCase()
+  const attr = (name: string): string | undefined =>
+    trimmed.match(new RegExp(`${name}=(?:"([^"]*)"|'([^']*)'|(\\S+))`))?.slice(1).find((v) => v !== undefined)
   return {
-    id: `msg:${messageId}`,
-    title: titleFor(kindOf(language), language),
-    kind: kindOf(language),
     language,
-    content: body
+    id: attr('id')?.trim() || undefined,
+    title: attr('title')?.trim() || undefined,
+    artifact: /\bartifact\b/i.test(trimmed.slice(language.length))
   }
 }
 
-export function artifactFromChange(change: FileChange): Artifact | null {
+/**
+ * Bloco cercado da resposta que vira artefato. Prefere o marcado com "artifact",
+ * depois HTML, SVG e Markdown; senão o maior bloco (só para o botão manual).
+ */
+export function artifactFromMessage(
+  messageId: string,
+  content: string,
+  options: { fallbackId?: string; previewOnly?: boolean } = {}
+): ArtifactDraft | null {
+  const fences = [...content.matchAll(/```([^\n`]*)\n([\s\S]*?)```/g)].map((match) => ({
+    meta: parseInfo(match[1]),
+    body: match[2].replace(/\s+$/, '')
+  }))
+  if (fences.length === 0) return null
+  const marked = fences.filter((fence) => fence.meta.artifact)
+  const preferred =
+    marked[marked.length - 1] ?? [...fences].reverse().find((fence) => PREVIEW_LANG.test(fence.meta.language))
+  if (!preferred && options.previewOnly) return null
+  const chosen =
+    preferred ?? fences.reduce((best, fence) => (fence.body.trim().length > best.body.trim().length ? fence : best))
+  if (!preferred && chosen.body.length < 20) return null
+  const language = chosen.meta.language || 'text'
+  const kind = kindOf(language)
+  return {
+    id: chosen.meta.id ?? options.fallbackId ?? `msg-${messageId.slice(0, 8)}`,
+    title: chosen.meta.title ?? titleFromContent(kind, chosen.body) ?? titleFor(kind, language),
+    kind,
+    language,
+    content: chosen.body,
+    messageId,
+    explicit: chosen.meta.artifact
+  }
+}
+
+export function artifactFromChange(change: FileChange): ArtifactDraft | null {
   if (!change.preview) return null
   const language = change.path.split('.').pop()?.toLowerCase() ?? 'text'
-  const kind = kindOf(language === 'htm' ? 'html' : language)
   const name = change.path.split('/').pop() ?? change.path
   return {
     id: `file:${change.path}`,
     title: name,
-    kind,
+    kind: kindOf(language),
     language,
     content: change.preview
   }
+}
+
+export function artifactFromCanva(design: CanvaDesign, messageId?: string): ArtifactDraft {
+  return {
+    id: `canva:${design.designId}`,
+    title: design.title || 'Design do Canva',
+    kind: 'canva',
+    language: 'canva',
+    content: JSON.stringify(design),
+    canva: design,
+    messageId
+  }
+}
+
+/** Id do artefato que o usuário mandou junto com a mensagem, se houver. */
+export function contextArtifactId(userText: string): string | null {
+  const at = userText.indexOf(ARTIFACT_CONTEXT_MARKER)
+  if (at < 0) return null
+  return userText.slice(at).match(/\(id: ([^,)]+)/)?.[1]?.trim() ?? null
+}
+
+export function currentVersion(artifact: Artifact): ArtifactVersion {
+  return artifact.versions[Math.min(artifact.current, artifact.versions.length - 1)]
+}
+
+/**
+ * Junta a versão à lista: o mesmo id ganha uma versão nova (se o conteúdo mudou)
+ * e passa a mostrar essa versão; um id novo vira artefato novo no fim.
+ */
+export function upsertArtifact(
+  list: Artifact[],
+  draft: ArtifactDraft,
+  source: ArtifactSource
+): { list: Artifact[]; artifact: Artifact; added: boolean } {
+  const existing = list.find((item) => item.id === draft.id)
+  const version: ArtifactVersion = {
+    content: draft.content,
+    ...(draft.canva ? { canva: draft.canva } : {}),
+    at: Date.now(),
+    source,
+    ...(draft.messageId ? { messageId: draft.messageId } : {})
+  }
+  if (!existing) {
+    const artifact: Artifact = {
+      id: draft.id,
+      title: draft.title,
+      kind: draft.kind,
+      language: draft.language,
+      versions: [version],
+      current: 0
+    }
+    return { list: [...list, artifact], artifact, added: true }
+  }
+  const same = existing.versions.findIndex((item) => item.content === draft.content)
+  const merged: Artifact =
+    same >= 0
+      ? { ...existing, current: same }
+      : {
+          ...existing,
+          title: draft.title || existing.title,
+          versions: [...existing.versions, version],
+          current: existing.versions.length
+        }
+  return { list: list.map((item) => (item.id === draft.id ? merged : item)), artifact: merged, added: same < 0 }
+}
+
+/** Texto anexado à mensagem do usuário para o modelo editar o artefato ativo. */
+export function artifactContextBlock(artifact: Artifact): string {
+  const version = currentVersion(artifact)
+  const header = `${ARTIFACT_CONTEXT_MARKER}: “${artifact.title}” (id: ${artifact.id}, v${artifact.current + 1}) ---`
+  if (artifact.kind === 'canva' && version.canva) {
+    const design = version.canva
+    return (
+      `${header}\nDesign do Canva. design_id: ${design.designId}` +
+      (design.editUrl ? `\nLink de edição: ${design.editUrl}` : '') +
+      (design.designType ? `\nTipo: ${design.designType}` : '') +
+      '\nUse as ferramentas do Canva para aplicar o pedido neste design (abra uma transação de edição, ' +
+      'altere textos ou títulos e confirme). Não crie um design novo, a menos que o usuário peça.'
+    )
+  }
+  return (
+    `${header}\nAplique o pedido acima neste artefato e devolva o arquivo completo com o mesmo id.\n` +
+    `\`\`\`${artifact.language} artifact id="${artifact.id}" title="${artifact.title.replace(/"/g, "'")}"\n` +
+    `${version.content}\n\`\`\``
+  )
+}
+
+export function fileNameFor(artifact: Artifact): string {
+  const base =
+    artifact.title
+      .normalize('NFD')
+      .replace(/[̀-ͯ]/g, '')
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-+|-+$/g, '') || 'artefato'
+  const ext =
+    artifact.kind === 'html' ? 'html' : artifact.kind === 'svg' ? 'svg' : artifact.kind === 'markdown' ? 'md' : artifact.language || 'txt'
+  return `${base}.${ext}`
 }
 
 function kindOf(language: string): ArtifactKind {
@@ -51,6 +213,12 @@ function kindOf(language: string): ArtifactKind {
   if (language === 'svg') return 'svg'
   if (language === 'markdown' || language === 'md') return 'markdown'
   return 'code'
+}
+
+function titleFromContent(kind: ArtifactKind, body: string): string | null {
+  if (kind !== 'html') return null
+  const raw = body.match(/<title[^>]*>([^<]{1,80})<\/title>/i)?.[1] ?? body.match(/<h1[^>]*>([^<]{1,80})<\/h1>/i)?.[1]
+  return raw?.trim() || null
 }
 
 function titleFor(kind: ArtifactKind, language: string): string {

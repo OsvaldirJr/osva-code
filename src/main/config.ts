@@ -3,6 +3,7 @@ import { join } from 'path'
 import { existsSync, readFileSync, writeFileSync } from 'fs'
 import { userInfo } from 'os'
 import type { AppSettings } from '../shared/types'
+import { normalizePermissionMode } from '../shared/types'
 import { EMPTY_BOTS_CONFIG, normalizeBotsConfig } from '../shared/bots'
 
 /**
@@ -100,7 +101,8 @@ export function loadSettings(): AppSettings {
           activeProviderId:
             typeof raw.decisions?.activeProviderId === 'string' ? raw.decisions.activeProviderId : null
         },
-        bots: normalizeBotsConfig(raw.bots)
+        bots: normalizeBotsConfig(raw.bots),
+        defaultPermissionMode: normalizePermissionMode(raw.defaultPermissionMode)
       }
     }
   } catch (err) {

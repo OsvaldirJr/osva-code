@@ -1,10 +1,14 @@
+import { CANVA_MCP_PRESET, isCanvaServer } from '../../../shared/canva'
 import { useEffect, useRef, useState } from 'react'
-import type { AppSettings, AuthUser, McpServerConfig, McpServerStatus, ProviderConfig, TerminalToolStatus } from '../../../shared/types'
-import { Plus, Brain, Plug, MessageSquare, Search, Key, Sparkles, X, Cloud, Users, Workflow, TerminalSquare, Scale, Bot, LogOut } from 'lucide-react'
+import type { AppSettings, AuthUser, McpServerConfig, McpServerStatus, PermissionMode, ProviderConfig, TerminalToolStatus } from '../../../shared/types'
+import { PERMISSION_MODES, PERMISSION_MODE_HINT, PERMISSION_MODE_LABEL } from '../../../shared/types'
+import { Plus, Brain, Plug, MessageSquare, Search, Key, Sparkles, X, Cloud, Users, Workflow, TerminalSquare, Scale, Bot, LogOut, Smartphone, Info } from 'lucide-react'
 import { AgentTeamsPanel } from './AgentTeamsPanel'
 import { ModelFlowsPanel } from './ModelFlowsPanel'
 import { DecisionsPanel } from './DecisionsPanel'
 import { BotsSettingsPanel } from './BotsSettingsPanel'
+import { RemoteAccessPanel } from './RemoteAccessPanel'
+import { AboutPanel } from './Updates'
 import { normalizeBotsConfig } from '../../../shared/bots'
 import type { ModelFlow } from '../../../shared/types'
 
@@ -38,7 +42,7 @@ const clearFlowDraft = (): void => {
   }
 }
 
-export type SettingsTab = 'modelos' | 'decisoes' | 'bots' | 'mcp' | 'comportamento' | 'sync' | 'equipes' | 'fluxos' | 'terminal'
+export type SettingsTab = 'modelos' | 'decisoes' | 'bots' | 'mcp' | 'comportamento' | 'sync' | 'equipes' | 'fluxos' | 'terminal' | 'remoto' | 'sobre'
 
 type Tab = SettingsTab
 
@@ -51,7 +55,9 @@ const SETTINGS_TABS: { id: Tab; label: string; Icon: typeof Brain }[] = [
   { id: 'sync', label: 'Sincronizar', Icon: Cloud },
   { id: 'equipes', label: 'Equipes', Icon: Users },
   { id: 'fluxos', label: 'Orquestração', Icon: Workflow },
-  { id: 'terminal', label: 'Terminal', Icon: TerminalSquare }
+  { id: 'terminal', label: 'Terminal', Icon: TerminalSquare },
+  { id: 'remoto', label: 'Acesso remoto', Icon: Smartphone },
+  { id: 'sobre', label: 'Sobre', Icon: Info }
 ]
 
 const GEMINI_BASE_URL = 'https://generativelanguage.googleapis.com/v1beta/openai/'
@@ -243,6 +249,16 @@ export function SettingsModal({
           model: 'gemini-2.5-flash'
         }
       ]
+    }))
+  }
+
+  const hasCanva = draft.mcpServers.some((server) => isCanvaServer(server))
+
+  /** Servidor oficial do Canva. O login (OAuth) abre no navegador quando o app conecta. */
+  const addCanva = (): void => {
+    setDraft((d) => ({
+      ...d,
+      mcpServers: [...d.mcpServers, { ...CANVA_MCP_PRESET, id: crypto.randomUUID(), args: [...CANVA_MCP_PRESET.args] }]
     }))
   }
 
@@ -542,6 +558,15 @@ export function SettingsModal({
               <button className="add" onClick={addServer} style={{ display: 'flex', alignItems: 'center', gap: '6px', justifyContent: 'center' }}>
                 <Plus size={16} /> Adicionar servidor MCP
               </button>
+              {!hasCanva && (
+                <button className="add" onClick={addCanva} style={{ display: 'flex', alignItems: 'center', gap: '6px', justifyContent: 'center' }}>
+                  <Plus size={16} /> Conectar Canva
+                </button>
+              )}
+              <p className="help">
+                O Canva cria, edita e exporta designs pelo chat. Ao salvar, o login do Canva abre no
+                navegador. Os designs aparecem no painel de Artefatos.
+              </p>
 
               {Object.keys(draft.toolPermissions).length > 0 && (
                 <div className="card">
@@ -582,6 +607,25 @@ export function SettingsModal({
                     onChange={(e) => setDraft((d) => ({ ...d, userName: e.target.value }))}
                   />
                 </label>
+                <label>
+                  Modo de permissão padrão das conversas novas
+                  <select
+                    value={draft.defaultPermissionMode ?? 'ask'}
+                    onChange={(e) =>
+                      setDraft((d) => ({ ...d, defaultPermissionMode: e.target.value as PermissionMode }))
+                    }
+                  >
+                    {PERMISSION_MODES.map((item) => (
+                      <option key={item} value={item}>
+                        {PERMISSION_MODE_LABEL[item]}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <p className="help">
+                  {PERMISSION_MODE_HINT[draft.defaultPermissionMode ?? 'ask']} Cada conversa guarda o próprio modo; troque
+                  pelo seletor do compositor ou com Shift+Tab.
+                </p>
               </div>
               <p className="help">
                 Instruções que acompanham toda conversa. É aqui que você define o tom “humanizado”
@@ -661,6 +705,10 @@ export function SettingsModal({
               </div>
             </>
           )}
+
+          {tab === 'remoto' && <RemoteAccessPanel />}
+
+          {tab === 'sobre' && <AboutPanel />}
 
           {tab === 'terminal' && (
             <div className="card">

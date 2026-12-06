@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import type { AppSettings, RemoteChatStub } from '../../../shared/types'
 import { cliAgentLabel } from '../../../shared/types'
 import { folderKey, folderLabel, shortPath, type Conversation } from '../App'
-import { SquarePen, Folder, Trash2, Plug, Settings, Globe, Download, PanelLeftClose, PanelLeftOpen, ChevronDown, ChevronRight, Palette, TerminalSquare, Bot } from 'lucide-react'
+import { SquarePen, Folder, Trash2, Plug, Settings, Globe, Download, PanelLeftClose, PanelLeftOpen, ChevronDown, ChevronRight, Palette, TerminalSquare, Bot, LayoutGrid } from 'lucide-react'
 import { BrandIcon } from './BrandIcon'
 
 const SIDEBAR_COLLAPSED_KEY = 'osvacode.sidebar.collapsed'
@@ -90,7 +90,8 @@ export function Sidebar({
   settings,
   conversations,
   activeId,
-  generatingId,
+  generatingIds,
+  secondaryId = null,
   runningTerminals,
   remoteChats,
   onImportRemote,
@@ -105,7 +106,10 @@ export function Sidebar({
   settings: AppSettings
   conversations: Conversation[]
   activeId: string | null
-  generatingId: string | null
+  /** Conversas gerando agora (podem ser várias). */
+  generatingIds: string[]
+  /** Conversa aberta no painel direito do modo dividido. */
+  secondaryId?: string | null
   runningTerminals?: string[]
   remoteChats: RemoteChatStub[]
   onImportRemote: (remote: RemoteChatStub) => void
@@ -113,8 +117,8 @@ export function Sidebar({
   onNew: () => void
   onDelete: (id: string) => void
   onOpenSettings: () => void
-  section: 'chats' | 'design' | 'plugins' | 'bots'
-  onSectionChange: (section: 'chats' | 'design' | 'plugins' | 'bots') => void
+  section: 'chats' | 'design' | 'plugins' | 'bots' | 'miniapps'
+  onSectionChange: (section: 'chats' | 'design' | 'plugins' | 'bots' | 'miniapps') => void
   /** Com os documentos abertos, a lista de conversas fica só nos ícones. */
   documentsOpen?: boolean
 }): JSX.Element {
@@ -212,6 +216,14 @@ export function Sidebar({
         </button>
         <button
           type="button"
+          title="Mini Apps"
+          className={section === 'miniapps' ? 'active' : ''}
+          onClick={() => onSectionChange(section === 'miniapps' ? 'chats' : 'miniapps')}
+        >
+          <LayoutGrid size={16} /> <span>Mini Apps</span>
+        </button>
+        <button
+          type="button"
           title="Plugins"
           className={section === 'plugins' ? 'active' : ''}
           onClick={() => onSectionChange(section === 'plugins' ? 'chats' : 'plugins')}
@@ -275,12 +287,12 @@ export function Sidebar({
               return (
               <div
                 key={c.id}
-                className={`conversation-item ${c.id === activeId ? 'active' : ''}`}
+                className={`conversation-item ${c.id === activeId ? 'active' : ''} ${c.id === secondaryId ? 'split-active' : ''}`}
                 onClick={() => onSelect(c.id)}
               >
                 <div className="conversation-text">
                   <span className="conversation-title">
-                    {(c.id === generatingId || cliRunning) && <span className="generating-dot" />}
+                    {(generatingIds.includes(c.id) || cliRunning) && <span className="generating-dot" />}
                     {c.title}
                   </span>
                   <span className="conversation-meta-row">

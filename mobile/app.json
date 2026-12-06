@@ -1,0 +1,57 @@
+{
+  "expo": {
+    "name": "OsvaCode",
+    "slug": "osvacode-mobile",
+    "scheme": "osvacode",
+    "version": "1.0.0",
+    "orientation": "default",
+    "icon": "./assets/icon.png",
+    "userInterfaceStyle": "dark",
+    "backgroundColor": "#090b10",
+    "ios": {
+      "supportsTablet": true,
+      "bundleIdentifier": "com.osvaldir.osvacode.mobile",
+      "infoPlist": {
+        "NSLocalNetworkUsageDescription": "O OsvaCode conecta ao computador na sua rede Wi-Fi.",
+        "NSAppTransportSecurity": {
+          "NSAllowsLocalNetworking": true
+        }
+      }
+    },
+    "android": {
+      "package": "com.osvaldir.osvacode.mobile",
+      "adaptiveIcon": {
+        "backgroundColor": "#090b10",
+        "foregroundImage": "./assets/android-icon-foreground.png",
+        "backgroundImage": "./assets/android-icon-background.png",
+        "monochromeImage": "./assets/android-icon-monochrome.png"
+      },
+      "softwareKeyboardLayoutMode": "resize",
+      "predictiveBackGestureEnabled": false
+    },
+    "web": {
+      "favicon": "./assets/favicon.png"
+    },
+    "plugins": [
+      "expo-secure-store",
+      [
+        "expo-camera",
+        {
+          "cameraPermission": "O OsvaCode usa a câmera para ler o QR de pareamento do computador.",
+          "microphonePermission": false,
+          "recordAudioAndroid": false
+        }
+      ],
+      "expo-asset",
+      "expo-font",
+      [
+        "expo-build-properties",
+        {
+          "android": {
+            "usesCleartextTraffic": true
+          }
+        }
+      ]
+    ]
+  }
+}

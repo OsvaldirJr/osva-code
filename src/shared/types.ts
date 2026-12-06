@@ -370,6 +370,8 @@ export interface AppSettings {
   decisions?: DecisionsConfig
   /** Bots do OpenBot (open.bot): servidor e fluxos. */
   bots?: BotsConfig
+  /** Modo de permissão das conversas novas. Ausente = Manual. */
+  defaultPermissionMode?: PermissionMode
 }
 
 // ---------------------------------------------------------------------------
@@ -605,6 +607,47 @@ export interface SyncPushPayload {
 
 export type PermissionDecision = 'allow' | 'allow-always' | 'deny'
 
+/**
+ * Quanto o agente pode fazer sozinho:
+ * - plan: só lê, pesquisa e escreve um plano; nada de escrita ou comando.
+ * - ask: toda edição e todo comando passam pela sua aprovação.
+ * - acceptEdits: edições dentro da pasta passam direto; comandos e o que está fora da pasta perguntam.
+ * - auto: tudo passa direto, sem perguntar.
+ */
+export type PermissionMode = 'plan' | 'ask' | 'acceptEdits' | 'auto'
+
+/** Ordem do seletor e do atalho Shift+Tab. */
+export const PERMISSION_MODES: PermissionMode[] = ['ask', 'acceptEdits', 'plan', 'auto']
+
+export const PERMISSION_MODE_LABEL: Record<PermissionMode, string> = {
+  plan: 'Planejamento',
+  ask: 'Manual',
+  acceptEdits: 'Aceitar edições',
+  auto: 'Automático'
+}
+
+export const PERMISSION_MODE_HINT: Record<PermissionMode, string> = {
+  plan: 'Só lê e planeja. Nenhum arquivo é alterado e nenhum comando roda até você aprovar o plano.',
+  ask: 'Pede sua aprovação para cada edição de arquivo e cada comando.',
+  acceptEdits: 'Edita os arquivos da pasta sozinho; comandos e arquivos fora da pasta pedem aprovação.',
+  auto: 'Edita e roda comandos sem perguntar. Use só em projetos em que você confia.'
+}
+
+/** Aceita também os modos antigos ('edit' pedia tudo, 'propose' só propunha). */
+export function normalizePermissionMode(value: unknown, fallback: PermissionMode = 'ask'): PermissionMode {
+  if (value === 'edit') return 'ask'
+  if (value === 'propose') return 'plan'
+  return typeof value === 'string' && (PERMISSION_MODES as string[]).includes(value) ? (value as PermissionMode) : fallback
+}
+
+/** O que a ferramenta faz, para decidir pelo modo. */
+export type PermissionKind = 'read' | 'edit' | 'execute' | 'other'
+
+/** O que o cartão de aprovação mostra: o diff proposto ou o comando exato. */
+export type PermissionPreview =
+  | { kind: 'diff'; path: string; before: string; after: string }
+  | { kind: 'command'; command: string }
+
 export interface McpToolInfo {
   name: string
   description?: string
@@ -657,8 +700,8 @@ export interface ModelUsage {
 export interface ChatSendOptions {
   /** Pasta de trabalho da conversa; habilita ferramentas de arquivo restritas a ela. */
   folder?: string | null
-  /** Se 'edit', permite edição. Se 'propose', apenas propõe sem editar arquivos. Padrão: 'edit'. */
-  mode?: 'edit' | 'propose'
+  /** Modo de permissão da geração (aceita os antigos 'edit' e 'propose'). Padrão: 'ask'. */
+  mode?: PermissionMode | 'edit' | 'propose'
   /** Equipe desta mensagem. Vazio = só o modelo ativo. */
   teamId?: string | null
   /** Modelo desta mensagem. Vazio = o modelo ativo do app. */
@@ -689,6 +732,10 @@ export type StreamEvent =
       toolName: string
       serverName: string
       explanation: string
+      /** Diff ou comando exato, quando dá para mostrar. */
+      preview?: PermissionPreview
+      /** O texto pode ser editado antes de aprovar (ex.: o comando do terminal). */
+      editable?: boolean
     }
   | {
       type: 'tool-start'
@@ -744,6 +791,8 @@ export type StreamEvent =
   | { type: 'file-change'; change: FileChange }
   /** Desenho pronto para o canvas da área Design. */
   | { type: 'design-update'; design: import('./design').DesignSnapshot }
+  /** Design do Canva criado ou citado por uma ferramenta do servidor MCP do Canva. */
+  | { type: 'canva-design'; callId: string; design: import('./canva').CanvaDesign }
   /** Saída de um comando rodado na pasta de trabalho. */
   | { type: 'command-output'; command: string; output: string; ok: boolean }
   /** Geração interrompida por algo externo (computador dormiu, conexão caiu): é retomável. */
@@ -788,3 +837,62 @@ export interface ChatEventPayload {
   requestId: string
   event: StreamEvent
 }
+
+/** Estado do servidor MCP do Canva nas configurações. */
+export interface CanvaStatus {
+  configured: boolean
+  connected: boolean
+  error?: string
+  tools: string[]
+}
+
+/** Situação do jogo no painel de pré-visualização. */
+export type GameStatus = 'idle' | 'loading' | 'running' | 'paused' | 'crashed' | 'error'
+
+export interface GameState {
+  url: string
+  title: string
+  status: GameStatus
+  /** Rótulo curto do que está rodando (servidor detectado ou arquivo da pasta). */
+  sourceLabel: string
+  muted: boolean
+  paused: boolean
+  /** O teclado está com o jogo (o app não recebe as teclas). */
+  focused: boolean
+  /** Quadros por segundo medidos pelo requestAnimationFrame; null quando o jogo não usa rAF. */
+  fps: number | null
+  /** Recarrega sozinho quando um arquivo da pasta servida muda. */
+  autoReload: boolean
+  /** A pasta servida está sendo observada (só vale para arquivos, não para servidores de dev). */
+  watching: boolean
+  error?: string
+}
+
+export type GameLogLevel = 'log' | 'info' | 'warn' | 'error'
+
+export interface GameLogEntry {
+  id: number
+  level: GameLogLevel
+  message: string
+  /** Pilha ou origem (arquivo:linha) quando o jogo informa. */
+  detail?: string
+  at: number
+  /** Mensagens iguais em sequência viram uma linha só, com contador. */
+  count: number
+}
+
+export interface GameSource {
+  kind: 'server' | 'file'
+  /** URL do servidor (kind = server) ou caminho relativo do HTML na pasta (kind = file). */
+  target: string
+  label: string
+  detail?: string
+}
+
+export interface GameSourceScan {
+  sources: GameSource[]
+  /** Dica quando o projeto tem script de dev mas nenhum servidor respondeu. */
+  hint?: string
+}
+
+export type GameCommand = 'reload' | 'hard-reload' | 'pause' | 'resume' | 'mute' | 'unmute' | 'stop' | 'focus'

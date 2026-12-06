@@ -3,7 +3,7 @@ import { Terminal } from '@xterm/xterm'
 import { FitAddon } from '@xterm/addon-fit'
 import '@xterm/xterm/css/xterm.css'
 import { CornerDownLeft, FolderOpen, MessageSquare, Play, RotateCw, Square, Trash2 } from 'lucide-react'
-import type { TerminalSessionInfo, TerminalTarget } from '../../../shared/types'
+import type { PermissionMode, TerminalSessionInfo, TerminalTarget } from '../../../shared/types'
 
 const TARGETS: { id: TerminalTarget; label: string }[] = [
   { id: 'shell', label: 'Shell' },
@@ -31,7 +31,8 @@ export function IntegratedTerminal({
   onTargetChange,
   hideInputBar,
   login,
-  onExitToChat
+  onExitToChat,
+  permissionMode
 }: {
   conversationKey: string
   folder?: string | null
@@ -41,7 +42,11 @@ export function IntegratedTerminal({
   /** Faz o login do CLI primeiro, se ele estiver deslogado. */
   login?: boolean
   onExitToChat?: () => void
+  /** Modo de permissão da conversa: o CLI abre com a flag equivalente. */
+  permissionMode?: PermissionMode
 }): JSX.Element {
+  const permissionModeRef = useRef(permissionMode)
+  permissionModeRef.current = permissionMode
   const hostRef = useRef<HTMLDivElement>(null)
   const termRef = useRef<Terminal | null>(null)
   const fitRef = useRef<FitAddon | null>(null)
@@ -198,6 +203,7 @@ export function IntegratedTerminal({
           .terminalStart({
             sessionId,
             target,
+            permissionMode: permissionModeRef.current,
             cwd: effectiveCwd,
             cols: term.cols,
             rows: term.rows,
@@ -228,6 +234,7 @@ export function IntegratedTerminal({
       .terminalStart({
         sessionId,
         target,
+        permissionMode: permissionModeRef.current,
         cwd: effectiveCwd,
         cols,
         rows,
@@ -252,6 +259,7 @@ export function IntegratedTerminal({
       .terminalStart({
         sessionId,
         target,
+        permissionMode: permissionModeRef.current,
         cwd: picked,
         cols,
         rows,

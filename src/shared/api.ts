@@ -4,6 +4,11 @@ import type {
   AuthSession,
   BrowserBounds,
   BrowserState,
+  GameCommand,
+  GameLogEntry,
+  GameSource,
+  GameSourceScan,
+  GameState,
   AutomationHookEvent,
   ChatEventPayload,
   ChatMessage,
@@ -24,6 +29,7 @@ import type {
   OpenBotStatus,
   McpServerStatus,
   PermissionDecision,
+  PermissionMode,
   RemoteChatStub,
   SlashCommand,
   SyncMessage,
@@ -35,6 +41,19 @@ import type {
   TerminalTarget,
   TerminalToolStatus
 } from './types'
+import type {
+  MiniAppCallMethod,
+  MiniAppImportPreview,
+  MiniAppPermission,
+  MiniAppSummary
+} from './miniApps'
+import type {
+  RemoteHostState,
+  RemotePairingOffer,
+  RemoteRendererCommand,
+  RemoteSnapshot
+} from './remote'
+import type { UpdateStatus } from './updates'
 
 /** API exposta pelo preload em window.api. */
 export interface OsvaCodeApi {
@@ -56,15 +75,30 @@ export interface OsvaCodeApi {
   sendBotMessage: (conversationId: string, text: string, botId: string | null) => Promise<void>
   listBotMessages: (conversationId: string, botId: string | null) => Promise<OpenBotMessage[]>
   pickFolder: () => Promise<string | null>
+  /** Salva o JSON de uma automatização compartilhada. False se o usuário cancelar. */
+  saveShareFile: (defaultName: string, content: string) => Promise<boolean>
+  /** Lê um JSON de automatização escolhido pelo usuário. Null se cancelar. */
+  openShareFile: () => Promise<string | null>
   /** Imagem, arquivo ou pasta para anexar na mensagem. Null se o usuário cancelar. */
   pickAttachment: (kind: 'image' | 'file' | 'folder') => Promise<PickedAttachment[] | null>
   /** Salva a orquestração num .osvaflow escolhido pelo usuário. False se cancelar. */
   exportFlowFile: (fileName: string, content: string) => Promise<boolean>
   /** Abre um .osvaflow e devolve o texto. Null se o usuário cancelar. */
   importFlowFile: () => Promise<string | null>
+  /** Salva um artefato onde o usuário escolher, começando na pasta do projeto. Caminho ou null. */
+  saveArtifact: (folder: string | null, defaultName: string, content: string) => Promise<string | null>
+  /** Baixa um link https (exportação do Canva) para um arquivo escolhido. Caminho ou null. */
+  downloadUrl: (url: string, defaultName: string, folder: string | null) => Promise<string | null>
+  canvaExport: (
+    designId: string,
+    format: import('./canva').CanvaExportFormat
+  ) => Promise<{ urls: string[]; text: string }>
   sendChat: (requestId: string, history: ChatMessage[], options?: ChatSendOptions) => Promise<void>
   simplify: (requestId: string, text: string) => Promise<void>
-  respondPermission: (permissionId: string, decision: PermissionDecision) => Promise<void>
+  /** `edited` substitui o comando proposto (só nos pedidos editáveis). */
+  respondPermission: (permissionId: string, decision: PermissionDecision, edited?: string) => Promise<void>
+  /** Troca o modo de permissão de uma geração em andamento. */
+  setChatMode: (requestId: string, mode: PermissionMode) => Promise<void>
   abort: (requestId: string) => Promise<void>
   syncList: () => Promise<RemoteChatStub[]>
   syncPull: (id: string) => Promise<{ title: string; messages: SyncMessage[] }>
@@ -146,6 +180,23 @@ export interface OsvaCodeApi {
   /** Abre a URL atual no navegador do sistema. */
   openBrowserExternal: () => Promise<void>
   onBrowserState: (callback: (state: BrowserState) => void) => () => void
+  /** Emuladores Android e simuladores iOS da máquina; vazio se não houver SDK/Xcode. */
+  scanMobileDevices: (folder: string | null) => Promise<import('./devices').MobileDeviceScan>
+  /** Liga o dispositivo em processo solto (não trava nem prende o app ao fechar). */
+  startMobileDevice: (platform: import('./devices').MobilePlatform, id: string) => Promise<void>
+  /** Procura servidores de dev no localhost e arquivos index.html na pasta. */
+  detectGameSources: (folder: string | null) => Promise<GameSourceScan>
+  /** Abre o jogo no painel: um servidor (URL) ou um HTML da pasta, servido por um servidor local. */
+  loadGame: (source: GameSource, folder: string | null) => Promise<GameState>
+  gameCommand: (command: GameCommand) => Promise<GameState>
+  setGameAutoReload: (enabled: boolean) => Promise<GameState>
+  /** null esconde a view nativa do jogo. */
+  setGameBounds: (bounds: BrowserBounds | null) => Promise<void>
+  getGameState: () => Promise<GameState>
+  getGameLogs: () => Promise<GameLogEntry[]>
+  clearGameLogs: () => Promise<void>
+  onGameState: (callback: (state: GameState) => void) => () => void
+  onGameLogs: (callback: (logs: GameLogEntry[]) => void) => () => void
   terminalTools: () => Promise<TerminalToolStatus>
   terminalStart: (input: {
     sessionId: string
@@ -158,6 +209,8 @@ export interface OsvaCodeApi {
     /** Faz o login do CLI primeiro, se ele ainda estiver deslogado. */
     login?: boolean
     adoptSessionId?: string
+    /** Modo de permissão da conversa: vira a flag equivalente do CLI. */
+    permissionMode?: PermissionMode
   }) => Promise<TerminalSessionInfo>
   terminalWrite: (sessionId: string, data: string) => Promise<void>
   terminalSendLine: (sessionId: string, text: string) => Promise<void>
@@ -172,4 +225,55 @@ export interface OsvaCodeApi {
   /** Agentes do Claude e do Cursor: os pessoais e os da pasta informada. */
   listSubagents: (folder: string | null) => Promise<CliSubagent[]>
   onTerminalEvent: (callback: (event: TerminalEvent) => void) => () => void
+  /** Estado do acesso remoto: ligado, endereços, túnel e dispositivos pareados. */
+  remoteState: () => Promise<RemoteHostState>
+  /** Liga ou pausa o acesso remoto. Pausar derruba todas as conexões na hora. */
+  remoteSetEnabled: (enabled: boolean) => Promise<RemoteHostState>
+  /** Gera um QR de pareamento de uso único (liga o acesso remoto se estiver pausado). */
+  remoteStartPairing: () => Promise<RemotePairingOffer>
+  remoteCancelPairing: () => Promise<void>
+  /** Remove o dispositivo e derruba a conexão dele. */
+  remoteRevoke: (deviceId: string) => Promise<RemoteHostState>
+  /** Abre ou fecha o túnel público até o acesso remoto. */
+  remoteSetTunnel: (on: boolean) => Promise<RemoteHostState>
+  onRemoteState: (callback: (state: RemoteHostState) => void) => () => void
+  /** O par acabou de usar o QR: a tela de pareamento fecha. */
+  onRemotePaired: (callback: (deviceName: string) => void) => () => void
+  /** Estado das conversas para espelhar no celular. */
+  remotePublish: (snapshot: RemoteSnapshot) => void
+  onRemoteCommand: (callback: (command: RemoteRendererCommand) => void) => () => void
+  /** O prompt vindo do celular não entrou na conversa; o host avisa quem está olhando. */
+  remotePromptRejected: (conversationId: string, message: string) => void
+  /** Mini Apps instalados em ~/.osvacode/mini-apps. */
+  miniAppsList: () => Promise<MiniAppSummary[]>
+  /** Pedido do app pela ponte window.osva; a permissão é conferida no processo principal. */
+  miniAppsCall: (id: string, method: MiniAppCallMethod, args: unknown[], folder: string | null) => Promise<unknown>
+  miniAppsCreateTemplate: () => Promise<MiniAppSummary>
+  miniAppsCreateFromHtml: (input: {
+    name: string
+    description: string
+    icon: string
+    permissions: MiniAppPermission[]
+    html: string
+  }) => Promise<MiniAppSummary>
+  /** Manda o app e os dados dele para a Lixeira. */
+  miniAppsRemove: (id: string) => Promise<void>
+  miniAppsReveal: (id: string) => Promise<void>
+  /** Salva o .osvaapp onde o usuário escolher. Caminho ou null se cancelar. */
+  miniAppsExport: (id: string) => Promise<string | null>
+  /** Lê e valida o pacote; a instalação só acontece em miniAppsInstall. Null se cancelar. */
+  miniAppsImportFile: () => Promise<MiniAppImportPreview | null>
+  miniAppsImportFolder: () => Promise<MiniAppImportPreview | null>
+  miniAppsImportUrl: (url: string) => Promise<MiniAppImportPreview>
+  miniAppsInstall: (token: string, replace: boolean) => Promise<MiniAppSummary>
+  miniAppsCancelImport: (token: string) => Promise<void>
+  /** Atualização automática (GitHub Releases). */
+  updateStatus: () => Promise<UpdateStatus>
+  /** Verificação pedida pelo usuário; havendo versão nova, já começa o download. Também serve para tentar de novo. */
+  checkForUpdates: () => Promise<UpdateStatus>
+  /** Fecha o app, aplica a versão baixada e reabre. */
+  installUpdate: () => Promise<void>
+  /** Abre a página da release no navegador. */
+  openUpdatePage: () => Promise<void>
+  onUpdateStatus: (callback: (status: UpdateStatus) => void) => () => void
 }
