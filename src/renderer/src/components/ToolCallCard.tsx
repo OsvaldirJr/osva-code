@@ -5,13 +5,9 @@ import {
   CheckCheck,
   CheckCircle2,
   ChevronRight,
-  FileText,
   Loader2,
   Pencil,
-  Search,
   ShieldAlert,
-  Terminal,
-  Wrench,
   X,
   XCircle
 } from 'lucide-react'
@@ -19,6 +15,10 @@ import type { PermissionDecision, PermissionPreview } from '../../../shared/type
 import type { UiMessage } from '../App'
 
 type ToolMessage = Extract<UiMessage, { kind: 'tool' }>
+
+export type ChatRenderItem =
+  | UiMessage
+  | { kind: 'tool-group'; id: string; tools: ToolMessage[] }
 
 const STATUS_LABEL: Record<ToolMessage['status'], string> = {
   awaiting: 'aguardando sua permissão',
@@ -38,7 +38,7 @@ const FILE_READ_TOOLS = new Set([
 
 const COMMAND_TOOLS = new Set(['rodar comando', 'bash', 'execute', 'run_command', 'shell'])
 
-const FILE_CREATE_TOOLS = new Set(['criar arquivo', 'write', 'write_file'])
+const FILE_CREATE_TOOLS = new Set(['criar arquivo', 'write', 'write_file', 'create_directory'])
 
 const FILE_EDIT_TOOLS = new Set([
   'editar arquivo',
@@ -54,6 +54,18 @@ const FILE_EDIT_TOOLS = new Set([
   'move_file'
 ])
 
+const WEB_SEARCH_TOOLS = new Set(['pesquisar na web', 'websearch'])
+
+const WEB_FETCH_TOOLS = new Set(['abrir página', 'webfetch'])
+
+const LIST_TOOLS = new Set([
+  'list_directory',
+  'list_directory_with_sizes',
+  'directory_tree',
+  'list_files',
+  'get_file_info'
+])
+
 const SEARCH_TOOLS = new Set([
   'procurar arquivos',
   'buscar no código',
@@ -62,6 +74,7 @@ const SEARCH_TOOLS = new Set([
   'glob',
   'grep',
   'search_files',
+  'search_in_files',
   'list_directory',
   'list_directory_with_sizes',
   'directory_tree',
@@ -101,6 +114,91 @@ function isSearchTool(toolName: string): boolean {
   return SEARCH_TOOLS.has(normalizeToolName(toolName))
 }
 
+export function formatElapsed(ms: number): string {
+  if (!Number.isFinite(ms) || ms < 1000) return ''
+  if (ms < 60_000) return `${(ms / 1000).toFixed(1)}s`
+  const totalSeconds = Math.floor(ms / 1000)
+  const minutes = Math.floor(totalSeconds / 60)
+  const seconds = String(totalSeconds % 60).padStart(2, '0')
+  return `${minutes}m ${seconds}s`
+}
+
+export function useElapsedMs(active: boolean, startedAt?: number, endedAt?: number): number {
+  const [now, setNow] = useState(() => Date.now())
+
+  useEffect(() => {
+    if (!active || startedAt == null) return
+    setNow(Date.now())
+    const timer = window.setInterval(() => setNow(Date.now()), 100)
+    return () => window.clearInterval(timer)
+  }, [active, startedAt])
+
+  if (startedAt == null) return 0
+  if (!active) return endedAt != null ? Math.max(0, endedAt - startedAt) : 0
+  return Math.max(0, now - startedAt)
+}
+
+export function groupChatItems(messages: UiMessage[]): ChatRenderItem[] {
+  const out: ChatRenderItem[] = []
+  for (const msg of messages) {
+    if (msg.kind === 'assistant' && !msg.content.trim() && !msg.simplified && !msg.plan) {
+      continue
+    }
+    if (msg.kind === 'tool' && isCompactTool(msg)) {
+      const prev = out[out.length - 1]
+      if (prev && prev.kind === 'tool-group') {
+        prev.tools.push(msg)
+      } else {
+        out.push({ kind: 'tool-group', id: msg.id, tools: [msg] })
+      }
+      continue
+    }
+    out.push(msg)
+  }
+  return out
+}
+
+export function isWaitingForModel(messages: UiMessage[], busy: boolean): boolean {
+  if (!busy) return false
+  const last = messages[messages.length - 1]
+  if (!last) return true
+  if (last.kind === 'assistant') {
+    return last.streaming ? !last.content.trim() : true
+  }
+  if (last.kind === 'tool') {
+    return last.status !== 'running' && last.status !== 'awaiting'
+  }
+  if (last.kind === 'agent') {
+    return last.status !== 'running'
+  }
+  return true
+}
+
+export function ThinkingIndicator({
+  label,
+  startedAt,
+  tone = 'default'
+}: {
+  label: string
+  startedAt?: number
+  tone?: 'default' | 'reconnecting'
+}): JSX.Element {
+  const elapsedMs = useElapsedMs(true, startedAt)
+  const elapsed = elapsedMs >= 2000 ? formatElapsed(elapsedMs) : ''
+
+  return (
+    <div className={`thinking${tone === 'reconnecting' ? ' reconnecting' : ''}`} role="status" aria-live="polite">
+      <span className="thinking-dots" aria-hidden="true">
+        <i />
+        <i />
+        <i />
+      </span>
+      <span className="thinking-label">{label}</span>
+      {elapsed && <span className="thinking-elapsed">{elapsed}</span>}
+    </div>
+  )
+}
+
 function formatShortPath(rawPath: string): string {
   const cleaned = rawPath.trim().replace(/^["'`]|["'`]$/g, '').replace(/\/+$/, '')
   if (!cleaned) return ''
@@ -114,9 +212,28 @@ function formatShortPath(rawPath: string): string {
   return base.length <= 44 ? base : base.slice(0, 43) + '…'
 }
 
+function clipTarget(value: string): string {
+  const clean = value.trim()
+  return clean.length <= 48 ? clean : clean.slice(0, 47) + '…'
+}
+
+function isBoilerplateLine(line: string): boolean {
+  return (
+    line.startsWith('Estou usando a ferramenta') ||
+    line.startsWith('Vou rodar este comando') ||
+    line.startsWith('Vou buscar')
+  )
+}
+
 export function extractToolTarget(explanation: string, toolName?: string): string {
   const raw = explanation.trim()
   if (!raw) return ''
+
+  const searchQuote = /Vou buscar\s+[“"']([^”"']+)[”"']/i.exec(raw)
+  if (searchQuote?.[1]) {
+    const candidate = clipTarget(searchQuote[1])
+    if (candidate && candidate !== toolName) return candidate
+  }
 
   const lines = raw
     .split('\n')
@@ -124,25 +241,101 @@ export function extractToolTarget(explanation: string, toolName?: string): strin
     .filter(Boolean)
 
   for (const line of lines) {
-    const match = /\b(?:file_path|path)\s*:\s*([^·\n]+)/i.exec(line)
+    const match = /\b(?:file_path|path|command|pattern|query|url)\s*:\s*([^·\n]+)/i.exec(line)
     if (match?.[1]) {
-      const shortPath = formatShortPath(match[1])
-      if (shortPath && shortPath !== toolName) return shortPath
+      const key = line.slice(0, match.index + match[0].indexOf(':')).toLowerCase()
+      const value = /\b(?:file_path|path)\b/.test(key) ? formatShortPath(match[1]) : clipTarget(match[1])
+      if (value && value !== toolName) return value
     }
   }
 
   for (const line of lines) {
-    if (line.startsWith('Estou usando a ferramenta')) continue
+    if (isBoilerplateLine(line)) continue
     if (line.startsWith('/') || /^~\/|^\.\.?\//.test(line) || /\/[^\s/]+\.[a-z0-9]+$/i.test(line)) {
       const shortPath = formatShortPath(line)
       if (shortPath && shortPath !== toolName) return shortPath
     }
   }
 
-  const meaningful = lines.filter((line) => !line.startsWith('Estou usando a ferramenta'))
-  const candidate = (meaningful[0] ?? lines[0] ?? '').replace(/^Detalhes:\s*/i, '').trim()
+  const meaningful = lines.filter((line) => !isBoilerplateLine(line))
+  const candidate = (meaningful[0] ?? '').replace(/^Detalhes:\s*/i, '').trim()
   if (!candidate || candidate === toolName) return ''
-  return candidate.length <= 48 ? candidate : candidate.slice(0, 47) + '…'
+  return clipTarget(candidate)
+}
+
+function describeToolAction(tool: ToolMessage, target: string): string {
+  const norm = normalizeToolName(tool.toolName)
+  const running = tool.status === 'running'
+  const failed = tool.status === 'error' || tool.status === 'denied'
+
+  if (isFileReadTool(tool.toolName)) {
+    if (running) return target ? 'Lendo' : 'Lendo arquivo…'
+    if (failed) return target ? 'Falha ao ler' : 'Falha ao ler arquivo'
+    return target ? 'Leu' : 'Leu arquivo'
+  }
+  if (isCommandTool(tool.toolName)) {
+    if (running) return 'Executando comando no terminal…'
+    if (failed) return 'Falha no comando'
+    return 'Executou comando no terminal'
+  }
+  if (norm === 'create_directory') {
+    if (running) return target ? 'Criando pasta' : 'Criando pasta…'
+    if (failed) return target ? 'Falha ao criar pasta' : 'Falha ao criar pasta'
+    return target ? 'Criou pasta' : 'Criou pasta'
+  }
+  if (isFileCreateTool(tool.toolName)) {
+    if (running) return target ? 'Criando' : 'Criando arquivo…'
+    if (failed) return target ? 'Falha ao criar' : 'Falha ao criar arquivo'
+    return target ? 'Criou' : 'Criou arquivo'
+  }
+  if (isFileEditTool(tool.toolName)) {
+    if (norm === 'apagar arquivo' || norm === 'delete') {
+      if (running) return target ? 'Apagando' : 'Apagando arquivo…'
+      if (failed) return target ? 'Falha ao apagar' : 'Falha ao apagar arquivo'
+      return target ? 'Apagou' : 'Apagou arquivo'
+    }
+    if (norm === 'mover arquivo' || norm === 'move' || norm === 'move_file') {
+      if (running) return target ? 'Movendo' : 'Movendo arquivo…'
+      if (failed) return target ? 'Falha ao mover' : 'Falha ao mover arquivo'
+      return target ? 'Moveu' : 'Moveu arquivo'
+    }
+    if (running) return target ? 'Editando' : 'Editando arquivo…'
+    if (failed) return target ? 'Falha ao editar' : 'Falha ao editar arquivo'
+    return target ? 'Editou' : 'Editou arquivo'
+  }
+  if (WEB_SEARCH_TOOLS.has(norm)) {
+    if (running) return 'Pesquisando na web…'
+    if (failed) return 'Falha na busca web'
+    return 'Pesquisou na web'
+  }
+  if (WEB_FETCH_TOOLS.has(norm)) {
+    if (running) return 'Abrindo página…'
+    if (failed) return 'Falha ao abrir página'
+    return 'Abriu página'
+  }
+  if (LIST_TOOLS.has(norm)) {
+    if (running) return 'Listando arquivos…'
+    if (failed) return 'Falha ao listar arquivos'
+    return 'Listou arquivos'
+  }
+  if (norm === 'buscar no código' || norm === 'grep' || norm === 'search_in_files') {
+    if (running) return 'Buscando no código…'
+    if (failed) return 'Falha na busca'
+    return 'Buscou no código'
+  }
+  if (isSearchTool(tool.toolName)) {
+    if (running) return 'Procurando arquivos…'
+    if (failed) return 'Falha ao procurar arquivos'
+    return 'Procurou arquivos'
+  }
+  if (norm === 'design_canvas') {
+    if (running) return 'Atualizando canvas…'
+    if (failed) return 'Falha no canvas'
+    return 'Atualizou canvas'
+  }
+  if (running) return `Executando ${tool.toolName}…`
+  if (failed) return `Falha em ${tool.toolName}`
+  return tool.toolName
 }
 
 function StatusIcon({ status }: { status: ToolMessage['status'] }): JSX.Element {
@@ -221,6 +414,8 @@ export function ToolCallCard({
   const command = message.preview?.kind === 'command' ? message.preview.command : ''
 
   const target = extractToolTarget(message.explanation, message.toolName)
+  const elapsedMs = useElapsedMs(message.status === 'running', message.startedAt, message.endedAt)
+  const elapsed = formatElapsed(elapsedMs)
 
   return (
     <div className={`tool-card ${message.status}`}>
@@ -242,7 +437,10 @@ export function ToolCallCard({
           </span>
         )}
         <span className="tool-server">{message.serverName}</span>
-        <span className={`tool-status ${message.status}`}>{STATUS_LABEL[message.status]}</span>
+        <span className="tool-card-meta">
+          {elapsed && <span className="tool-elapsed">{elapsed}</span>}
+          <span className={`tool-status ${message.status}`}>{STATUS_LABEL[message.status]}</span>
+        </span>
       </button>
 
       {open && (message.explanation || message.summary || (message.status === 'awaiting' && message.preview)) && (
@@ -305,6 +503,58 @@ export function ToolCallCard({
   )
 }
 
+function ToolGroupItemRow({
+  tool,
+  expanded,
+  onToggle
+}: {
+  tool: ToolMessage
+  expanded: boolean
+  onToggle: () => void
+}): JSX.Element {
+  const target = extractToolTarget(tool.explanation, tool.toolName)
+  const label = describeToolAction(tool, target)
+  const hasDetails = Boolean(tool.explanation || tool.summary)
+  const isError = tool.status === 'error' || tool.status === 'denied'
+  const elapsedMs = useElapsedMs(tool.status === 'running', tool.startedAt, tool.endedAt)
+  const elapsed = formatElapsed(elapsedMs)
+
+  return (
+    <div className={`tool-group-item ${tool.status}`}>
+      <button
+        type="button"
+        className={`tool-group-item-btn ${tool.status}`}
+        onClick={() => {
+          if (hasDetails) onToggle()
+        }}
+        aria-expanded={hasDetails ? expanded : undefined}
+        title={hasDetails ? (expanded ? 'Recolher detalhes' : 'Ver detalhes') : undefined}
+      >
+        <span className={`tool-icon ${tool.status}`}>
+          <StatusIcon status={tool.status} />
+        </span>
+        <span className="tool-group-item-name">{label}</span>
+        {target && (
+          <span className="tool-group-target" title={target}>
+            {target}
+          </span>
+        )}
+        <span className="tool-group-item-meta">
+          {elapsed && <span className="tool-elapsed">{elapsed}</span>}
+          {isError && <span className={`tool-status ${tool.status}`}>{STATUS_LABEL[tool.status]}</span>}
+          {hasDetails && <ChevronRight size={12} className={`caret ${expanded ? 'open' : ''}`} />}
+        </span>
+      </button>
+      {expanded && hasDetails && (
+        <div className={`tool-group-item-detail${isError ? ' error' : ''}`}>
+          {tool.explanation && <p>{tool.explanation}</p>}
+          {tool.summary && <p className="tool-summary">{tool.summary}</p>}
+        </div>
+      )}
+    </div>
+  )
+}
+
 export function ToolActivityGroup({ tools }: { tools: ToolMessage[] }): JSX.Element {
   const [open, setOpen] = useState(false)
   const [expandedId, setExpandedId] = useState<string | null>(null)
@@ -312,11 +562,20 @@ export function ToolActivityGroup({ tools }: { tools: ToolMessage[] }): JSX.Elem
   const running = tools.filter((t) => t.status === 'running')
   const failed = tools.filter((t) => t.status === 'error' || t.status === 'denied')
   const isRunning = running.length > 0
+  const hasError = failed.length > 0
+  const groupStatus: 'running' | 'error' | 'ok' = isRunning ? 'running' : hasError ? 'error' : 'ok'
+  const doneCount = tools.length - running.length
+
+  const startedCandidates = tools.map((t) => t.startedAt).filter((v): v is number => typeof v === 'number')
+  const endedCandidates = tools.map((t) => t.endedAt).filter((v): v is number => typeof v === 'number')
+  const groupStartedAt = startedCandidates.length ? Math.min(...startedCandidates) : undefined
+  const groupEndedAt = !isRunning && endedCandidates.length ? Math.max(...endedCandidates) : undefined
+  const groupElapsedMs = useElapsedMs(isRunning, groupStartedAt, groupEndedAt)
+  const groupElapsed = formatElapsed(groupElapsedMs)
 
   const allReads = tools.every((t) => isFileReadTool(t.toolName))
   const allCommands = tools.every((t) => isCommandTool(t.toolName))
   const allCreates = tools.every((t) => isFileCreateTool(t.toolName))
-  const allEdits = tools.every((t) => isFileEditTool(t.toolName))
   const allWrites = tools.every((t) => isFileCreateTool(t.toolName) || isFileEditTool(t.toolName))
   const allSearches = tools.every((t) => isSearchTool(t.toolName))
 
@@ -326,31 +585,14 @@ export function ToolActivityGroup({ tools }: { tools: ToolMessage[] }): JSX.Elem
   if (tools.length === 1) {
     const only = tools[0]
     const target = extractToolTarget(only.explanation, only.toolName)
-    const norm = normalizeToolName(only.toolName)
-    if (allReads) {
-      summaryLabel = isRunning ? 'Lendo arquivo…' : target ? 'Leu' : 'Leu 1 arquivo'
-    } else if (allCommands) {
-      summaryLabel = isRunning ? 'Rodando comando…' : 'Rodou comando'
-    } else if (allCreates) {
-      summaryLabel = isRunning ? 'Criando arquivo…' : target ? 'Criou' : 'Criou 1 arquivo'
-    } else if (allEdits) {
-      if (norm === 'apagar arquivo' || norm === 'delete') {
-        summaryLabel = isRunning ? 'Apagando arquivo…' : target ? 'Apagou' : 'Apagou 1 arquivo'
-      } else if (norm === 'mover arquivo' || norm === 'move' || norm === 'move_file') {
-        summaryLabel = isRunning ? 'Movendo arquivo…' : target ? 'Moveu' : 'Moveu 1 arquivo'
-      } else {
-        summaryLabel = isRunning ? 'Editando arquivo…' : target ? 'Editou' : 'Editou 1 arquivo'
-      }
-    } else {
-      summaryLabel = isRunning ? `${only.toolName}…` : only.toolName
-    }
+    summaryLabel = describeToolAction(only, target)
     inlineTarget = target
   } else {
     const n = tools.length
     if (allReads) {
       summaryLabel = isRunning ? `Lendo ${n} arquivos…` : `Leu ${n} arquivos`
     } else if (allCommands) {
-      summaryLabel = isRunning ? `Rodando ${n} comandos…` : `Rodou ${n} comandos`
+      summaryLabel = isRunning ? `Executando ${n} comandos…` : `Executou ${n} comandos`
     } else if (allCreates) {
       summaryLabel = isRunning ? `Criando ${n} arquivos…` : `Criou ${n} arquivos`
     } else if (allWrites) {
@@ -358,90 +600,79 @@ export function ToolActivityGroup({ tools }: { tools: ToolMessage[] }): JSX.Elem
     } else if (allSearches) {
       summaryLabel = isRunning ? `Fazendo ${n} buscas…` : `Fez ${n} buscas`
     } else {
-      summaryLabel = isRunning ? `Executando ${n} ações…` : `Executou ${n} ações`
+      summaryLabel = isRunning ? `Executando ${n} tarefas…` : `${n} tarefas concluídas`
     }
     if (isRunning) {
       const active = running[running.length - 1]
-      inlineTarget = extractToolTarget(active.explanation, active.toolName)
+      inlineTarget = extractToolTarget(active.explanation, active.toolName) || active.toolName
     }
   }
 
-  const groupIcon = isRunning ? (
-    <Loader2 size={13} className="spin" />
-  ) : allReads ? (
-    <FileText size={13} />
-  ) : allCommands ? (
-    <Terminal size={13} />
-  ) : allCreates || allEdits || allWrites ? (
-    <Pencil size={13} />
-  ) : allSearches ? (
-    <Search size={13} />
-  ) : (
-    <Wrench size={13} />
-  )
+  const groupIcon =
+    groupStatus === 'running' ? (
+      <Loader2 size={14} className="spin" />
+    ) : groupStatus === 'error' ? (
+      <XCircle size={14} />
+    ) : (
+      <CheckCircle2 size={14} />
+    )
 
   return (
-    <div className="tool-group">
+    <div className={`tool-group ${groupStatus}${open ? ' open' : ''}`}>
       <button
         type="button"
         className="tool-group-toggle"
         onClick={() => setOpen((value) => !value)}
         aria-expanded={open}
-        title={open ? 'Recolher ações' : 'Ver detalhes das ações'}
+        title={open ? 'Recolher detalhes' : 'Ver detalhes das tarefas'}
       >
         <ChevronRight size={13} className={`caret ${open ? 'open' : ''}`} />
-        <span className="tool-group-icon">{groupIcon}</span>
+        <span className={`tool-group-icon ${groupStatus}`}>{groupIcon}</span>
         <span className="tool-group-label">{summaryLabel}</span>
         {inlineTarget && (
           <span className="tool-group-target" title={inlineTarget}>
             {inlineTarget}
           </span>
         )}
-        {failed.length > 0 && (
-          <span className="tool-group-fail">
-            · {failed.length === 1 ? '1 falhou' : `${failed.length} falharam`}
-          </span>
-        )}
+        <span className="tool-group-meta">
+          {isRunning && tools.length > 1 && (
+            <span className="tool-group-progress">
+              {doneCount}/{tools.length}
+            </span>
+          )}
+          {failed.length > 0 && (
+            <span className="tool-group-fail">
+              {failed.length === 1 ? '1 falhou' : `${failed.length} falharam`}
+            </span>
+          )}
+          {groupElapsed && <span className="tool-elapsed">{groupElapsed}</span>}
+        </span>
       </button>
 
-      {open && (
+      {open && tools.length === 1 && (
+        <div
+          className={`tool-group-single-detail${
+            tools[0].status === 'error' || tools[0].status === 'denied' ? ' error' : ''
+          }`}
+        >
+          {tools[0].explanation && <p>{tools[0].explanation}</p>}
+          {tools[0].summary && <p className="tool-summary">{tools[0].summary}</p>}
+          {!tools[0].explanation && !tools[0].summary && (
+            <p className="tool-summary">Sem detalhes adicionais.</p>
+          )}
+        </div>
+      )}
+
+      {open && tools.length > 1 && (
         <div className="tool-group-list">
-          {tools.map((tool) => {
-            const target = extractToolTarget(tool.explanation, tool.toolName)
-            const hasDetails = Boolean(tool.explanation || tool.summary)
-            const isExpanded = expandedId === tool.id
-            return (
-              <div key={tool.id} className="tool-group-item">
-                <button
-                  type="button"
-                  className="tool-group-item-btn"
-                  onClick={() => {
-                    if (hasDetails) setExpandedId((cur) => (cur === tool.id ? null : tool.id))
-                  }}
-                  aria-expanded={hasDetails ? isExpanded : undefined}
-                >
-                  <span className={`tool-icon ${tool.status}`}>
-                    <StatusIcon status={tool.status} />
-                  </span>
-                  <span className="tool-group-item-name">{tool.toolName}</span>
-                  {target && (
-                    <span className="tool-group-target" title={target}>
-                      {target}
-                    </span>
-                  )}
-                  {tool.status !== 'ok' && (
-                    <span className={`tool-status ${tool.status}`}>{STATUS_LABEL[tool.status]}</span>
-                  )}
-                </button>
-                {isExpanded && hasDetails && (
-                  <div className="tool-group-item-detail">
-                    {tool.explanation && <p>{tool.explanation}</p>}
-                    {tool.summary && <p className="tool-summary">{tool.summary}</p>}
-                  </div>
-                )}
-              </div>
-            )
-          })}
+          {tools.map((tool) => (
+            <ToolGroupItemRow
+              key={tool.id}
+              tool={tool}
+              expanded={expandedId === tool.id}
+              onToggle={() => setExpandedId((cur) => (cur === tool.id ? null : tool.id))}
+            />
+          ))}
         </div>
       )}
     </div>

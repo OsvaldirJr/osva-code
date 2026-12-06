@@ -15,6 +15,7 @@ import type {
   ChatMessage,
   ChatSendOptions,
   CliAgentId,
+  CliAuthAction,
   CliLimits,
   CliUsageStatus,
   ComposerDestination,
@@ -26,16 +27,38 @@ import type {
   RemoteChatStub,
   SlashCommand,
   StreamEvent,
+  TerminalCliConfig,
   TerminalTarget
 } from '../../shared/types'
-import { AUTOMATION_HOOK_PORT, CLI_AGENT_LABEL, CLI_PREFIX, CLI_AGENT_EFFORTS, cliAgentLabel, cliChoiceValue, modelChoiceValue, normalizeCliEffort, normalizePermissionMode, parseCliChoice, parseCliModel, parseModelChoice } from '../../shared/types'
+import {
+  activeCliProfile,
+  AUTOMATION_HOOK_PORT,
+  CLI_AGENT_LABEL,
+  CLI_PREFIX,
+  CLI_AGENT_EFFORTS,
+  cliAgentLabel,
+  cliChoiceValue,
+  cliProfilesFor,
+  modelChoiceValue,
+  normalizeCliEffort,
+  normalizePermissionMode,
+  parseCliChoice,
+  parseCliModel,
+  parseModelChoice
+} from '../../shared/types'
 import type { DesignKind } from '../../shared/design'
 import { DESIGN_KINDS } from '../../shared/design'
 import { AgentCard } from './components/AgentCard'
 import { BrandIcon } from './components/BrandIcon'
 import { DeviceMenu } from './components/DeviceMenu'
 import { MessageView } from './components/MessageView'
-import { ToolActivityGroup, ToolCallCard, isCompactTool } from './components/ToolCallCard'
+import {
+  ThinkingIndicator,
+  ToolActivityGroup,
+  ToolCallCard,
+  groupChatItems,
+  isWaitingForModel
+} from './components/ToolCallCard'
 import { AutoModeBadge, PermissionModeSelect, nextPermissionMode } from './components/PermissionModeSelect'
 import { PLAN_APPROVED_MESSAGE, PlanApproval } from './components/PlanApproval'
 import { ErrorBubble } from './components/ErrorBubble'
@@ -91,6 +114,8 @@ export type UiMessage =
       serverName: string
       explanation: string
       status: 'awaiting' | 'running' | 'ok' | 'error' | 'denied'
+      startedAt?: number
+      endedAt?: number
       permissionId?: string
       /** Diff ou comando exato do pedido de aprovação. */
       preview?: PermissionPreview
@@ -120,30 +145,52 @@ export type UiMessage =
       index: number
       total: number
       status: 'running' | 'ok' | 'error'
+      startedAt?: number
+      endedAt?: number
       summary?: string
     }
 
 type DraftAttachment = PickedAttachment & { id: string }
 
-type ChatRenderItem =
-  | UiMessage
-  | { kind: 'tool-group'; id: string; tools: Extract<UiMessage, { kind: 'tool' }>[] }
-
-function groupChatItems(messages: UiMessage[]): ChatRenderItem[] {
-  const out: ChatRenderItem[] = []
-  for (const msg of messages) {
-    if (msg.kind === 'tool' && isCompactTool(msg)) {
-      const prev = out[out.length - 1]
-      if (prev && prev.kind === 'tool-group') {
-        prev.tools.push(msg)
-      } else {
-        out.push({ kind: 'tool-group', id: msg.id, tools: [msg] })
-      }
-      continue
+/** Finaliza qualquer estado de carregamento preso após cancelamento, erro ou recarregamento. */
+function settleIncompleteMessages(messages: UiMessage[], reason?: string): UiMessage[] {
+  const now = Date.now()
+  let changed = false
+  const next = messages.map((m): UiMessage => {
+    if (m.kind === 'assistant' && (m.streaming || m.simplifying)) {
+      changed = true
+      return { ...m, streaming: false, simplifying: false }
     }
-    out.push(msg)
-  }
-  return out
+    if (m.kind === 'tool' && m.status === 'running') {
+      changed = true
+      return {
+        ...m,
+        status: 'error',
+        endedAt: m.endedAt ?? now,
+        summary: m.summary || reason || 'Execução interrompida antes da conclusão.'
+      }
+    }
+    if (m.kind === 'tool' && m.status === 'awaiting') {
+      changed = true
+      return {
+        ...m,
+        status: 'denied',
+        endedAt: m.endedAt ?? now,
+        summary: m.summary || reason || 'Permissão cancelada.'
+      }
+    }
+    if (m.kind === 'agent' && m.status === 'running') {
+      changed = true
+      return {
+        ...m,
+        status: 'error',
+        endedAt: m.endedAt ?? now,
+        summary: m.summary || reason || 'Etapa interrompida antes da conclusão.'
+      }
+    }
+    return m
+  })
+  return changed ? next : messages
 }
 
 function toChatMessages(messages: UiMessage[]): ChatMessage[] {
@@ -380,7 +427,11 @@ function UsageFooter({
   runningTerminals,
   runningIds,
   compactingIds,
-  onCompact
+  onCompact,
+  terminalConfig,
+  onTerminalConfigChange,
+  onSwitchAccount,
+  onManageAccounts
 }: {
   items: CliUsageStatus[]
   limits: CliLimits[]
@@ -393,11 +444,18 @@ function UsageFooter({
   runningIds: string[]
   compactingIds: string[]
   onCompact: (conversationId: string) => void
+  terminalConfig?: TerminalCliConfig
+  onTerminalConfigChange: (next: TerminalCliConfig) => void
+  onSwitchAccount: (agent: CliAgentId, action: CliAuthAction) => void
+  onManageAccounts: () => void
 }): JSX.Element {
   const [openId, setOpenId] = useState<string | null>(null)
   const open = openId === ALL_SESSIONS
   const [view, setView] = useState<'compact' | 'detailed'>('compact')
   const [hoverId, setHoverId] = useState<string | null>(null)
+  const [creatingAgent, setCreatingAgent] = useState<CliAgentId | null>(null)
+  const [newProfileName, setNewProfileName] = useState('')
+  const [profileBusy, setProfileBusy] = useState(false)
   const [, setTick] = useState(0)
 
   // mantém "atualizado há…" andando entre uma leitura e outra
@@ -463,12 +521,15 @@ function UsageFooter({
     <div
       className="app-footer-usage"
       onMouseLeave={() => {
+        if (creatingAgent) return
         setOpenId(null)
         setHoverId(null)
       }}
     >
       {items.map((item) => {
         const plan = limits.find((entry) => entry.agent === item.id)
+        const profiles = cliProfilesFor(item.id, terminalConfig)
+        const activeProfile = activeCliProfile(item.id, terminalConfig)
         const label = !item.installed
           ? 'não instalado'
           : plan?.problem === 'login'
@@ -501,6 +562,7 @@ function UsageFooter({
           >
             <span className={`app-footer-cli-dot ${item.running ? 'on' : item.installed ? 'idle' : ''}`} />
             <span className="app-footer-model">{item.label}</span>
+            {activeProfile && <span className="app-footer-profile">{activeProfile.name}</span>}
             {hasLimits ? (
               plan.limits.filter((limit) => !limit.detail).map((limit) => (
                 <span key={`${limit.kind}:${limit.label}`} className="app-footer-meta">
@@ -541,6 +603,125 @@ function UsageFooter({
                   )}
                   {item.installed && (
                     <>
+                      <div className="usage-hover-accounts">
+                        <div className="usage-hover-accounts-head">
+                          <span>Conta</span>
+                          <button
+                            type="button"
+                            className="usage-hover-link"
+                            onClick={() => {
+                              setOpenId(null)
+                              setCreatingAgent(null)
+                              onSwitchAccount(item.id, plan?.problem === 'login' ? 'login' : 'relogin')
+                            }}
+                          >
+                            {plan?.problem === 'login' ? 'Fazer login' : 'Trocar login'}
+                          </button>
+                          <button
+                            type="button"
+                            className="usage-hover-link"
+                            onClick={() => {
+                              setOpenId(null)
+                              setCreatingAgent(null)
+                              onManageAccounts()
+                            }}
+                          >
+                            Gerenciar
+                          </button>
+                        </div>
+                        <div className="usage-hover-account-chips">
+                          <button
+                            type="button"
+                            className={!activeProfile ? 'active' : ''}
+                            disabled={profileBusy}
+                            onClick={() => {
+                              if (!activeProfile || profileBusy) return
+                              setProfileBusy(true)
+                              void window.api
+                                .cliProfileSelect(item.id, null)
+                                .then(onTerminalConfigChange)
+                                .finally(() => setProfileBusy(false))
+                            }}
+                          >
+                            Padrão
+                          </button>
+                          {profiles.map((profile) => {
+                            const isActive = activeProfile?.id === profile.id
+                            return (
+                              <button
+                                key={profile.id}
+                                type="button"
+                                className={isActive ? 'active' : ''}
+                                title={profile.account || profile.name}
+                                disabled={profileBusy}
+                                onClick={() => {
+                                  if (isActive || profileBusy) return
+                                  setProfileBusy(true)
+                                  void window.api
+                                    .cliProfileSelect(item.id, profile.id)
+                                    .then(onTerminalConfigChange)
+                                    .finally(() => setProfileBusy(false))
+                                }}
+                              >
+                                {profile.name}
+                              </button>
+                            )
+                          })}
+                          {creatingAgent !== item.id && (
+                            <button
+                              type="button"
+                              className="add"
+                              onClick={() => {
+                                setCreatingAgent(item.id)
+                                setNewProfileName('')
+                              }}
+                            >
+                              + Nova
+                            </button>
+                          )}
+                        </div>
+                        {creatingAgent === item.id && (
+                          <form
+                            className="usage-hover-account-form"
+                            onSubmit={(event) => {
+                              event.preventDefault()
+                              const clean = newProfileName.trim()
+                              if (!clean || profileBusy) return
+                              setProfileBusy(true)
+                              void window.api
+                                .cliProfileCreate(item.id, clean)
+                                .then((res) => {
+                                  onTerminalConfigChange(res.terminal)
+                                  setCreatingAgent(null)
+                                  setNewProfileName('')
+                                  setOpenId(null)
+                                  onSwitchAccount(item.id, 'login')
+                                })
+                                .finally(() => setProfileBusy(false))
+                            }}
+                          >
+                            <input
+                              value={newProfileName}
+                              placeholder="Nome da conta (ex.: Trabalho)"
+                              autoFocus
+                              onChange={(event) => setNewProfileName(event.target.value)}
+                              disabled={profileBusy}
+                            />
+                            <button type="submit" disabled={profileBusy || !newProfileName.trim()}>
+                              Criar
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setCreatingAgent(null)
+                                setNewProfileName('')
+                              }}
+                            >
+                              Cancelar
+                            </button>
+                          </form>
+                        )}
+                      </div>
                       <p className="usage-hover-updated">
                         {agentSessions.length === 0
                           ? 'Nenhuma sessão deste agente.'
@@ -1040,7 +1221,13 @@ function loadConversationsFor(userId: string): Conversation[] {
         localStorage.removeItem(LEGACY_STORAGE_KEY)
       }
     }
-    return data ? (JSON.parse(data) as StoredConversation[]).map(migrateCliTarget) : []
+    return data
+      ? (JSON.parse(data) as StoredConversation[]).map((stored) => {
+          const conv = migrateCliTarget(stored)
+          const settled = settleIncompleteMessages(conv.messages)
+          return settled === conv.messages ? conv : { ...conv, messages: settled }
+        })
+      : []
   } catch {
     return []
   }
@@ -1121,9 +1308,11 @@ export default function App(): JSX.Element {
   const [draftAgent, setDraftAgent] = useState<CliAgentId | null>(readDraftAgent)
   const [draftModel, setDraftModel] = useState<string | null>(readDraftModel)
   const [draftEffort, setDraftEffort] = useState<string | null>(readDraftEffort)
-  // terminal do agente no lugar do chat, para o login
+  // terminal do agente no lugar do chat, para o login ou troca de conta
   const [agentTerminal, setAgentTerminal] = useState<CliAgentId | null>(null)
+  const [agentAuthRequest, setAgentAuthRequest] = useState<{ action: CliAuthAction; nonce: number } | null>(null)
   const [agentLogged, setAgentLogged] = useState<boolean | null>(null)
+  const [agentAuthAccount, setAgentAuthAccount] = useState<string | null>(null)
   const pendingLogin = useRef(new Map<string, CliAgentId>())
   const [runningTerminals, setRunningTerminals] = useState<string[]>([])
   const [fileChanges, setFileChanges] = useState<Record<string, FileChange[]>>({})
@@ -1209,10 +1398,30 @@ export default function App(): JSX.Element {
   const planRequests = useRef(new Set<string>())
   // conversa mostrando "retomando automaticamente…" (indicador transitório)
   const [resumingIds, setResumingIds] = useState<string[]>([])
+  const autoResumeTimers = useRef(new Map<string, number>())
+  const [runningSince, setRunningSince] = useState<Record<string, number>>({})
+  const stickToBottomRef = useRef(true)
+
+  const clearAutoResume = useCallback((conversationId: string) => {
+    const timer = autoResumeTimers.current.get(conversationId)
+    if (timer !== undefined) {
+      window.clearTimeout(timer)
+      autoResumeTimers.current.delete(conversationId)
+    }
+    setResumingIds((current) => (current.includes(conversationId) ? current.filter((item) => item !== conversationId) : current))
+  }, [])
+
+  useEffect(() => {
+    return () => {
+      for (const timer of autoResumeTimers.current.values()) window.clearTimeout(timer)
+      autoResumeTimers.current.clear()
+    }
+  }, [])
 
   const beginRun = useCallback((key: string, requestId: string) => {
     runningRef.current = { ...runningRef.current, [key]: requestId }
     setRunning(runningRef.current)
+    setRunningSince((prev) => ({ ...prev, [key]: Date.now() }))
   }, [])
   const endRun = useCallback((requestId: string) => {
     const key = Object.keys(runningRef.current).find((item) => runningRef.current[item] === requestId)
@@ -1221,6 +1430,12 @@ export default function App(): JSX.Element {
     delete next[key]
     runningRef.current = next
     setRunning(next)
+    setRunningSince((prev) => {
+      if (!(key in prev)) return prev
+      const copy = { ...prev }
+      delete copy[key]
+      return copy
+    })
   }, [])
 
   const active = conversations.find((c) => c.id === activeId) ?? null
@@ -1427,12 +1642,16 @@ export default function App(): JSX.Element {
   useEffect(() => {
     if (!anonymous) {
       setAgentTerminal(null)
+      setAgentAuthRequest(null)
       return
     }
     let cancelled = false
     const agent = readDraftAgent() ?? 'claude'
     void window.api.cliAuth(agent).then((status) => {
-      if (!cancelled && status.installed && status.loggedIn === false && !activeIdRef.current) setAgentTerminal(agent)
+      if (!cancelled && status.installed && status.loggedIn === false && !activeIdRef.current) {
+        setAgentAuthRequest(null)
+        setAgentTerminal(agent)
+      }
     })
     return () => {
       cancelled = true
@@ -1440,8 +1659,10 @@ export default function App(): JSX.Element {
   }, [anonymous])
 
   // Enquanto o terminal de login está aberto, percebe quando o login termina.
+  const activeAgentProfileId = agentTerminal ? activeCliProfile(agentTerminal, settings?.terminal)?.id ?? null : null
   useEffect(() => {
     setAgentLogged(null)
+    setAgentAuthAccount(null)
     if (!agentTerminal) return
     let cancelled = false
     let timer = 0
@@ -1449,14 +1670,19 @@ export default function App(): JSX.Element {
       const status = await window.api.cliAuth(agentTerminal).catch(() => null)
       if (cancelled) return
       setAgentLogged(status?.loggedIn ?? null)
+      setAgentAuthAccount(status?.account ?? null)
       if (status?.loggedIn !== true) timer = window.setTimeout(() => void check(), 3000)
     }
-    void check()
+    if (agentAuthRequest?.action === 'relogin') {
+      timer = window.setTimeout(() => void check(), 2500)
+    } else {
+      void check()
+    }
     return () => {
       cancelled = true
       window.clearTimeout(timer)
     }
-  }, [agentTerminal])
+  }, [agentTerminal, activeAgentProfileId, agentAuthRequest?.nonce])
 
   useEffect(() => {
     void window.api.getSettings().then(setSettings)
@@ -1897,13 +2123,14 @@ export default function App(): JSX.Element {
             if (last?.kind === 'assistant' && last.streaming) {
               next[next.length - 1] = { ...last, streaming: false }
             }
+            const now = Date.now()
             // já existe o cartão do pedido de permissão? então só muda para "executando"
             const existing = next.findIndex(
               (m) => m.kind === 'tool' && m.callId === event.callId
             )
             const card = next[existing]
             if (card?.kind === 'tool') {
-              next[existing] = { ...card, status: 'running' }
+              next[existing] = { ...card, status: 'running', startedAt: now, endedAt: undefined }
               return next
             }
             next.push({
@@ -1913,20 +2140,24 @@ export default function App(): JSX.Element {
               toolName: event.toolName,
               serverName: event.serverName,
               explanation: event.explanation,
-              status: 'running'
+              status: 'running',
+              startedAt: now
             })
             return next
           }
-          case 'tool-end':
+          case 'tool-end': {
+            const now = Date.now()
             return next.map((m) =>
               m.kind === 'tool' && m.callId === event.callId
                 ? {
                     ...m,
                     status: event.denied ? 'denied' : event.ok ? 'ok' : 'error',
+                    endedAt: now,
                     summary: event.summary
                   }
                 : m
             )
+          }
           case 'agent-start':
             next.push({
               kind: 'agent',
@@ -1937,19 +2168,20 @@ export default function App(): JSX.Element {
               role: event.role,
               index: event.index,
               total: event.total,
-              status: 'running'
+              status: 'running',
+              startedAt: Date.now()
             })
             return next
-          case 'agent-end':
+          case 'agent-end': {
+            const now = Date.now()
             return next.map((m) =>
               m.kind === 'agent' && m.agentId === event.agentId && m.status === 'running'
-                ? { ...m, status: event.ok ? 'ok' : 'error', summary: event.summary }
+                ? { ...m, status: event.ok ? 'ok' : 'error', endedAt: now, summary: event.summary }
                 : m
             )
+          }
           case 'done':
-            return next.map((m) =>
-              m.kind === 'assistant' && m.streaming ? { ...m, streaming: false } : m
-            )
+            return settleIncompleteMessages(next, 'A resposta terminou antes desta etapa.')
           case 'error':
             next.push({
               kind: 'error',
@@ -1957,15 +2189,11 @@ export default function App(): JSX.Element {
               content: event.message,
               ...(loginAgent ? { loginAgent } : {})
             })
-            return next.map((m) =>
-              m.kind === 'assistant' && m.streaming ? { ...m, streaming: false } : m
-            )
+            return settleIncompleteMessages(next, 'Interrompido por erro na execução.')
           case 'interrupted':
             // encerra o streaming preservando o texto parcial; a decisão de
             // retomar sozinho ou mostrar o botão é feita no bloco abaixo
-            return next.map((m) =>
-              m.kind === 'assistant' && m.streaming ? { ...m, streaming: false } : m
-            )
+            return settleIncompleteMessages(next, 'Conexão interrompida durante a execução.')
           case 'design-update':
             return next
           case 'canva-design':
@@ -2025,13 +2253,16 @@ export default function App(): JSX.Element {
           if (attempts < MAX_AUTO_CONTINUE) {
             // retoma sozinho após um instante (deixa a rede/modelo voltarem)
             autoResumeCount.current.set(conversationId, attempts + 1)
+            clearAutoResume(conversationId)
             setResumingIds((current) => [...current, conversationId])
-            setTimeout(() => {
+            const timer = window.setTimeout(() => {
+              autoResumeTimers.current.delete(conversationId)
               setResumingIds((current) => current.filter((item) => item !== conversationId))
               // só retoma se a conversa ainda está à vista (num dos painéis); senão deixa o botão
               if (visibleIdsRef.current.includes(conversationId)) retryRef.current(conversationId)
               else showResumeButton()
             }, AUTO_RESUME_DELAY_MS)
+            autoResumeTimers.current.set(conversationId, timer)
           } else {
             // esgotou as tentativas automáticas: oferece o botão manual
             showResumeButton()
@@ -2041,11 +2272,7 @@ export default function App(): JSX.Element {
     }
     const unsubscribe = window.api.onChatEvent(handle)
     return unsubscribe
-  }, [patchConversation, pushToOwui, endRun])
-
-  useEffect(() => {
-    scrollRef.current?.scrollTo({ top: scrollRef.current.scrollHeight })
-  }, [conversations, activeId])
+  }, [patchConversation, pushToOwui, endRun, clearAutoResume])
 
 
   const addAttachment = useCallback(async (kind: 'image' | 'file' | 'folder') => {
@@ -2151,7 +2378,9 @@ export default function App(): JSX.Element {
       const conversation = conversationsRef.current.find((c) => c.id === conversationId)
       if (!conversation || runningRef.current[conversationId]) return false
       if (conversationKind(conversation) === 'dev' && !conversation.folder) return false
+      clearAutoResume(conversationId)
       autoResumeCount.current.delete(conversationId) // nova mensagem: reinicia o ciclo de retomada automática
+      if (conversationId === activeIdRef.current) stickToBottomRef.current = true
 
       const userMessage: UiMessage = {
         kind: 'user',
@@ -2174,14 +2403,33 @@ export default function App(): JSX.Element {
       beginRun(conversationId, requestId)
       chatTargets.current.set(requestId, conversationId)
       if (payload.mode === 'plan') planRequests.current.add(requestId)
-      void window.api.sendChat(
-        requestId,
-        toChatMessages(sent.messages),
-        chatOptionsFor(sent, payload.mode, settingsRef.current)
-      )
+      void window.api
+        .sendChat(
+          requestId,
+          toChatMessages(sent.messages),
+          chatOptionsFor(sent, payload.mode, settingsRef.current)
+        )
+        .catch((err) => {
+          if (chatTargets.current.get(requestId) !== conversationId) return
+          chatTargets.current.delete(requestId)
+          planRequests.current.delete(requestId)
+          endRun(requestId)
+          patchConversation(
+            conversationId,
+            (msgs) => [
+              ...settleIncompleteMessages(msgs, 'Falha ao enviar para o modelo.'),
+              {
+                kind: 'error',
+                id: crypto.randomUUID(),
+                content: err instanceof Error ? err.message : 'Falha ao iniciar a geração.'
+              }
+            ],
+            false
+          )
+        })
       return true
     },
-    [beginRun]
+    [beginRun, clearAutoResume, endRun, patchConversation]
   )
 
   const send = useCallback(async () => {
@@ -2248,10 +2496,30 @@ export default function App(): JSX.Element {
     }
   }, [isRecording])
 
-  const stopConversation = useCallback((conversationId: string | null) => {
-    const requestId = conversationId ? runningRef.current[conversationId] : undefined
-    if (requestId) void window.api.abort(requestId)
-  }, [])
+  const stopConversation = useCallback(
+    (conversationId: string | null) => {
+      if (!conversationId) return
+      clearAutoResume(conversationId)
+      setCompactingIds((current) =>
+        current.includes(conversationId) ? current.filter((item) => item !== conversationId) : current
+      )
+      const requestId = runningRef.current[conversationId]
+      if (requestId) {
+        chatTargets.current.delete(requestId)
+        planRequests.current.delete(requestId)
+        compactRequests.current.delete(requestId)
+        pendingLogin.current.delete(requestId)
+        endRun(requestId)
+        void window.api.abort(requestId)
+      }
+      patchConversation(
+        conversationId,
+        (msgs) => settleIncompleteMessages(msgs, 'Execução interrompida pelo usuário.'),
+        false
+      )
+    },
+    [clearAutoResume, endRun, patchConversation]
+  )
 
   const stop = useCallback(() => stopConversation(activeIdRef.current), [stopConversation])
 
@@ -2280,6 +2548,7 @@ export default function App(): JSX.Element {
       if (conversationKind(conversation) === 'dev' && !conversation.folder) return
       const lastUserIdx = conversation.messages.map((m) => m.kind).lastIndexOf('user')
       if (lastUserIdx < 0) return
+      clearAutoResume(conversationId)
 
       const updated: Conversation = { ...conversation, messages: conversation.messages.slice(0, lastUserIdx + 1) }
       const nextConversations = conversationsRef.current.map((c) => (c.id === conversationId ? updated : c))
@@ -2291,13 +2560,32 @@ export default function App(): JSX.Element {
       chatTargets.current.set(requestId, conversationId)
       const retryMode = modeForRef.current(conversationId)
       if (retryMode === 'plan') planRequests.current.add(requestId)
-      void window.api.sendChat(
-        requestId,
-        toChatMessages(updated.messages),
-        chatOptionsFor(updated, retryMode, settingsRef.current)
-      )
+      void window.api
+        .sendChat(
+          requestId,
+          toChatMessages(updated.messages),
+          chatOptionsFor(updated, retryMode, settingsRef.current)
+        )
+        .catch((err) => {
+          if (chatTargets.current.get(requestId) !== conversationId) return
+          chatTargets.current.delete(requestId)
+          planRequests.current.delete(requestId)
+          endRun(requestId)
+          patchConversation(
+            conversationId,
+            (msgs) => [
+              ...settleIncompleteMessages(msgs, 'Falha ao retomar a conversa.'),
+              {
+                kind: 'error',
+                id: crypto.randomUUID(),
+                content: err instanceof Error ? err.message : 'Falha ao retomar a geração.'
+              }
+            ],
+            false
+          )
+        })
     },
-    [beginRun]
+    [beginRun, clearAutoResume, endRun, patchConversation]
   )
 
   const retry = useCallback(() => {
@@ -2316,17 +2604,25 @@ export default function App(): JSX.Element {
       beginRun(conversationId, requestId)
       chatTargets.current.set(requestId, conversationId)
       compactRequests.current.set(requestId, auto)
-      void window.api.sendChat(requestId, history, {
-        folder: conversation.folder,
-        mode: 'plan',
-        cliAgent: conversation.cliAgent,
-        cliModel: conversation.cliAgent ? conversation.cliModel : null,
-        cliEffort: normalizeCliEffort(conversation.cliAgent, conversation.cliEffort),
-        cliSession: conversation.cliAgent ? conversation.cliSessions?.[conversation.cliAgent] : null,
-        compact: true
-      })
+      void window.api
+        .sendChat(requestId, history, {
+          folder: conversation.folder,
+          mode: 'plan',
+          cliAgent: conversation.cliAgent,
+          cliModel: conversation.cliAgent ? conversation.cliModel : null,
+          cliEffort: normalizeCliEffort(conversation.cliAgent, conversation.cliEffort),
+          cliSession: conversation.cliAgent ? conversation.cliSessions?.[conversation.cliAgent] : null,
+          compact: true
+        })
+        .catch(() => {
+          if (chatTargets.current.get(requestId) !== conversationId) return
+          chatTargets.current.delete(requestId)
+          compactRequests.current.delete(requestId)
+          endRun(requestId)
+          setCompactingIds((current) => current.filter((item) => item !== conversationId))
+        })
     },
-    [beginRun]
+    [beginRun, endRun]
   )
   compactRef.current = compactConversation
 
@@ -2408,6 +2704,7 @@ export default function App(): JSX.Element {
       const chosen = conversationsRef.current.find((c) => c.id === id)
       setActiveId(id)
       setAgentTerminal(null)
+      setAgentAuthRequest(null)
       setSection('chats')
       setOpenTabIds((prev) => (prev.includes(id) ? prev : [...prev, id]))
       // só uma conversa vazia pode passar a pertencer ao Shell aberto
@@ -2535,6 +2832,16 @@ export default function App(): JSX.Element {
           if (deleted) void window.api.syncList().then(setRemoteChats)
         })
       }
+      clearAutoResume(id)
+      const activeRequestId = runningRef.current[id]
+      if (activeRequestId) {
+        chatTargets.current.delete(activeRequestId)
+        planRequests.current.delete(activeRequestId)
+        compactRequests.current.delete(activeRequestId)
+        pendingLogin.current.delete(activeRequestId)
+        endRun(activeRequestId)
+        void window.api.abort(activeRequestId)
+      }
       setConversations((prev) => prev.filter((c) => c.id !== id))
       setOpenTabIds((prev) => prev.filter((item) => item !== id))
       void window.api.terminalStop(terminalSessionId(id, 'claude'))
@@ -2552,7 +2859,7 @@ export default function App(): JSX.Element {
       })
       if (activeId === id) setActiveId(null)
     },
-    [activeId]
+    [activeId, clearAutoResume, endRun]
   )
 
   const showArtifact = useCallback((id: string) => {
@@ -2629,6 +2936,20 @@ export default function App(): JSX.Element {
     },
     []
   )
+
+  const syncTerminalConfig = useCallback(
+    (nextTerminal: TerminalCliConfig) => {
+      setSettings((current) => (current ? { ...current, terminal: nextTerminal } : current))
+      void refreshLimits(true)
+    },
+    [refreshLimits]
+  )
+
+  const openAgentAuth = useCallback((agent: CliAgentId, action: CliAuthAction) => {
+    setSection('chats')
+    setAgentTerminal(agent)
+    setAgentAuthRequest({ action, nonce: Date.now() })
+  }, [])
 
   const createDesign = useCallback((kind: DesignKind) => {
     const label = DESIGN_KINDS.find((item) => item.kind === kind)?.label ?? 'Design'
@@ -3041,6 +3362,7 @@ export default function App(): JSX.Element {
     // com o login feito, o chat já abre falando com esse agente
     if (agentTerminal && agentLogged) changeProvider(`${CLI_PREFIX}${agentTerminal}`)
     setAgentTerminal(null)
+    setAgentAuthRequest(null)
   }
   const activeProvider =
     settings?.providers.find((p) => p.id === (activeChoice.providerId ?? settings.activeProviderId)) ??
@@ -3058,6 +3380,27 @@ export default function App(): JSX.Element {
     : activeProvider?.name || 'Modelo'
   const activeTeam = settings?.teams?.find((t) => t.id === active?.teamId) ?? null
   const messages = active?.messages ?? []
+  const activeWaitingModel = isWaitingForModel(messages, busy)
+  const activeCompacting = activeId !== null && compactingIds.includes(activeId)
+  const activeResuming = activeId !== null && resumingIds.includes(activeId)
+  const lastMsg = messages[messages.length - 1]
+  const lastMsgSig = lastMsg
+    ? lastMsg.kind === 'assistant'
+      ? `${lastMsg.id}:${lastMsg.content.length}:${lastMsg.streaming}:${lastMsg.simplified?.length ?? 0}`
+      : lastMsg.kind === 'tool' || lastMsg.kind === 'agent'
+        ? `${lastMsg.id}:${lastMsg.status}`
+        : lastMsg.id
+    : ''
+
+  useEffect(() => {
+    stickToBottomRef.current = true
+  }, [activeId])
+
+  useEffect(() => {
+    if (!stickToBottomRef.current) return
+    const el = scrollRef.current
+    if (el) el.scrollTop = el.scrollHeight
+  }, [activeId, messages.length, lastMsgSig, activeWaitingModel, activeCompacting, activeResuming])
 
   const documentsOpen = section === 'chats' && workbenchOpen
 
@@ -3120,6 +3463,7 @@ export default function App(): JSX.Element {
             setSection('chats')
             setComposerDestination('model')
             setAgentTerminal(null)
+            setAgentAuthRequest(null)
             void startNewConversation()
           }}
           onDelete={deleteConversation}
@@ -3436,9 +3780,14 @@ export default function App(): JSX.Element {
           <div className="chat-terminal-stage">
             <div className="agent-login-bar">
               <span>
-                {agentLogged
-                  ? `Login no ${CLI_AGENT_LABEL[agentStage]} feito. Continue no terminal ou passe para o chat.`
-                  : `Faça o login no ${CLI_AGENT_LABEL[agentStage]} abaixo. Depois, se quiser, passe para o chat.`}
+                {(() => {
+                  const profile = activeCliProfile(agentStage, settings?.terminal)
+                  const profileSuffix = profile ? ` (${profile.name})` : ''
+                  const accountSuffix = agentAuthAccount ? ` · ${agentAuthAccount}` : ''
+                  return agentLogged
+                    ? `Login no ${CLI_AGENT_LABEL[agentStage]}${profileSuffix} feito${accountSuffix}. Continue no terminal ou passe para o chat.`
+                    : `Faça o login no ${CLI_AGENT_LABEL[agentStage]}${profileSuffix} abaixo. Depois, se quiser, passe para o chat.`
+                })()}
               </span>
               <button type="button" onClick={exitAgentTerminal}>
                 Ir para o chat
@@ -3448,6 +3797,7 @@ export default function App(): JSX.Element {
               conversationKey="__login__"
               target={agentStage}
               onTargetChange={(next) => {
+                setAgentAuthRequest(null)
                 if (next !== 'shell') {
                   setAgentTerminal(next)
                   return
@@ -3458,6 +3808,13 @@ export default function App(): JSX.Element {
               }}
               hideInputBar
               login
+              authAction={agentAuthRequest}
+              terminalConfig={settings?.terminal}
+              onTerminalConfigChange={syncTerminalConfig}
+              onOpenTerminalSettings={() => {
+                setSettingsTab('terminal')
+                setSettingsOpen(true)
+              }}
             />
           </div>
         ) : composerDestination !== 'model' ? (
@@ -3472,15 +3829,29 @@ export default function App(): JSX.Element {
                   return
                 }
                 setComposerDestination('model')
+                setAgentAuthRequest(null)
                 setAgentTerminal(next)
               }}
               hideInputBar
               onExitToChat={() => setComposerDestination('model')}
               permissionMode={activeKind === 'dev' ? mode : undefined}
+              terminalConfig={settings?.terminal}
+              onTerminalConfigChange={syncTerminalConfig}
+              onOpenTerminalSettings={() => {
+                setSettingsTab('terminal')
+                setSettingsOpen(true)
+              }}
             />
           </div>
         ) : (
-        <div className="chat" ref={scrollRef}>
+        <div
+          className="chat"
+          ref={scrollRef}
+          onScroll={(e) => {
+            const el = e.currentTarget
+            stickToBottomRef.current = el.scrollHeight - el.scrollTop - el.clientHeight <= 72
+          }}
+        >
           {messages.length === 0 && (
             <div className="empty-state">
               <div className="empty-brand">
@@ -3545,13 +3916,8 @@ export default function App(): JSX.Element {
           )}
           {(() => {
             const last = messages[messages.length - 1]
-            const waitingModel =
-              busy &&
-              (last?.kind === 'user' ||
-                (last?.kind === 'tool' && last.status !== 'running' && last.status !== 'awaiting'))
-            const isCompacting = activeId !== null && compactingIds.includes(activeId)
-            const isResuming = activeId !== null && resumingIds.includes(activeId)
-            if (messages.length === 0 && !waitingModel && !isCompacting && !isResuming) {
+            const activeRunStartedAt = activeId ? runningSince[activeId] : undefined
+            if (messages.length === 0 && !activeWaitingModel && !activeCompacting && !activeResuming) {
               return null
             }
             const turnHeader = (
@@ -3592,7 +3958,14 @@ export default function App(): JSX.Element {
                         <ErrorBubble
                           message={item.content}
                           resumable={item.resumable}
-                          onLogin={item.loginAgent ? () => setAgentTerminal(item.loginAgent ?? null) : undefined}
+                          onLogin={
+                            item.loginAgent
+                              ? () => {
+                                  setAgentAuthRequest(null)
+                                  setAgentTerminal(item.loginAgent ?? null)
+                                }
+                              : undefined
+                          }
                           canRetry={!busy}
                           onRetry={retry}
                         />
@@ -3627,38 +4000,15 @@ export default function App(): JSX.Element {
                     </Fragment>
                   )
                 })}
-                {waitingModel && (
+                {activeWaitingModel && (
                   <>
                     {last?.kind === 'user' && turnHeader}
-                    <div className="thinking">
-                      <span className="thinking-dots" aria-hidden="true">
-                        <i />
-                        <i />
-                        <i />
-                      </span>
-                      <span>Pensando…</span>
-                    </div>
+                    <ThinkingIndicator label="Pensando…" startedAt={activeRunStartedAt} />
                   </>
                 )}
-                {isCompacting && (
-                  <div className="thinking">
-                    <span className="thinking-dots" aria-hidden="true">
-                      <i />
-                      <i />
-                      <i />
-                    </span>
-                    <span>Compactando o contexto…</span>
-                  </div>
-                )}
-                {isResuming && (
-                  <div className="thinking reconnecting">
-                    <span className="thinking-dots" aria-hidden="true">
-                      <i />
-                      <i />
-                      <i />
-                    </span>
-                    <span>Conexão caiu — retomando automaticamente…</span>
-                  </div>
+                {activeCompacting && <ThinkingIndicator label="Compactando o contexto…" startedAt={activeRunStartedAt} />}
+                {activeResuming && (
+                  <ThinkingIndicator label="Conexão caiu — retomando automaticamente…" tone="reconnecting" />
                 )}
               </div>
             )
@@ -3965,6 +4315,7 @@ export default function App(): JSX.Element {
                     onChange={(e) => {
                       if (e.target.value === 'agent') {
                         setComposerDestination('model')
+                        setAgentAuthRequest(null)
                         setAgentTerminal(activeAgent ?? 'claude')
                         return
                       }
@@ -4052,6 +4403,7 @@ export default function App(): JSX.Element {
                 .sort((a, b) => b.updatedAt - a.updatedAt)}
               status={paneStatus(secondary, Boolean(secondary && running[secondary.id]))}
               running={Boolean(secondary && running[secondary.id])}
+              runningSince={secondary ? runningSince[secondary.id] : undefined}
               compacting={Boolean(secondary && compactingIds.includes(secondary.id))}
               resuming={Boolean(secondary && resumingIds.includes(secondary.id))}
               focused={focusedPane === 'right'}
@@ -4094,7 +4446,10 @@ export default function App(): JSX.Element {
                 swapPanes()
                 openArtifactIn(id, draft)
               }}
-              onLogin={(agent) => setAgentTerminal(agent)}
+              onLogin={(agent) => {
+                setAgentAuthRequest(null)
+                setAgentTerminal(agent)
+              }}
             />
           </>
         )}
@@ -4126,6 +4481,12 @@ export default function App(): JSX.Element {
             }}
             terminalTarget={terminalTarget}
             onTerminalTarget={setTerminalTarget}
+            terminalConfig={settings?.terminal}
+            onTerminalConfigChange={syncTerminalConfig}
+            onOpenTerminalSettings={() => {
+              setSettingsTab('terminal')
+              setSettingsOpen(true)
+            }}
             terminalInMainView={terminalModeActive}
             onBringTerminalToPanel={() => {
               setComposerDestination('model')
@@ -4217,6 +4578,13 @@ export default function App(): JSX.Element {
           runningIds={Object.keys(running)}
           compactingIds={compactingIds}
           onCompact={compactConversation}
+          terminalConfig={settings?.terminal}
+          onTerminalConfigChange={syncTerminalConfig}
+          onSwitchAccount={openAgentAuth}
+          onManageAccounts={() => {
+            setSettingsTab('terminal')
+            setSettingsOpen(true)
+          }}
         />
       </footer>
 
@@ -4242,6 +4610,13 @@ export default function App(): JSX.Element {
             setSettings(next)
             const status = await window.api.saveSettings(next)
             setMcpStatus(status)
+            void refreshLimits(true)
+          }}
+          onTerminalConfigSync={syncTerminalConfig}
+          onCliAuthAction={(agent, action) => {
+            setSettingsOpen(false)
+            setSettingsTab('modelos')
+            openAgentAuth(agent, action)
           }}
         />
       )}

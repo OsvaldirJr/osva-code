@@ -20,6 +20,13 @@ import type {
 import { CLI_AGENT_LABEL } from '../shared/types'
 import { beginFileChange } from './changes'
 import type { PermissionRequest } from './chat'
+import {
+  clearLocalProfileAuth,
+  cliProfileDataDir,
+  cliProfileEnv,
+  readLocalCliAccount,
+  resolveProfileId
+} from './cliProfiles'
 import { summarizeToolResult } from './humanizer'
 import { claudePermissionMode, modeDenialMessage, pickAcpMode, type ModeChannel } from './permissionModes'
 import { subagentPrompt } from './subagents'
@@ -229,12 +236,17 @@ function friendlyCliError(agent: CliAgentId, raw: string): string {
   return `O ${label} encerrou com erro: ${raw.trim().slice(-600) || 'sem detalhes'}`
 }
 
-function launch(command: string[], cwd: string): ChildProcessWithoutNullStreams {
+function launch(
+  command: string[],
+  cwd: string,
+  extraEnv?: Record<string, string>
+): ChildProcessWithoutNullStreams {
   const env: NodeJS.ProcessEnv = {}
   for (const [key, value] of Object.entries(process.env)) {
     if (SESSION_ENV.test(key) || key === 'ELECTRON_RUN_AS_NODE' || key.toLowerCase() === 'path') continue
     env[key] = value
   }
+  if (extraEnv) Object.assign(env, extraEnv)
   env.PATH = resolveShellPath()
   env.NO_COLOR = '1'
   const [file, ...args] = command
@@ -259,14 +271,25 @@ function killTree(child: ChildProcessWithoutNullStreams): void {
   }
 }
 
-/** Pergunta ao CLI se há login. Só o Claude e o Cursor informam isso. */
-export async function cliAuthStatus(agent: CliAgentId, config?: TerminalCliConfig): Promise<CliAuthStatus> {
+/** Pergunta ao CLI se há login e qual conta está ativa. */
+export async function cliAuthStatus(
+  agent: CliAgentId,
+  config?: TerminalCliConfig,
+  profileId?: string | null
+): Promise<CliAuthStatus> {
+  const resolvedId = resolveProfileId(agent, config, profileId)
   const command = findCliAgent(agent, config)
-  if (!command) return { agent, installed: false, loggedIn: null }
-  const args = agent === 'claude' ? ['auth', 'status'] : agent === 'cursor' ? ['status'] : null
-  if (!args) return { agent, installed: true, loggedIn: null }
+  if (!command) return { agent, installed: false, loggedIn: null, account: null, profileId: resolvedId }
+  const extraEnv = cliProfileEnv(agent, config, resolvedId)
+
+  if (agent === 'copilot' || agent === 'gemini' || agent === 'opencode') {
+    const local = readLocalCliAccount(agent, config, resolvedId)
+    return { agent, installed: true, loggedIn: local.loggedIn, account: local.account, profileId: resolvedId }
+  }
+
+  const args = agent === 'claude' ? ['auth', 'status'] : ['status']
   const output = await new Promise<string>((resolve) => {
-    const child = launch([...command, ...args], tmpdir())
+    const child = launch([...command, ...args], tmpdir(), extraEnv)
     let text = ''
     const timer = setTimeout(() => killTree(child), 10_000)
     child.stdout.on('data', (chunk: Buffer) => (text += chunk.toString('utf8')))
@@ -278,9 +301,72 @@ export async function cliAuthStatus(agent: CliAgentId, config?: TerminalCliConfi
     })
   })
   let loggedIn: boolean | null = null
-  if (/"loggedIn":\s*false|not (logged in|authenticated)/i.test(output)) loggedIn = false
-  else if (/"loggedIn":\s*true|logged in/i.test(output)) loggedIn = true
-  return { agent, installed: true, loggedIn }
+  let account: string | null = null
+  if (agent === 'claude') {
+    try {
+      const parsed = JSON.parse(output.trim()) as Record<string, unknown>
+      if (typeof parsed.loggedIn === 'boolean') loggedIn = parsed.loggedIn
+      const email = typeof parsed.email === 'string' ? parsed.email.trim() : ''
+      const org = typeof parsed.orgName === 'string' ? parsed.orgName.trim() : ''
+      if (email || org) account = email || org
+    } catch {
+      // fallback abaixo
+    }
+  }
+  if (loggedIn === null) {
+    if (/"loggedIn":\s*false|not (logged in|authenticated)/i.test(output)) loggedIn = false
+    else if (/"loggedIn":\s*true|logged in/i.test(output)) loggedIn = true
+  }
+  if (!account && loggedIn) {
+    const emailMatch = /"email"\s*:\s*"([^"]+)"/.exec(output)
+    const cursorMatch = /logged in(?:\s+as)?\s+([^\s,()]+)/i.exec(output)
+    const anyEmail = /[\w.+-]+@[\w.-]+\.[a-z]{2,}/i.exec(output)
+    account = emailMatch?.[1] || (cursorMatch?.[1] && cursorMatch[1] !== 'to' ? cursorMatch[1] : null) || anyEmail?.[0] || null
+  }
+  return { agent, installed: true, loggedIn, account, profileId: resolvedId }
+}
+
+/** Limpa o cache de limites (por agente ou de todos) após trocar de conta. */
+export function clearCliLimitsCache(agent?: CliAgentId): void {
+  if (agent) limitsState.delete(agent)
+  else limitsState.clear()
+}
+
+export async function logoutCliAgent(
+  agent: CliAgentId,
+  config?: TerminalCliConfig,
+  profileId?: string | null
+): Promise<{ ok: boolean; message?: string }> {
+  const resolvedId = resolveProfileId(agent, config, profileId)
+  const extraEnv = cliProfileEnv(agent, config, resolvedId)
+  if (agent === 'claude' || agent === 'cursor') {
+    const command = findCliAgent(agent, config)
+    if (!command) return { ok: false, message: `O ${CLI_AGENT_LABEL[agent]} não está instalado.` }
+    const args = agent === 'claude' ? ['auth', 'logout'] : ['logout']
+    const ok = await new Promise<boolean>((resolve) => {
+      const child = launch([...command, ...args], tmpdir(), extraEnv)
+      const timer = setTimeout(() => {
+        killTree(child)
+        resolve(false)
+      }, 10_000)
+      child.on('error', () => {
+        clearTimeout(timer)
+        resolve(false)
+      })
+      child.on('close', (code) => {
+        clearTimeout(timer)
+        resolve(code === 0)
+      })
+    })
+    clearCliLimitsCache(agent)
+    return ok ? { ok: true } : { ok: false, message: `Não foi possível sair da conta do ${CLI_AGENT_LABEL[agent]}.` }
+  }
+  if (resolvedId !== null) {
+    clearLocalProfileAuth(agent, resolvedId)
+    clearCliLimitsCache(agent)
+    return { ok: true }
+  }
+  return { ok: false, message: 'Use Trocar login no terminal para mudar a conta padrão.' }
 }
 
 /** Uma leitura vale por este tempo; um pedido explícito aceita uma mais recente. */
@@ -331,7 +417,7 @@ async function fetchClaudeLimits(config?: TerminalCliConfig): Promise<CliLimits>
   ]
   try {
     return await new Promise<CliLimits>((resolve) => {
-      const child = launch([...command, ...args], temp)
+      const child = launch([...command, ...args], temp, cliProfileEnv('claude', config))
       live.add(child)
       let limits: CliLimit[] = []
       let text = ''
@@ -431,12 +517,13 @@ except OSError:
 sys.stdout.buffer.write(out)
 `
 
-function usageScreenEnv(): NodeJS.ProcessEnv {
+function usageScreenEnv(extraEnv?: Record<string, string>): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = {}
   for (const [key, value] of Object.entries(process.env)) {
     if (SESSION_ENV.test(key) || key === 'ELECTRON_RUN_AS_NODE' || key.toLowerCase() === 'path') continue
     env[key] = value
   }
+  if (extraEnv) Object.assign(env, extraEnv)
   env.PATH = resolveShellPath()
   // a data de renovação sai no formato do idioma; em inglês ela é fácil de ler
   env.LANG = 'en_US.UTF-8'
@@ -451,13 +538,14 @@ interface UsageScreen {
   slash: string
   /** Textos que indicam que a tela terminou de carregar. */
   stop: string[]
+  extraEnv?: Record<string, string>
 }
 
-function usageScreenUnix({ command, cwd, slash, stop }: UsageScreen): Promise<string> {
+function usageScreenUnix({ command, cwd, slash, stop, extraEnv }: UsageScreen): Promise<string> {
   return new Promise((resolve) => {
     const child = spawn('python3', ['-u', '-c', USAGE_SCREEN_SCRIPT, slash, stop.join('|'), ...command], {
       cwd,
-      env: usageScreenEnv(),
+      env: usageScreenEnv(extraEnv),
       detached: true
     })
     live.add(child)
@@ -475,7 +563,7 @@ function usageScreenUnix({ command, cwd, slash, stop }: UsageScreen): Promise<st
   })
 }
 
-function usageScreenWindows({ command, cwd, slash, stop }: UsageScreen): Promise<string> {
+function usageScreenWindows({ command, cwd, slash, stop, extraEnv }: UsageScreen): Promise<string> {
   return new Promise((resolve) => {
     const [file, ...args] = command
     let text = ''
@@ -485,7 +573,7 @@ function usageScreenWindows({ command, cwd, slash, stop }: UsageScreen): Promise
       cols: 120,
       rows: 40,
       cwd,
-      env: usageScreenEnv() as Record<string, string>
+      env: usageScreenEnv(extraEnv) as Record<string, string>
     })
     let lastData = Date.now()
     let phase: 'start' | 'trust' | 'typed' | 'sent' = 'start'
@@ -597,12 +685,13 @@ async function fetchCursorLimits(config?: TerminalCliConfig): Promise<CliLimits>
     command: [...command, '--trust'],
     cwd: folder,
     slash: '/usage',
-    stop: ['Esc to close', 'Not logged in', 'Failed to load', 'not available']
+    stop: ['Esc to close', 'Not logged in', 'Failed to load', 'not available'],
+    extraEnv: cliProfileEnv('cursor', config)
   })
-  // cada abertura deixa uma conversa vazia em ~/.cursor/chats/<md5 da pasta>; essa pasta só é usada aqui
+  // cada abertura deixa uma conversa vazia em <cursorDir>/chats/<md5 da pasta>; essa pasta só é usada aqui
   try {
     const hash = createHash('md5').update(realpathSync(folder)).digest('hex')
-    rmSync(join(homedir(), '.cursor', 'chats', hash), { recursive: true, force: true })
+    rmSync(join(cliProfileDataDir('cursor', config), 'chats', hash), { recursive: true, force: true })
   } catch {
     // sem histórico para limpar
   }
@@ -646,8 +735,8 @@ export function parseCopilotUsage(screen: string): CliLimits {
 }
 
 /** Apaga as sessões que o Copilot salvou para a pasta usada só nas leituras de uso. */
-function forgetCopilotSessions(folder: string): void {
-  const root = join(homedir(), '.copilot', 'session-state')
+function forgetCopilotSessions(folder: string, config?: TerminalCliConfig): void {
+  const root = join(cliProfileDataDir('copilot', config), 'session-state')
   const paths = new Set([folder])
   try {
     paths.add(realpathSync(folder))
@@ -681,11 +770,12 @@ async function fetchCopilotLimits(config?: TerminalCliConfig): Promise<CliLimits
       command,
       cwd: folder,
       slash: '/usage',
-      stop: ['% used', 'additional usage', 'not logged in', 'Not logged in', 'copilot login']
+      stop: ['% used', 'additional usage', 'not logged in', 'Not logged in', 'copilot login'],
+      extraEnv: cliProfileEnv('copilot', config)
     })
     return parseCopilotUsage(screen)
   } finally {
-    forgetCopilotSessions(folder)
+    forgetCopilotSessions(folder, config)
   }
 }
 
@@ -1159,7 +1249,7 @@ export async function runCliAgent(options: CliRunOptions): Promise<void> {
     return
   }
   if (agent === 'cursor' && options.subagent) {
-    const prompt = subagentPrompt('cursor', options.subagent, options.folder)
+    const prompt = subagentPrompt('cursor', options.subagent, options.folder, options.config)
     if (prompt === null) {
       emit({
         type: 'error',
@@ -1225,7 +1315,7 @@ function drive(
       reject(new Error('cancelado'))
       return
     }
-    const child = launch(command, options.cwd)
+    const child = launch(command, options.cwd, cliProfileEnv(options.agent, options.config))
     live.add(child)
     let errText = ''
     let settled = false
@@ -1386,8 +1476,10 @@ async function runClaude(command: string[], options: CliRunOptions, cards: ToolC
                 const name = str(block.name)
                 if (name === 'ToolSearch') continue
                 const input = obj(block.input)
-                // o modo plano do Claude grava o plano em ~/.claude/plans: é dele, não é alteração do projeto
-                if (/[\\/]\.claude[\\/]plans[\\/]/.test(str(input.file_path))) continue
+                // o modo plano do Claude grava o plano em ~/.claude/plans (ou no perfil): é dele, não é alteração do projeto
+                const filePath = str(input.file_path)
+                const claudePlansDir = join(cliProfileDataDir('claude', options.config), 'plans')
+                if (/[\\/]\.claude[\\/]plans[\\/]/.test(filePath) || filePath.startsWith(claudePlansDir)) continue
                 if (/^(Edit|Write|MultiEdit)$/.test(name)) cards.watch(str(block.id), str(input.file_path))
                 cards.start(str(block.id), TOOL_LABEL[name] ?? name, explainInput(name, input))
                 needsBreak = false // o cartão já separa os textos

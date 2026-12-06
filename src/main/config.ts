@@ -6,6 +6,7 @@ import type { AppSettings } from '../shared/types'
 import { normalizePermissionMode } from '../shared/types'
 import { EMPTY_BOTS_CONFIG, normalizeBotsConfig } from '../shared/bots'
 import { DEFAULT_APPEARANCE, normalizeAppearance } from '../shared/appearance'
+import { normalizeTerminalConfig } from './cliProfiles'
 
 /**
  * URL padrão do Open WebUI. Fonte ÚNICA deste valor no app: os handlers de
@@ -94,10 +95,7 @@ export function loadSettings(): AppSettings {
               : (DEFAULT_SETTINGS.plugins?.serverUrl ?? ''),
           installed: Array.isArray(raw.plugins?.installed) ? raw.plugins.installed : []
         },
-        terminal: {
-          ...DEFAULT_SETTINGS.terminal!,
-          ...(raw.terminal ?? {})
-        },
+        terminal: normalizeTerminalConfig(raw.terminal),
         decisions: {
           providers: Array.isArray(raw.decisions?.providers) ? raw.decisions.providers : [],
           activeProviderId:

@@ -13,8 +13,10 @@ import type {
   ChatEventPayload,
   ChatMessage,
   CliAgentId,
+  CliAuthAction,
   CliAuthStatus,
   CliLimits,
+  CliProfile,
   CliUsageStatus,
   FileChange,
   PickedAttachment,
@@ -36,6 +38,7 @@ import type {
   SyncPushPayload,
   WorkspaceDocument,
   WorkspaceFileContent,
+  TerminalCliConfig,
   TerminalEvent,
   TerminalSessionInfo,
   TerminalTarget,
@@ -210,6 +213,8 @@ export interface OsvaCodeApi {
     restart?: boolean
     /** Faz o login do CLI primeiro, se ele ainda estiver deslogado. */
     login?: boolean
+    /** Ação explícita de autenticação ('login' ou 'relogin'). */
+    authAction?: CliAuthAction
     adoptSessionId?: string
     /** Modo de permissão da conversa: vira a flag equivalente do CLI. */
     permissionMode?: PermissionMode
@@ -223,7 +228,12 @@ export interface OsvaCodeApi {
   cliUsage: () => Promise<CliUsageStatus[]>
   /** Uso do plano de cada CLI. `fresh` pede uma leitura nova agora. */
   cliLimits: (fresh?: boolean) => Promise<CliLimits[]>
-  cliAuth: (agent: CliAgentId) => Promise<CliAuthStatus>
+  cliAuth: (agent: CliAgentId, profileId?: string | null) => Promise<CliAuthStatus>
+  cliProfileCreate: (agent: CliAgentId, name: string) => Promise<{ profile: CliProfile; terminal: TerminalCliConfig }>
+  cliProfileSelect: (agent: CliAgentId, profileId: string | null) => Promise<TerminalCliConfig>
+  cliProfileRename: (agent: CliAgentId, profileId: string, name: string) => Promise<TerminalCliConfig>
+  cliProfileDelete: (agent: CliAgentId, profileId: string) => Promise<TerminalCliConfig>
+  cliLogout: (agent: CliAgentId, profileId?: string | null) => Promise<{ ok: boolean; message?: string }>
   /** Agentes do Claude e do Cursor: os pessoais e os da pasta informada. */
   listSubagents: (folder: string | null) => Promise<CliSubagent[]>
   onTerminalEvent: (callback: (event: TerminalEvent) => void) => () => void
