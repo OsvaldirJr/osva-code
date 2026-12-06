@@ -2,7 +2,7 @@ import { CANVA_MCP_PRESET, isCanvaServer } from '../../../shared/canva'
 import { useEffect, useRef, useState } from 'react'
 import type { AppSettings, AuthUser, McpServerConfig, McpServerStatus, PermissionMode, ProviderConfig, TerminalToolStatus } from '../../../shared/types'
 import { PERMISSION_MODES, PERMISSION_MODE_HINT, PERMISSION_MODE_LABEL } from '../../../shared/types'
-import { Plus, Brain, Plug, MessageSquare, Search, Key, Sparkles, X, Cloud, Users, Workflow, TerminalSquare, Scale, Bot, LogOut, Smartphone, Info } from 'lucide-react'
+import { Plus, Brain, Plug, MessageSquare, Search, Key, Sparkles, X, Cloud, Users, Workflow, TerminalSquare, Scale, Bot, LogOut, Smartphone, Info, Palette } from 'lucide-react'
 import { AgentTeamsPanel } from './AgentTeamsPanel'
 import { ModelFlowsPanel } from './ModelFlowsPanel'
 import { DecisionsPanel } from './DecisionsPanel'
@@ -11,6 +11,9 @@ import { RemoteAccessPanel } from './RemoteAccessPanel'
 import { AboutPanel } from './Updates'
 import { normalizeBotsConfig } from '../../../shared/bots'
 import type { ModelFlow } from '../../../shared/types'
+import { AppearancePanel } from './AppearancePanel'
+import { normalizeAppearance, type AppearanceSettings } from '../../../shared/appearance'
+import { applyAppearance } from '../appearance'
 
 /** Rascunho das orquestrações: sobrevive a fechar a tela (e o app) sem salvar. */
 const FLOW_DRAFT_KEY = 'osva-code:flow-draft'
@@ -42,7 +45,7 @@ const clearFlowDraft = (): void => {
   }
 }
 
-export type SettingsTab = 'modelos' | 'decisoes' | 'bots' | 'mcp' | 'comportamento' | 'sync' | 'equipes' | 'fluxos' | 'terminal' | 'remoto' | 'sobre'
+export type SettingsTab = 'modelos' | 'decisoes' | 'bots' | 'mcp' | 'comportamento' | 'aparencia' | 'sync' | 'equipes' | 'fluxos' | 'terminal' | 'remoto' | 'sobre'
 
 type Tab = SettingsTab
 
@@ -52,6 +55,7 @@ const SETTINGS_TABS: { id: Tab; label: string; Icon: typeof Brain }[] = [
   { id: 'bots', label: 'Bots', Icon: Bot },
   { id: 'mcp', label: 'MCP e plugins', Icon: Plug },
   { id: 'comportamento', label: 'Comportamento', Icon: MessageSquare },
+  { id: 'aparencia', label: 'Aparência', Icon: Palette },
   { id: 'sync', label: 'Sincronizar', Icon: Cloud },
   { id: 'equipes', label: 'Equipes', Icon: Users },
   { id: 'fluxos', label: 'Orquestração', Icon: Workflow },
@@ -113,7 +117,8 @@ export function SettingsModal({
       providers: settings.decisions?.providers ?? [],
       activeProviderId: settings.decisions?.activeProviderId ?? null
     },
-    bots: normalizeBotsConfig(settings.bots)
+    bots: normalizeBotsConfig(settings.bots),
+    appearance: normalizeAppearance(settings.appearance)
   }))
   const [tab, setTab] = useState<Tab>(initialTab)
   const [saving, setSaving] = useState(false)
@@ -133,6 +138,13 @@ export function SettingsModal({
   dirtyRef.current = flowsDirty
   const draftRef = useRef(draft)
   draftRef.current = draft
+
+  // pré-visualiza a aparência enquanto a tela está aberta; ao fechar, volta para a que ficou salva
+  const closingAppearanceRef = useRef<AppearanceSettings | undefined>(settings.appearance)
+  useEffect(() => {
+    applyAppearance(draft.appearance, false)
+  }, [draft.appearance])
+  useEffect(() => () => applyAppearance(closingAppearanceRef.current), [])
 
   // guarda o rascunho a cada mudança nas orquestrações (com um respiro, para não gravar a cada tecla)
   useEffect(() => {
@@ -287,6 +299,7 @@ export function SettingsModal({
     setSaving(true)
     try {
       await onSave(draft)
+      closingAppearanceRef.current = draft.appearance
       clearFlowDraft()
       onClose()
     } finally {
@@ -638,6 +651,13 @@ export function SettingsModal({
                 onChange={(e) => setDraft((d) => ({ ...d, systemPrompt: e.target.value }))}
               />
             </>
+          )}
+
+          {tab === 'aparencia' && (
+            <AppearancePanel
+              value={normalizeAppearance(draft.appearance)}
+              onChange={(appearance) => setDraft((d) => ({ ...d, appearance }))}
+            />
           )}
 
           {tab === 'equipes' && <AgentTeamsPanel draft={draft} setDraft={setDraft} />}

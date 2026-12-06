@@ -5,6 +5,7 @@ import { userInfo } from 'os'
 import type { AppSettings } from '../shared/types'
 import { normalizePermissionMode } from '../shared/types'
 import { EMPTY_BOTS_CONFIG, normalizeBotsConfig } from '../shared/bots'
+import { DEFAULT_APPEARANCE, normalizeAppearance } from '../shared/appearance'
 
 /**
  * URL padrão do Open WebUI. Fonte ÚNICA deste valor no app: os handlers de
@@ -58,7 +59,8 @@ const DEFAULT_SETTINGS: AppSettings = {
     providers: [],
     activeProviderId: null
   },
-  bots: EMPTY_BOTS_CONFIG
+  bots: EMPTY_BOTS_CONFIG,
+  appearance: DEFAULT_APPEARANCE
 }
 
 function defaultUserName(): string {
@@ -102,7 +104,8 @@ export function loadSettings(): AppSettings {
             typeof raw.decisions?.activeProviderId === 'string' ? raw.decisions.activeProviderId : null
         },
         bots: normalizeBotsConfig(raw.bots),
-        defaultPermissionMode: normalizePermissionMode(raw.defaultPermissionMode)
+        defaultPermissionMode: normalizePermissionMode(raw.defaultPermissionMode),
+        appearance: normalizeAppearance(raw.appearance)
       }
     }
   } catch (err) {

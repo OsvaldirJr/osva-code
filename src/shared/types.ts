@@ -1,3 +1,4 @@
+import type { AppearanceSettings } from './appearance'
 // Tipos compartilhados entre o processo principal (Electron) e a interface (React).
 
 /** Um provedor de modelo: qualquer endpoint compatível com a API da OpenAI (Ollama, vLLM, OpenRouter, etc.) */
@@ -372,6 +373,8 @@ export interface AppSettings {
   bots?: BotsConfig
   /** Modo de permissão das conversas novas. Ausente = Manual. */
   defaultPermissionMode?: PermissionMode
+  /** Tema, cor de destaque e tamanho da interface. */
+  appearance?: AppearanceSettings
 }
 
 // ---------------------------------------------------------------------------

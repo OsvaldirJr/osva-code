@@ -40,6 +40,7 @@ import { AutoModeBadge, PermissionModeSelect, nextPermissionMode } from './compo
 import { PLAN_APPROVED_MESSAGE, PlanApproval } from './components/PlanApproval'
 import { ErrorBubble } from './components/ErrorBubble'
 import { SettingsModal, type SettingsTab } from './components/SettingsModal'
+import { applyAppearance } from './appearance'
 import { UpdateBanner } from './components/Updates'
 import { BotsPanel } from './components/BotsPanel'
 import { ModelChoiceOptions } from './components/ModelChoice'
@@ -1537,6 +1538,11 @@ export default function App(): JSX.Element {
   useEffect(() => {
     settingsRef.current = settings
   }, [settings])
+
+  // aparência das telas (tema, cor de destaque, tamanho)
+  useEffect(() => {
+    if (settings) applyAppearance(settings.appearance)
+  }, [settings?.appearance])
 
   /** Envia a conversa ao Open WebUI e guarda o id remoto. */
   const pushToOwui = useCallback((conversationId: string) => {
