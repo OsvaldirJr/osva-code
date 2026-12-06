@@ -1,11 +1,11 @@
 import { existsSync, readdirSync, readFileSync, statSync } from 'fs'
-import { homedir } from 'os'
 import { join } from 'path'
-import type { CliSubagent, SubagentCli } from '../shared/types'
+import type { CliSubagent, SubagentCli, TerminalCliConfig } from '../shared/types'
+import { cliProfileDataDir } from './cliProfiles'
 
 /**
  * Agentes do Claude Code e do Cursor: arquivos .md com frontmatter
- * (name, description) em ~/.claude/agents, ~/.cursor/agents e nas mesmas
+ * (name, description) em ~/.claude/agents, ~/.cursor/agents (ou do perfil ativo) e nas mesmas
  * pastas dentro do projeto. O corpo do arquivo é o prompt do agente.
  */
 
@@ -65,7 +65,7 @@ function readDir(agent: SubagentCli, dir: string, scope: CliSubagent['scope']): 
 }
 
 /** Agentes do projeto vêm primeiro: com o mesmo nome, eles valem no lugar dos pessoais. */
-export function listSubagents(folder: string | null): CliSubagent[] {
+export function listSubagents(folder: string | null, config?: TerminalCliConfig): CliSubagent[] {
   const result: CliSubagent[] = []
   for (const agent of ['claude', 'cursor'] as SubagentCli[]) {
     const seen = new Set<string>()
@@ -77,14 +77,20 @@ export function listSubagents(folder: string | null): CliSubagent[] {
       }
     }
     if (folder) add(readDir(agent, agentsDir(agent, folder), 'project'))
-    add(readDir(agent, agentsDir(agent, homedir()), 'user'))
+    add(readDir(agent, join(cliProfileDataDir(agent, config), 'agents'), 'user'))
+    add(readDir(agent, join(cliProfileDataDir(agent, undefined, null), 'agents'), 'user'))
   }
   return result.sort((a, b) => a.agent.localeCompare(b.agent) || a.name.localeCompare(b.name))
 }
 
 /** Prompt do agente (corpo do .md), para os CLIs que não aceitam o agente por argumento. */
-export function subagentPrompt(agent: SubagentCli, name: string, folder: string | null): string | null {
-  const item = listSubagents(folder).find((entry) => entry.agent === agent && entry.name === name)
+export function subagentPrompt(
+  agent: SubagentCli,
+  name: string,
+  folder: string | null,
+  config?: TerminalCliConfig
+): string | null {
+  const item = listSubagents(folder, config).find((entry) => entry.agent === agent && entry.name === name)
   if (!item) return null
   try {
     return parse(readFileSync(item.path, 'utf8')).body
