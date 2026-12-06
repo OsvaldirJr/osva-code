@@ -1,12 +1,12 @@
 import { useState } from 'react'
-import { CheckCircle2, ChevronRight, Loader2, XCircle } from 'lucide-react'
+import { Bot, ChevronRight, Loader2, XCircle } from 'lucide-react'
 import type { UiMessage } from '../App'
 import { formatElapsed, useElapsedMs } from './ToolCallCard'
 
 type AgentMessage = Extract<UiMessage, { kind: 'agent' }>
 
 export function AgentCard({ message }: { message: AgentMessage }): JSX.Element {
-  const [open, setOpen] = useState(message.status === 'running')
+  const [open, setOpen] = useState(false)
   const statusLabel =
     message.status === 'running' ? 'trabalhando…' : message.status === 'ok' ? 'concluída' : 'parou'
   const showBody = message.status === 'running' || !!message.summary
@@ -17,31 +17,35 @@ export function AgentCard({ message }: { message: AgentMessage }): JSX.Element {
     <div className={`agent-card ${message.status}`}>
       <button
         type="button"
-        className="tool-card-header"
+        className="agent-toggle"
         onClick={() => setOpen((value) => !value)}
         aria-expanded={open}
         title={open ? 'Recolher a etapa' : 'Ver o que esta etapa entregou'}
       >
-        <ChevronRight size={14} className={`caret ${open ? 'open' : ''}`} />
-        <span className={`tool-icon ${message.status}`}>
+        <ChevronRight size={13} className={`caret ${open ? 'open' : ''}`} />
+        <span className={`tool-group-icon ${message.status}`}>
           {message.status === 'running' ? (
-            <Loader2 size={14} className="spin" />
-          ) : message.status === 'ok' ? (
-            <CheckCircle2 size={14} />
+            <Loader2 size={13} className="spin" />
+          ) : message.status === 'error' ? (
+            <XCircle size={13} />
           ) : (
-            <XCircle size={14} />
+            <Bot size={13} />
           )}
         </span>
         <span className="agent-index">
           {message.index}/{message.total}
         </span>
-        <span className="tool-name">{message.name}</span>
-        <span className="tool-server">{message.modelLabel}</span>
-        <span className="tool-card-meta">
-          {elapsed && <span className="tool-elapsed">{elapsed}</span>}
-          <span className={`tool-status ${message.status === 'error' ? 'error' : message.status === 'ok' ? 'ok' : ''}`}>
-            {statusLabel}
+        <span className="tool-group-label">{message.name}</span>
+        {message.modelLabel && (
+          <span className="tool-group-target" title={message.modelLabel}>
+            {message.modelLabel}
           </span>
+        )}
+        <span className="tool-group-meta">
+          {message.status !== 'ok' && (
+            <span className={`tool-status ${message.status === 'error' ? 'error' : ''}`}>{statusLabel}</span>
+          )}
+          {elapsed && <span className="tool-elapsed">{elapsed}</span>}
         </span>
       </button>
       {open && showBody && (

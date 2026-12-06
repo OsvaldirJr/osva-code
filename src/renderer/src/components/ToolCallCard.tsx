@@ -5,9 +5,13 @@ import {
   CheckCheck,
   CheckCircle2,
   ChevronRight,
+  FileText,
   Loader2,
   Pencil,
+  Search,
   ShieldAlert,
+  Terminal,
+  Wrench,
   X,
   XCircle
 } from 'lucide-react'
@@ -576,6 +580,7 @@ export function ToolActivityGroup({ tools }: { tools: ToolMessage[] }): JSX.Elem
   const allReads = tools.every((t) => isFileReadTool(t.toolName))
   const allCommands = tools.every((t) => isCommandTool(t.toolName))
   const allCreates = tools.every((t) => isFileCreateTool(t.toolName))
+  const allEdits = tools.every((t) => isFileEditTool(t.toolName))
   const allWrites = tools.every((t) => isFileCreateTool(t.toolName) || isFileEditTool(t.toolName))
   const allSearches = tools.every((t) => isSearchTool(t.toolName))
 
@@ -608,14 +613,19 @@ export function ToolActivityGroup({ tools }: { tools: ToolMessage[] }): JSX.Elem
     }
   }
 
-  const groupIcon =
-    groupStatus === 'running' ? (
-      <Loader2 size={14} className="spin" />
-    ) : groupStatus === 'error' ? (
-      <XCircle size={14} />
-    ) : (
-      <CheckCircle2 size={14} />
-    )
+  const groupIcon = isRunning ? (
+    <Loader2 size={13} className="spin" />
+  ) : allReads ? (
+    <FileText size={13} />
+  ) : allCommands ? (
+    <Terminal size={13} />
+  ) : allCreates || allEdits || allWrites ? (
+    <Pencil size={13} />
+  ) : allSearches ? (
+    <Search size={13} />
+  ) : (
+    <Wrench size={13} />
+  )
 
   return (
     <div className={`tool-group ${groupStatus}${open ? ' open' : ''}`}>
@@ -642,7 +652,7 @@ export function ToolActivityGroup({ tools }: { tools: ToolMessage[] }): JSX.Elem
           )}
           {failed.length > 0 && (
             <span className="tool-group-fail">
-              {failed.length === 1 ? '1 falhou' : `${failed.length} falharam`}
+              · {failed.length === 1 ? '1 falhou' : `${failed.length} falharam`}
             </span>
           )}
           {groupElapsed && <span className="tool-elapsed">{groupElapsed}</span>}
