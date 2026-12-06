@@ -1,4 +1,5 @@
 import {
+  Fragment,
   useCallback,
   useEffect,
   useRef,
@@ -20,18 +21,22 @@ import type {
   PickedAttachment,
   FileChange,
   McpServerStatus,
+  PermissionMode,
+  PermissionPreview,
   RemoteChatStub,
   SlashCommand,
   StreamEvent,
   TerminalTarget
 } from '../../shared/types'
-import { AUTOMATION_HOOK_PORT, CLI_AGENT_LABEL, CLI_PREFIX, CLI_AGENT_EFFORTS, cliAgentLabel, cliChoiceValue, modelChoiceValue, normalizeCliEffort, parseCliChoice, parseCliModel, parseModelChoice } from '../../shared/types'
+import { AUTOMATION_HOOK_PORT, CLI_AGENT_LABEL, CLI_PREFIX, CLI_AGENT_EFFORTS, cliAgentLabel, cliChoiceValue, modelChoiceValue, normalizeCliEffort, normalizePermissionMode, parseCliChoice, parseCliModel, parseModelChoice } from '../../shared/types'
 import type { DesignKind } from '../../shared/design'
 import { DESIGN_KINDS } from '../../shared/design'
 import { AgentCard } from './components/AgentCard'
 import { DeviceMenu } from './components/DeviceMenu'
 import { MessageView } from './components/MessageView'
 import { ToolCallCard } from './components/ToolCallCard'
+import { AutoModeBadge, PermissionModeSelect, nextPermissionMode } from './components/PermissionModeSelect'
+import { PLAN_APPROVED_MESSAGE, PlanApproval } from './components/PlanApproval'
 import { ErrorBubble } from './components/ErrorBubble'
 import { SettingsModal, type SettingsTab } from './components/SettingsModal'
 import { UpdateBanner } from './components/Updates'
@@ -73,6 +78,8 @@ export type UiMessage =
       streaming: boolean
       simplified?: string
       simplifying?: boolean
+      /** Resposta gerada no modo Planejamento: mostra o botão de aprovar o plano. */
+      plan?: boolean
     }
   | {
       kind: 'tool'
@@ -83,6 +90,10 @@ export type UiMessage =
       explanation: string
       status: 'awaiting' | 'running' | 'ok' | 'error' | 'denied'
       permissionId?: string
+      /** Diff ou comando exato do pedido de aprovação. */
+      preview?: PermissionPreview
+      /** O comando pode ser editado antes de aprovar. */
+      editable?: boolean
       summary?: string
       /** Designs do Canva que esta ferramenta criou ou citou. */
       canva?: CanvaDesign[]
@@ -145,7 +156,7 @@ export function conversationModelChoice(conversation: Conversation | null, setti
 /** Opções da geração tiradas da própria conversa: cada painel manda o seu modelo, pasta e sessão. */
 function chatOptionsFor(
   conversation: Conversation,
-  mode: 'edit' | 'propose',
+  mode: PermissionMode,
   settings: AppSettings | null
 ): ChatSendOptions {
   const agent = conversation.cliAgent
@@ -222,6 +233,8 @@ export interface Conversation {
   autoTitle?: boolean
   /** Última contagem de tokens desta conversa. */
   usage?: ConversationUsage
+  /** Modo de permissão desta conversa. Ausente = o padrão das Configurações. */
+  permissionMode?: PermissionMode
 }
 
 export interface ConversationUsage {
@@ -979,7 +992,6 @@ export default function App(): JSX.Element {
   const [splitRatio, setSplitRatio] = useState(splitPrefs.ratio)
   const [focusedPane, setFocusedPane] = useState<'left' | 'right'>('left')
   const [secondaryInput, setSecondaryInput] = useState('')
-  const [secondaryMode, setSecondaryMode] = useState<'edit' | 'propose'>('edit')
   const secondaryComposerRef = useRef<HTMLTextAreaElement>(null)
   const chatColumnRef = useRef<HTMLDivElement>(null)
   const docsWidthRef = useRef(docsWidth)
@@ -1037,7 +1049,6 @@ export default function App(): JSX.Element {
     window.addEventListener('mousedown', close)
     return () => window.removeEventListener('mousedown', close)
   }, [usageOpen, addOpen])
-  const [mode, setMode] = useState<'edit' | 'propose'>('edit')
   const [attachments, setAttachments] = useState<DraftAttachment[]>([])
   const [isRecording, setIsRecording] = useState(false)
   const composerRef = useRef<HTMLTextAreaElement>(null)
@@ -1074,7 +1085,9 @@ export default function App(): JSX.Element {
   /** Conversas à vista agora (um ou dois painéis). */
   const visibleIdsRef = useRef<string[]>([])
   /** Modo (editar/propor) de cada painel: o direito tem o seu. */
-  const modeForRef = useRef<(conversationId: string) => 'edit' | 'propose'>(() => 'edit')
+  const modeForRef = useRef<(conversationId: string) => PermissionMode>(() => 'ask')
+  /** Gerações que começaram no modo Planejamento: a resposta delas é um plano a aprovar. */
+  const planRequests = useRef(new Set<string>())
   // conversa mostrando "retomando automaticamente…" (indicador transitório)
   const [resumingIds, setResumingIds] = useState<string[]>([])
 
@@ -1093,6 +1106,24 @@ export default function App(): JSX.Element {
 
   const active = conversations.find((c) => c.id === activeId) ?? null
   const activeKind = active ? conversationKind(active) : null
+  /** Modo de permissão de uma conversa: o dela, ou o padrão das Configurações. */
+  const modeOf = (conversation: Conversation | null | undefined): PermissionMode =>
+    normalizePermissionMode(conversation?.permissionMode, settingsRef.current?.defaultPermissionMode ?? 'ask')
+  const mode = normalizePermissionMode(active?.permissionMode, settings?.defaultPermissionMode ?? 'ask')
+  /** Troca o modo da conversa; se ela estiver respondendo, a sessão em andamento muda junto. */
+  const changeModeIn = useCallback((conversationId: string, next: PermissionMode) => {
+    const updated = conversationsRef.current.map((c) => (c.id === conversationId ? { ...c, permissionMode: next } : c))
+    conversationsRef.current = updated
+    setConversations(updated)
+    const requestId = runningRef.current[conversationId]
+    if (requestId) void window.api.setChatMode(requestId, next)
+  }, [])
+  const setMode = useCallback(
+    (next: PermissionMode) => {
+      if (activeIdRef.current) changeModeIn(activeIdRef.current, next)
+    },
+    [changeModeIn]
+  )
   /** A conversa da tela (painel esquerdo) está gerando. */
   const busy = activeId ? Boolean(running[activeId]) : false
   const anyBusy = Object.keys(running).length > 0
@@ -1702,7 +1733,8 @@ export default function App(): JSX.Element {
                 kind: 'assistant',
                 id: crypto.randomUUID(),
                 content: event.text,
-                streaming: true
+                streaming: true,
+                ...(planRequests.current.has(requestId) ? { plan: true } : {})
               })
             }
             return next
@@ -1714,7 +1746,13 @@ export default function App(): JSX.Element {
             const announced = next.findIndex((m) => m.kind === 'tool' && m.callId === event.callId)
             const announcedCard = next[announced]
             if (announcedCard?.kind === 'tool') {
-              next[announced] = { ...announcedCard, status: 'awaiting', permissionId: event.permissionId }
+              next[announced] = {
+                ...announcedCard,
+                status: 'awaiting',
+                permissionId: event.permissionId,
+                preview: event.preview,
+                editable: event.editable
+              }
               return next
             }
             next.push({
@@ -1725,7 +1763,9 @@ export default function App(): JSX.Element {
               serverName: event.serverName,
               explanation: event.explanation,
               status: 'awaiting',
-              permissionId: event.permissionId
+              permissionId: event.permissionId,
+              preview: event.preview,
+              editable: event.editable
             })
             return next
           }
@@ -1818,6 +1858,7 @@ export default function App(): JSX.Element {
 
       if (event.type === 'done' || event.type === 'error' || event.type === 'interrupted') {
         chatTargets.current.delete(requestId)
+        planRequests.current.delete(requestId)
         endRun(requestId)
         const wasCompact = compactRequests.current.has(requestId)
         compactRequests.current.delete(requestId)
@@ -1967,6 +2008,7 @@ export default function App(): JSX.Element {
         target,
         cwd: folder,
         initialInput: rawText,
+        permissionMode: modeForRef.current(targetConversationId),
         ...(adoptSessionId ? { adoptSessionId } : {})
       })
     },
@@ -1980,7 +2022,7 @@ export default function App(): JSX.Element {
   const sendToConversation = useCallback(
     (
       conversationId: string,
-      payload: { text: string; images?: { dataUrl: string }[]; titleSource: string; mode: 'edit' | 'propose' }
+      payload: { text: string; images?: { dataUrl: string }[]; titleSource: string; mode: PermissionMode }
     ): boolean => {
       const conversation = conversationsRef.current.find((c) => c.id === conversationId)
       if (!conversation || runningRef.current[conversationId]) return false
@@ -2007,6 +2049,7 @@ export default function App(): JSX.Element {
       const requestId = crypto.randomUUID()
       beginRun(conversationId, requestId)
       chatTargets.current.set(requestId, conversationId)
+      if (payload.mode === 'plan') planRequests.current.add(requestId)
       void window.api.sendChat(
         requestId,
         toChatMessages(sent.messages),
@@ -2050,6 +2093,17 @@ export default function App(): JSX.Element {
     setInput('')
     setAttachments([])
   }, [input, busy, active, activeReady, attachments, mode, composerDestination, sendToTerminal, linkedArtifact, sendToConversation])
+
+  /** Aprova o plano: a conversa passa ao modo de execução escolhido e o agente começa a executar. */
+  const approvePlanIn = useCallback(
+    (conversationId: string | null, next: PermissionMode) => {
+      if (!conversationId) return
+      changeModeIn(conversationId, next)
+      sendToConversation(conversationId, { text: PLAN_APPROVED_MESSAGE, titleSource: PLAN_APPROVED_MESSAGE, mode: next })
+    },
+    [changeModeIn, sendToConversation]
+  )
+  const approvePlan = useCallback((next: PermissionMode) => approvePlanIn(activeIdRef.current, next), [approvePlanIn])
 
   const toggleRecording = useCallback(() => {
     if (!recognitionRef.current) {
@@ -2111,10 +2165,12 @@ export default function App(): JSX.Element {
       const requestId = crypto.randomUUID()
       beginRun(conversationId, requestId)
       chatTargets.current.set(requestId, conversationId)
+      const retryMode = modeForRef.current(conversationId)
+      if (retryMode === 'plan') planRequests.current.add(requestId)
       void window.api.sendChat(
         requestId,
         toChatMessages(updated.messages),
-        chatOptionsFor(updated, modeForRef.current(conversationId), settingsRef.current)
+        chatOptionsFor(updated, retryMode, settingsRef.current)
       )
     },
     [beginRun]
@@ -2138,7 +2194,7 @@ export default function App(): JSX.Element {
       compactRequests.current.set(requestId, auto)
       void window.api.sendChat(requestId, history, {
         folder: conversation.folder,
-        mode: 'propose',
+        mode: 'plan',
         cliAgent: conversation.cliAgent,
         cliModel: conversation.cliAgent ? conversation.cliModel : null,
         cliEffort: normalizeCliEffort(conversation.cliAgent, conversation.cliEffort),
@@ -2165,8 +2221,8 @@ export default function App(): JSX.Element {
     activeIdRef.current = activeId
   }, [retryConversation, activeId])
 
-  const respondPermission = useCallback((permissionId: string, decision: Parameters<typeof window.api.respondPermission>[1]) => {
-    void window.api.respondPermission(permissionId, decision)
+  const respondPermission = useCallback((permissionId: string, decision: Parameters<typeof window.api.respondPermission>[1], edited?: string) => {
+    void window.api.respondPermission(permissionId, decision, edited)
   }, [])
 
   const simplifyIn = useCallback(
@@ -2503,7 +2559,7 @@ export default function App(): JSX.Element {
       setDesignStatus('Pedindo o desenho ao modelo…')
       void window.api.sendChat(requestId, history, {
         folder: design.folder,
-        mode: 'propose',
+        mode: 'plan',
         design: { id: design.id, kind: design.kind, title: design.title }
       })
     },
@@ -2559,7 +2615,7 @@ export default function App(): JSX.Element {
       chatTargets.current.set(requestId, id)
       void window.api.sendChat(requestId, [{ role: 'user', content: text }], {
         folder: folder ?? undefined,
-        mode,
+        mode: modeOf(null),
         providerId: automation.flowId ? undefined : automation.providerId || undefined,
         flowId: automation.flowId || undefined
       })
@@ -2579,7 +2635,7 @@ export default function App(): JSX.Element {
         persistSettings({ ...current, automations })
       }
     },
-    [beginRun, mode, persistSettings]
+    [beginRun, persistSettings]
   )
 
   useEffect(() => {
@@ -2679,7 +2735,8 @@ export default function App(): JSX.Element {
   const secondary = splitOn && section === 'chats' ? (conversations.find((c) => c.id === secondaryId) ?? null) : null
   const splitVisible = splitOn && section === 'chats'
   visibleIdsRef.current = [activeId, splitVisible ? secondaryId : null].filter((id): id is string => Boolean(id))
-  modeForRef.current = (conversationId) => (splitOn && conversationId === secondaryId ? secondaryMode : mode)
+  modeForRef.current = (conversationId) => modeOf(conversationsRef.current.find((c) => c.id === conversationId))
+  const secondaryMode = modeOf(secondary)
 
   useEffect(() => {
     try {
@@ -2753,20 +2810,17 @@ export default function App(): JSX.Element {
     setSecondaryId(left)
     setInput(secondaryInput)
     setSecondaryInput(input)
-    setMode(secondaryMode)
-    setSecondaryMode(mode)
-  }, [secondaryId, selectConversation, secondaryInput, input, secondaryMode, mode])
+  }, [secondaryId, selectConversation, secondaryInput, input])
 
   const closeLeftPane = useCallback(() => {
     if (secondaryId) {
       selectConversation(secondaryId, false)
       setInput(secondaryInput)
-      setMode(secondaryMode)
       setSecondaryInput('')
     }
     setSplitOn(false)
     setFocusedPane('left')
-  }, [secondaryId, selectConversation, secondaryInput, secondaryMode])
+  }, [secondaryId, selectConversation, secondaryInput])
 
   const sendSecondary = useCallback(() => {
     const text = secondaryInput.trim()
@@ -3198,6 +3252,7 @@ export default function App(): JSX.Element {
               </div>
             </div>
             <div className="chat-header-actions">
+              {activeKind === 'dev' && mode === 'auto' && <AutoModeBadge onClick={() => setMode('ask')} />}
               {splitVisible && <PaneStatusBadge status={paneStatus(active, busy)} />}
               <button
                 type="button"
@@ -3309,6 +3364,7 @@ export default function App(): JSX.Element {
               }}
               hideInputBar
               onExitToChat={() => setComposerDestination('model')}
+              permissionMode={activeKind === 'dev' ? mode : undefined}
             />
           </div>
         ) : (
@@ -3393,13 +3449,21 @@ export default function App(): JSX.Element {
                 )
               default:
                 return (
-                  <MessageView
-                    key={m.id}
-                    message={m}
-                    collapseCode={activeKind === 'dev'}
-                    onSimplify={simplify}
-                    onOpenArtifact={openArtifact}
-                  />
+                  <Fragment key={m.id}>
+                    <MessageView
+                      message={m}
+                      collapseCode={activeKind === 'dev'}
+                      onSimplify={simplify}
+                      onOpenArtifact={openArtifact}
+                    />
+                    {m.kind === 'assistant' && m.plan && !m.streaming && m === messages[messages.length - 1] && (
+                      <PlanApproval
+                        defaultMode={settings?.defaultPermissionMode ?? 'acceptEdits'}
+                        disabled={busy}
+                        onApprove={approvePlan}
+                      />
+                    )}
+                  </Fragment>
                 )
             }
           })}
@@ -3607,6 +3671,12 @@ export default function App(): JSX.Element {
                     return
                   }
                 }
+                if (e.key === 'Tab' && e.shiftKey && activeKind === 'dev' && !terminalModeActive) {
+                  // Shift+Tab alterna o modo de permissão, como nos CLIs
+                  e.preventDefault()
+                  setMode(nextPermissionMode(mode))
+                  return
+                }
                 if (e.key === 'Enter' && !e.shiftKey) {
                   e.preventDefault()
                   send()
@@ -3743,20 +3813,7 @@ export default function App(): JSX.Element {
                   <ChevronDown size={13} />
                 </button>
               )}
-              {activeKind === 'dev' && !terminalModeActive && (
-                <label className="composer-meta-btn">
-                  <span>{mode === 'edit' ? 'Editar arquivos' : 'Apenas propor'}</span>
-                  <ChevronDown size={13} />
-                  <select
-                    value={mode}
-                    onChange={(e) => setMode(e.target.value as 'edit' | 'propose')}
-                    disabled={busy}
-                  >
-                    <option value="edit">Editar arquivos</option>
-                    <option value="propose">Apenas propor</option>
-                  </select>
-                </label>
-              )}
+              {activeKind === 'dev' && !terminalModeActive && <PermissionModeSelect mode={mode} onChange={setMode} />}
             </div>
             <div className="composer-usage" ref={usageRef}>
               <UsageOrb
@@ -3822,7 +3879,9 @@ export default function App(): JSX.Element {
               input={secondaryInput}
               onInput={setSecondaryInput}
               mode={secondaryMode}
-              onMode={setSecondaryMode}
+              onMode={(next) => {
+                if (secondaryId) changeModeIn(secondaryId, next)
+              }}
               modelValue={
                 secondaryAgent ? cliChoiceValue(secondaryAgent, secondaryCliModel) : conversationModelChoice(secondary, settings)
               }
@@ -3843,6 +3902,8 @@ export default function App(): JSX.Element {
               onStop={() => stopConversation(secondaryId)}
               onRetry={() => secondaryId && retryConversation(secondaryId)}
               onRespondPermission={respondPermission}
+              planMode={settings?.defaultPermissionMode ?? 'acceptEdits'}
+              onApprovePlan={(next) => approvePlanIn(secondaryId, next)}
               onSimplify={(messageId, content) => secondaryId && simplifyIn(secondaryId, messageId, content)}
               onOpenArtifact={(draft) => {
                 // o painel de artefatos é do lado esquerdo: a sessão passa para lá e abre o artefato

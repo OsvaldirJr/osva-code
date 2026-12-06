@@ -33,8 +33,9 @@ const api: OsvaCodeApi = {
   sendChat: (requestId, history, options) =>
     ipcRenderer.invoke('chat:send', requestId, history, options),
   simplify: (requestId, text) => ipcRenderer.invoke('chat:simplify', requestId, text),
-  respondPermission: (permissionId, decision) =>
-    ipcRenderer.invoke('chat:permission-response', permissionId, decision),
+  respondPermission: (permissionId, decision, edited) =>
+    ipcRenderer.invoke('chat:permission-response', permissionId, decision, edited),
+  setChatMode: (requestId, mode) => ipcRenderer.invoke('chat:set-mode', requestId, mode),
   abort: (requestId) => ipcRenderer.invoke('chat:abort', requestId),
   syncList: () => ipcRenderer.invoke('sync:list'),
   syncPull: (id) => ipcRenderer.invoke('sync:pull', id),

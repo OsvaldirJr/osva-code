@@ -598,6 +598,8 @@ export function startTerminalSession(input: {
   adoptSessionId?: string
   login?: boolean
   config?: TerminalCliConfig
+  /** Flags do modo de permissão, anexadas ao comando do CLI. */
+  extraArgs?: string[]
 }): TerminalSessionInfo {
   const previous = sessions.get(input.sessionId)
   if (!input.restart && previous?.info.running) {
@@ -634,6 +636,8 @@ export function startTerminalSession(input: {
   const cols = Math.max(10, Math.round(input.cols ?? 96))
   const rows = Math.max(4, Math.round(input.rows ?? 26))
   const spec = resolveCommandSpec(input.target, input.config, tools, input.login === true)
+  // flags fixas do app (nunca texto do usuário); com login, valem para o CLI aberto depois dele
+  if (spec.mode === 'command' && input.extraArgs?.length) spec.command = `${spec.command} ${input.extraArgs.join(' ')}`
 
   const env: NodeJS.ProcessEnv = {
     ...process.env,
