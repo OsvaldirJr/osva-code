@@ -7,7 +7,7 @@ import { AgentCard } from './AgentCard'
 import { ErrorBubble } from './ErrorBubble'
 import { IntegratedTerminal } from './IntegratedTerminal'
 import { MessageView } from './MessageView'
-import { ToolCallCard } from './ToolCallCard'
+import { ToolActivityGroup, ToolCallCard, ThinkingIndicator, groupChatItems, isWaitingForModel } from './ToolCallCard'
 import { AutoModeBadge, PermissionModeSelect } from './PermissionModeSelect'
 import { PlanApproval } from './PlanApproval'
 
@@ -53,6 +53,7 @@ export interface SplitPaneProps {
   choices: Conversation[]
   status: PaneStatus
   running: boolean
+  runningSince?: number
   compacting: boolean
   resuming: boolean
   focused: boolean
@@ -92,21 +93,32 @@ export interface SplitPaneProps {
 
 /** Painel direito do modo dividido: outra conversa, com o próprio histórico, modelo e geração. */
 export function SplitPane(props: SplitPaneProps): JSX.Element {
-  const { conversation, status, running, focused, input } = props
+  const { conversation, status, running, runningSince, focused, input } = props
   const scrollRef = useRef<HTMLDivElement>(null)
+  const stickToBottomRef = useRef(true)
   const messages = conversation?.messages ?? []
   const last = messages[messages.length - 1]
-  const lastSize = last?.kind === 'assistant' ? last.content.length : 0
-
-  useEffect(() => {
-    scrollRef.current?.scrollTo({ top: scrollRef.current.scrollHeight })
-  }, [conversation?.id, messages.length, lastSize])
+  const lastSig = last
+    ? last.kind === 'assistant'
+      ? `${last.id}:${last.content.length}:${last.streaming}:${last.simplified?.length ?? 0}`
+      : last.kind === 'tool' || last.kind === 'agent'
+        ? `${last.id}:${last.status}`
+        : last.id
+    : ''
 
   const ready = !!conversation && props.ready
   const isShell = conversation?.cliTarget === 'shell'
-  const waitingModel =
-    running &&
-    (last?.kind === 'user' || (last?.kind === 'tool' && last.status !== 'running' && last.status !== 'awaiting'))
+  const waitingModel = isWaitingForModel(messages, running)
+
+  useEffect(() => {
+    stickToBottomRef.current = true
+  }, [conversation?.id])
+
+  useEffect(() => {
+    if (!stickToBottomRef.current) return
+    const el = scrollRef.current
+    if (el) el.scrollTop = el.scrollHeight
+  }, [conversation?.id, messages.length, lastSig, waitingModel, props.compacting, props.resuming])
 
   return (
     <section
@@ -171,8 +183,15 @@ export function SplitPane(props: SplitPaneProps): JSX.Element {
         </div>
       ) : (
         <>
-          <div className="chat split-chat" ref={scrollRef}>
-            {messages.length === 0 && (
+          <div
+            className="chat split-chat"
+            ref={scrollRef}
+            onScroll={(e) => {
+              const el = e.currentTarget
+              stickToBottomRef.current = el.scrollHeight - el.scrollTop - el.clientHeight <= 72
+            }}
+          >
+            {messages.length === 0 && !waitingModel && !props.compacting && !props.resuming && (
               <div className="empty-state">
                 <p>
                   {ready
@@ -181,44 +200,52 @@ export function SplitPane(props: SplitPaneProps): JSX.Element {
                 </p>
               </div>
             )}
-            {messages.map((m) => {
-              switch (m.kind) {
-                case 'tool':
-                  return <ToolCallCard key={m.id} message={m} onRespond={props.onRespondPermission} />
-                case 'agent':
-                  return <AgentCard key={m.id} message={m} />
-                case 'compact':
-                  return <div key={m.id}>{props.renderCompact(m)}</div>
-                case 'error':
-                  return (
-                    <ErrorBubble
-                      key={m.id}
-                      message={m.content}
-                      resumable={m.resumable}
-                      onLogin={m.loginAgent ? () => props.onLogin(m.loginAgent!) : undefined}
-                      canRetry={!running}
-                      onRetry={props.onRetry}
-                    />
-                  )
-                default:
-                  return (
-                    <Fragment key={m.id}>
-                      <MessageView
-                        message={m}
-                        collapseCode={props.isDev}
-                        onSimplify={props.onSimplify}
-                        onOpenArtifact={props.onOpenArtifact}
-                      />
-                      {m.kind === 'assistant' && m.plan && !m.streaming && m === messages[messages.length - 1] && (
-                        <PlanApproval defaultMode={props.planMode} disabled={running} onApprove={props.onApprovePlan} />
-                      )}
-                    </Fragment>
-                  )
-              }
-            })}
-            {waitingModel && <div className="thinking">Pensando…</div>}
-            {props.compacting && <div className="thinking">Compactando o contexto…</div>}
-            {props.resuming && <div className="thinking reconnecting">Conexão caiu — retomando automaticamente…</div>}
+            {(messages.length > 0 || waitingModel || props.compacting || props.resuming) && (
+              <div className="chat-thread">
+                {groupChatItems(messages).map((m) => {
+                  switch (m.kind) {
+                    case 'tool-group':
+                      return <ToolActivityGroup key={m.id} tools={m.tools} />
+                    case 'tool':
+                      return <ToolCallCard key={m.id} message={m} onRespond={props.onRespondPermission} />
+                    case 'agent':
+                      return <AgentCard key={m.id} message={m} />
+                    case 'compact':
+                      return <div key={m.id}>{props.renderCompact(m)}</div>
+                    case 'error':
+                      return (
+                        <ErrorBubble
+                          key={m.id}
+                          message={m.content}
+                          resumable={m.resumable}
+                          onLogin={m.loginAgent ? () => props.onLogin(m.loginAgent!) : undefined}
+                          canRetry={!running}
+                          onRetry={props.onRetry}
+                        />
+                      )
+                    default:
+                      return (
+                        <Fragment key={m.id}>
+                          <MessageView
+                            message={m}
+                            collapseCode={props.isDev}
+                            onSimplify={props.onSimplify}
+                            onOpenArtifact={props.onOpenArtifact}
+                          />
+                          {m.kind === 'assistant' && m.plan && !m.streaming && m === messages[messages.length - 1] && (
+                            <PlanApproval defaultMode={props.planMode} disabled={running} onApprove={props.onApprovePlan} />
+                          )}
+                        </Fragment>
+                      )
+                  }
+                })}
+                {waitingModel && <ThinkingIndicator label="Pensando…" startedAt={runningSince} />}
+                {props.compacting && <ThinkingIndicator label="Compactando o contexto…" startedAt={runningSince} />}
+                {props.resuming && (
+                  <ThinkingIndicator label="Conexão caiu — retomando automaticamente…" tone="reconnecting" />
+                )}
+              </div>
+            )}
           </div>
 
           <footer className="composer-area split-composer">
