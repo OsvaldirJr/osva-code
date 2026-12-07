@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { memo, useEffect, useState } from 'react'
 import {
   Ban,
   Check,
@@ -394,7 +394,9 @@ function PermissionPreviewView({ preview }: { preview: PermissionPreview }): JSX
   )
 }
 
-export function ToolCallCard({
+export const ToolCallCard = memo(ToolCallCardBase)
+
+function ToolCallCardBase({
   message,
   onRespond
 }: {
@@ -559,7 +561,14 @@ function ToolGroupItemRow({
   )
 }
 
-export function ToolActivityGroup({ tools }: { tools: ToolMessage[] }): JSX.Element {
+/** groupChatItems monta um array novo a cada render: compara as ferramentas uma a uma. */
+function sameTools(a: { tools: ToolMessage[] }, b: { tools: ToolMessage[] }): boolean {
+  return a.tools.length === b.tools.length && a.tools.every((tool, index) => tool === b.tools[index])
+}
+
+export const ToolActivityGroup = memo(ToolActivityGroupBase, sameTools)
+
+function ToolActivityGroupBase({ tools }: { tools: ToolMessage[] }): JSX.Element {
   const [open, setOpen] = useState(false)
   const [expandedId, setExpandedId] = useState<string | null>(null)
 

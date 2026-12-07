@@ -65,6 +65,11 @@ const api: OsvaCodeApi = {
     ipcRenderer.invoke('auth:signup', name, email, password, serverUrl),
   loginAnonymous: () => ipcRenderer.invoke('auth:anonymous'),
   logout: () => ipcRenderer.invoke('auth:logout'),
+  conversationsLoad: (userId) => ipcRenderer.invoke('conversations:load', userId),
+  conversationsSave: (userId, json) => ipcRenderer.invoke('conversations:save', userId, json),
+  conversationsSaveSync: (userId, json) => {
+    ipcRenderer.sendSync('conversations:save-sync', userId, json)
+  },
   onChatEvent: (callback) => {
     const listener = (_event: Electron.IpcRendererEvent, payload: ChatEventPayload): void =>
       callback(payload)

@@ -146,6 +146,11 @@ export interface OsvaCodeApi {
   /** Entra em modo anônimo/local: sem conta e sem Open WebUI; conversas ficam só neste computador. */
   loginAnonymous: () => Promise<AuthSession>
   logout: () => Promise<void>
+  /** JSON das conversas salvas do usuário (arquivo em userData), ou null se ainda não houver. */
+  conversationsLoad: (userId: string) => Promise<string | null>
+  conversationsSave: (userId: string, json: string) => Promise<void>
+  /** Gravação síncrona para o fechamento da janela (beforeunload). */
+  conversationsSaveSync: (userId: string, json: string) => void
   onChatEvent: (callback: (payload: ChatEventPayload) => void) => () => void
   /** Porta local dos webhooks de GitHub, Slack e das outras ferramentas. */
   hookPort: () => Promise<number>

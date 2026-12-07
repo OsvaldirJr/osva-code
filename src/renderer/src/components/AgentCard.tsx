@@ -1,11 +1,13 @@
-import { useState } from 'react'
+import { memo, useState } from 'react'
 import { Bot, ChevronRight, Loader2, XCircle } from 'lucide-react'
 import type { UiMessage } from '../App'
 import { formatElapsed, useElapsedMs } from './ToolCallCard'
 
 type AgentMessage = Extract<UiMessage, { kind: 'agent' }>
 
-export function AgentCard({ message }: { message: AgentMessage }): JSX.Element {
+export const AgentCard = memo(AgentCardBase)
+
+function AgentCardBase({ message }: { message: AgentMessage }): JSX.Element {
   const [open, setOpen] = useState(false)
   const statusLabel =
     message.status === 'running' ? 'trabalhando…' : message.status === 'ok' ? 'concluída' : 'parou'
