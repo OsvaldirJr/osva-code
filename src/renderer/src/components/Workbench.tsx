@@ -31,9 +31,7 @@ import { artifactFromChange, type Artifact } from '../artifacts'
 import { FileEditor } from './FileEditor'
 import { IntegratedTerminal } from './IntegratedTerminal'
 
-function folderName(path: string): string {
-  return path.split(/[/\\]/).filter(Boolean).pop() ?? path
-}
+import { folderLabel as folderName } from '../App'
 
 export type WorkbenchTab = 'files' | 'changes' | 'artifacts' | 'browser' | 'terminal'
 

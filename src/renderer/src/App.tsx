@@ -548,14 +548,32 @@ export function conversationKind(c: Conversation): ConversationKind {
   return c.kind ?? (c.folder ? 'dev' : 'chat')
 }
 
-/** Nome da pasta principal: o último segmento do caminho. */
+/** Segmentos do caminho, aceitando "/" e "\" (Windows). */
+function pathParts(path: string): string[] {
+  return path.split(/[/\\]+/).filter(Boolean)
+}
+
+const WORKTREES_SUFFIX = '-worktrees'
+
+/**
+ * Nome curto da pasta: o último segmento do caminho.
+ * Numa worktree criada pelo app (…/projeto-worktrees/abc123) mostra "projeto · abc123",
+ * para o projeto continuar reconhecível.
+ */
 export function folderLabel(path: string): string {
-  return path.split('/').filter(Boolean).pop() ?? path
+  const parts = pathParts(path)
+  const last = parts.at(-1)
+  if (!last) return path
+  const parent = parts.at(-2)
+  if (parent && parent.endsWith(WORKTREES_SUFFIX) && parent.length > WORKTREES_SUFFIX.length) {
+    return `${parent.slice(0, -WORKTREES_SUFFIX.length)} · ${last}`
+  }
+  return last
 }
 
 /** Caminho sem barra final, para conversas da mesma pasta caírem no mesmo grupo. */
 export function folderKey(path: string): string {
-  return path.replace(/\/+$/, '')
+  return path.replace(/[/\\]+$/, '')
 }
 
 const NEW_CONVERSATION_TITLE = 'Nova conversa'
@@ -589,7 +607,7 @@ export function titleFromContext(text: string): string {
 
 /** Caminho encurtado para exibição: …/tres/ultimos/segmentos */
 export function shortPath(path: string): string {
-  const parts = path.split('/').filter(Boolean)
+  const parts = pathParts(path)
   if (parts.length <= 3) return path
   return '…/' + parts.slice(-3).join('/')
 }
@@ -1885,10 +1903,9 @@ export default function App(): JSX.Element {
       const kind = source && conversationKind(source) !== 'opencode' ? conversationKind(source) : 'dev'
       const agentName =
         cliTarget === 'claude' ? 'Claude' : cliTarget === 'copilot' ? 'Copilot' : cliTarget === 'shell' ? 'Shell' : 'Modelo'
-      const slug = path.split(/[/\\]/).pop() || 'worktree'
       const createdConversation: Conversation = {
         id,
-        title: `${agentName} · ${slug}`,
+        title: `${agentName} · ${folderLabel(path)}`,
         autoTitle: true,
         messages: [],
         updatedAt: Date.now(),
