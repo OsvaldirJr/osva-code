@@ -1646,6 +1646,8 @@ button.add:disabled {
 }
 
 .chat-header {
+  position: relative;
+  z-index: 40;
   display: grid;
   grid-template-columns: auto minmax(0, 1fr) auto;
   align-items: center;
@@ -1653,8 +1655,8 @@ button.add:disabled {
   min-width: 0;
   padding: 8px clamp(12px, 2vw, 24px) 8px var(--panel-btn-pad);
   border-bottom: 1px solid var(--border);
-  background: rgba(var(--panel-rgb), 0.72);
-  backdrop-filter: blur(16px);
+  background: rgba(var(--panel-rgb), 0.96);
+  overflow: visible;
 }
 
 .chat-title {
@@ -1757,8 +1759,8 @@ button.add:disabled {
   position: absolute;
   top: calc(100% + 6px);
   left: 0;
-  z-index: 20;
-  min-width: 180px;
+  z-index: 50;
+  min-width: 200px;
   padding: 6px;
   border: 1px solid var(--border-strong);
   border-radius: 10px;
