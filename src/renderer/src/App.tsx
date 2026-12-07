@@ -1114,6 +1114,39 @@ export function folderKey(path: string): string {
   return path.replace(/[/\\]+$/, '')
 }
 
+/**
+ * Formatos de worktree reconhecidos, com a pasta do projeto principal em [1] e o nome da worktree em [2]:
+ * - do OsvaCode: …/projeto-worktrees/abc123 → …/projeto
+ * - do Claude Code e afins: …/projeto/.claude/worktrees/nome ou …/projeto/.worktrees/nome → …/projeto
+ */
+const WORKTREE_PATTERNS: readonly RegExp[] = [
+  /^(.+?[/\\][^/\\]+?)-worktrees[/\\]([^/\\]+)$/,
+  /^(.+?)[/\\]\.claude[/\\]worktrees[/\\]([^/\\]+)$/,
+  /^(.+?)[/\\]\.worktrees[/\\]([^/\\]+)$/
+]
+
+export interface WorktreeInfo {
+  /** Pasta do projeto principal. */
+  project: string
+  /** Nome da worktree (última pasta do caminho). */
+  name: string
+}
+
+/** Se a pasta é uma worktree conhecida, diz de qual projeto ela é. */
+export function worktreeInfo(path: string): WorktreeInfo | null {
+  const key = folderKey(path)
+  for (const pattern of WORKTREE_PATTERNS) {
+    const match = pattern.exec(key)
+    if (match?.[1] && match[2]) return { project: match[1], name: match[2] }
+  }
+  return null
+}
+
+/** Pasta do projeto: numa worktree, a do repositório principal; nas outras, a própria pasta. */
+export function projectFolder(path: string): string {
+  return worktreeInfo(path)?.project ?? folderKey(path)
+}
+
 const NEW_CONVERSATION_TITLE = 'Nova conversa'
 const CHAT_TABS_KEY = 'osvacode.chatTabs'
 const DRAFT_AGENT_KEY = 'osvacode.chat.agent'

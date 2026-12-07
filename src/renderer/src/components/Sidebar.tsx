@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
 import type { AppSettings, RemoteChatStub } from '../../../shared/types'
 import { cliAgentLabel } from '../../../shared/types'
-import { folderKey, folderLabel, shortPath, type Conversation } from '../App'
-import { SquarePen, Folder, Trash2, Plug, Settings, Globe, Download, PanelLeftClose, PanelLeftOpen, ChevronDown, ChevronRight, Palette, TerminalSquare, Bot, LayoutGrid } from 'lucide-react'
+import { folderKey, folderLabel, projectFolder, shortPath, worktreeInfo, type Conversation } from '../App'
+import { SquarePen, Folder, GitBranch, Trash2, Plug, Settings, Globe, Download, PanelLeftClose, PanelLeftOpen, ChevronDown, ChevronRight, Palette, TerminalSquare, Bot, LayoutGrid } from 'lucide-react'
 import { BrandIcon } from './BrandIcon'
 
 const SIDEBAR_COLLAPSED_KEY = 'osvacode.sidebar.collapsed'
@@ -44,7 +44,10 @@ interface ConversationGroup {
   items: Conversation[]
 }
 
-/** Junta as conversas da mesma pasta. Sem nenhuma pasta, a lista continua solta. */
+/**
+ * Junta as conversas do mesmo projeto. As worktrees de um projeto entram no grupo dele.
+ * Sem nenhuma pasta, a lista continua solta.
+ */
 function groupConversations(list: Conversation[]): ConversationGroup[] {
   const sorted = [...list].sort((a, b) => b.updatedAt - a.updatedAt)
   if (!sorted.some((conversation) => conversation.folder)) {
@@ -53,15 +56,16 @@ function groupConversations(list: Conversation[]): ConversationGroup[] {
 
   const groups = new Map<string, ConversationGroup>()
   for (const conversation of sorted) {
-    const key = conversation.folder ? folderKey(conversation.folder) : ''
+    const project = conversation.folder ? projectFolder(conversation.folder) : ''
+    const key = project.toLowerCase()
     let group = groups.get(key)
     if (!group) {
-      const label = conversation.folder ? folderLabel(conversation.folder) : 'Sem pasta'
-      const path = conversation.folder ? shortPath(conversation.folder) : ''
+      const label = project ? folderLabel(project) : 'Sem pasta'
+      const path = project ? shortPath(project) : ''
       group = {
-        key: key || 'none',
+        key: project ? folderKey(project) : 'none',
         label,
-        title: conversation.folder ?? 'Sem pasta de trabalho',
+        title: project || 'Sem pasta de trabalho',
         path: path !== label ? path : '',
         items: []
       }
@@ -75,7 +79,7 @@ function groupConversations(list: Conversation[]): ConversationGroup[] {
   return [...groups.values()]
     .map((group) => {
       if (!group.title || (counts.get(group.label) ?? 0) < 2) return group
-      const parts = group.title.split('/').filter(Boolean)
+      const parts = group.title.split(/[/\\]+/).filter(Boolean)
       const parent = parts.length >= 2 ? parts[parts.length - 2] : ''
       return parent ? { ...group, label: `${parent}/${group.label}` } : group
     })
@@ -284,6 +288,7 @@ export function Sidebar({
               const cliRunning = c.cliTarget ? runningTerminals?.includes(`${c.id}:${c.cliTarget}`) : false
               const cliLabel =
                 c.cliAgent ? cliAgentLabel(c.cliAgent, c.cliModel) : c.cliTarget === 'shell' ? 'Shell' : null
+              const worktree = c.folder ? worktreeInfo(c.folder) : null
               return (
               <div
                 key={c.id}
@@ -299,6 +304,11 @@ export function Sidebar({
                     {cliLabel && (
                       <span className="conversation-cli-badge" title={c.cliAgent ? `Conversa com ${cliLabel}` : 'Sessão do Shell'}>
                         {c.cliTarget === 'shell' && <TerminalSquare size={10} />} {cliLabel}
+                      </span>
+                    )}
+                    {worktree && (
+                      <span className="conversation-worktree-badge" title={`Worktree em ${c.folder}`}>
+                        <GitBranch size={10} /> {worktree.name}
                       </span>
                     )}
                     <span className="conversation-when">{formatWhen(c.updatedAt)}</span>

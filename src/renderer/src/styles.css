@@ -1233,6 +1233,24 @@ body {
   line-height: 1;
 }
 
+.conversation-worktree-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 110px;
+  padding: 0 6px;
+  height: 16px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  color: var(--text-dim);
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
 .conversation-when {
   font-size: 11px;
   color: var(--text-dim);
