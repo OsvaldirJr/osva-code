@@ -1233,6 +1233,24 @@ body {
   line-height: 1;
 }
 
+.conversation-worktree-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 110px;
+  padding: 0 6px;
+  height: 16px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  color: var(--text-dim);
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
 .conversation-when {
   font-size: 11px;
   color: var(--text-dim);
@@ -1646,6 +1664,8 @@ button.add:disabled {
 }
 
 .chat-header {
+  position: relative;
+  z-index: 40;
   display: grid;
   grid-template-columns: auto minmax(0, 1fr) auto;
   align-items: center;
@@ -1653,8 +1673,8 @@ button.add:disabled {
   min-width: 0;
   padding: 8px clamp(12px, 2vw, 24px) 8px var(--panel-btn-pad);
   border-bottom: 1px solid var(--border);
-  background: rgba(var(--panel-rgb), 0.72);
-  backdrop-filter: blur(16px);
+  background: rgba(var(--panel-rgb), 0.96);
+  overflow: visible;
 }
 
 .chat-title {
@@ -1757,8 +1777,8 @@ button.add:disabled {
   position: absolute;
   top: calc(100% + 6px);
   left: 0;
-  z-index: 20;
-  min-width: 180px;
+  z-index: 50;
+  min-width: 200px;
   padding: 6px;
   border: 1px solid var(--border-strong);
   border-radius: 10px;

@@ -1114,6 +1114,39 @@ export function folderKey(path: string): string {
   return path.replace(/[/\\]+$/, '')
 }
 
+/**
+ * Formatos de worktree reconhecidos, com a pasta do projeto principal em [1] e o nome da worktree em [2]:
+ * - do OsvaCode: …/projeto-worktrees/abc123 → …/projeto
+ * - do Claude Code e afins: …/projeto/.claude/worktrees/nome ou …/projeto/.worktrees/nome → …/projeto
+ */
+const WORKTREE_PATTERNS: readonly RegExp[] = [
+  /^(.+?[/\\][^/\\]+?)-worktrees[/\\]([^/\\]+)$/,
+  /^(.+?)[/\\]\.claude[/\\]worktrees[/\\]([^/\\]+)$/,
+  /^(.+?)[/\\]\.worktrees[/\\]([^/\\]+)$/
+]
+
+export interface WorktreeInfo {
+  /** Pasta do projeto principal. */
+  project: string
+  /** Nome da worktree (última pasta do caminho). */
+  name: string
+}
+
+/** Se a pasta é uma worktree conhecida, diz de qual projeto ela é. */
+export function worktreeInfo(path: string): WorktreeInfo | null {
+  const key = folderKey(path)
+  for (const pattern of WORKTREE_PATTERNS) {
+    const match = pattern.exec(key)
+    if (match?.[1] && match[2]) return { project: match[1], name: match[2] }
+  }
+  return null
+}
+
+/** Pasta do projeto: numa worktree, a do repositório principal; nas outras, a própria pasta. */
+export function projectFolder(path: string): string {
+  return worktreeInfo(path)?.project ?? folderKey(path)
+}
+
 const NEW_CONVERSATION_TITLE = 'Nova conversa'
 const CHAT_TABS_KEY = 'osvacode.chatTabs'
 const DRAFT_AGENT_KEY = 'osvacode.chat.agent'
@@ -1227,29 +1260,41 @@ function readDraftAgent(): CliAgentId | null {
   }
 }
 
-function loadConversationsFor(userId: string): Conversation[] {
+/** Conversas que ainda estejam no localStorage (versões antigas guardavam lá). */
+function readLegacyConversations(userId: string): string | null {
   try {
-    let data = localStorage.getItem(storageKeyFor(userId))
-    if (!data) {
-      // migração: conversas antigas (antes do login) passam a pertencer ao primeiro usuário
-      const legacy = localStorage.getItem(LEGACY_STORAGE_KEY)
-      if (legacy) {
-        data = legacy
-        localStorage.setItem(storageKeyFor(userId), legacy)
-        localStorage.removeItem(LEGACY_STORAGE_KEY)
-      }
-    }
-    return data
-      ? (JSON.parse(data) as StoredConversation[]).map((stored) => {
-          const conv = migrateCliTarget(stored)
-          const settled = settleIncompleteMessages(conv.messages)
-          return settled === conv.messages ? conv : { ...conv, messages: settled }
-        })
-      : []
+    return localStorage.getItem(storageKeyFor(userId)) ?? localStorage.getItem(LEGACY_STORAGE_KEY)
+  } catch {
+    return null
+  }
+}
+
+function forgetLegacyConversations(userId: string): void {
+  try {
+    localStorage.removeItem(storageKeyFor(userId))
+    localStorage.removeItem(LEGACY_STORAGE_KEY)
+  } catch {
+    // sem localStorage não há o que limpar
+  }
+}
+
+function parseConversations(data: string | null): Conversation[] {
+  if (!data) return []
+  try {
+    const parsed: unknown = JSON.parse(data)
+    if (!Array.isArray(parsed)) return []
+    return (parsed as StoredConversation[]).map((stored) => {
+      const conv = migrateCliTarget(stored)
+      const settled = settleIncompleteMessages(conv.messages)
+      return settled === conv.messages ? conv : { ...conv, messages: settled }
+    })
   } catch {
     return []
   }
 }
+
+/** Intervalo entre gravações: durante a resposta a conversa muda a cada trecho recebido. */
+const CONVERSATIONS_SAVE_DELAY_MS = 800
 
 const DOCS_WIDTH_KEY = 'osvacode.docs.width'
 
@@ -1761,23 +1806,78 @@ export default function App(): JSX.Element {
   // carrega as conversas do usuário logado (e busca as remotas dele)
   useEffect(() => {
     if (!session) return
-    setConversations(loadConversationsFor(session.user.id))
-    const storedDesigns = loadDesignsFor(session.user.id)
+    const userId = session.user.id
+    let cancelled = false
+    // Até o arquivo ser lido nada é gravado, para não sobrescrever as conversas com a lista vazia.
+    conversationsOwner.current = null
+    const storedDesigns = loadDesignsFor(userId)
     designsRef.current = storedDesigns
     setDesigns(storedDesigns)
     setDesignId(null)
-    conversationsOwner.current = session.user.id
     setActiveId(null)
     setRemoteChats([])
+    void window.api
+      .conversationsLoad(userId)
+      .catch(() => null)
+      .then((fromFile) => {
+        if (cancelled) return
+        const legacy = fromFile === null ? readLegacyConversations(userId) : null
+        conversationsOwner.current = userId
+        setConversations(parseConversations(fromFile ?? legacy))
+        if (legacy !== null) {
+          // migração: grava no arquivo e só então tira do localStorage
+          void window.api
+            .conversationsSave(userId, legacy)
+            .then(() => forgetLegacyConversations(userId))
+            .catch(() => {})
+        }
+      })
     if (session.token) void window.api.syncList().then(setRemoteChats)
+    return () => {
+      cancelled = true
+    }
   }, [session])
+
+  // Gravação em disco com intervalo: a conversa pendente fica guardada junto com o dono dela.
+  const pendingSave = useRef<{ owner: string; conversations: Conversation[] } | null>(null)
+  const saveTimer = useRef<number | null>(null)
+  const flushConversations = useCallback((sync: boolean): void => {
+    if (saveTimer.current !== null) {
+      window.clearTimeout(saveTimer.current)
+      saveTimer.current = null
+    }
+    const pending = pendingSave.current
+    if (!pending) return
+    pendingSave.current = null
+    const json = JSON.stringify(pending.conversations)
+    if (sync) window.api.conversationsSaveSync(pending.owner, json)
+    else void window.api.conversationsSave(pending.owner, json).catch((err) => console.error('Falha ao salvar conversas:', err))
+  }, [])
 
   useEffect(() => {
     conversationsRef.current = conversations
-    if (conversationsOwner.current) {
-      localStorage.setItem(storageKeyFor(conversationsOwner.current), JSON.stringify(conversations))
+    const owner = conversationsOwner.current
+    if (!owner) return
+    if (pendingSave.current && pendingSave.current.owner !== owner) flushConversations(false)
+    pendingSave.current = { owner, conversations }
+    if (saveTimer.current === null) {
+      saveTimer.current = window.setTimeout(() => flushConversations(false), CONVERSATIONS_SAVE_DELAY_MS)
     }
-  }, [conversations])
+  }, [conversations, flushConversations])
+
+  // Fechar o app ou esconder a janela grava o que estiver pendente.
+  useEffect(() => {
+    const onUnload = (): void => flushConversations(true)
+    const onHidden = (): void => {
+      if (document.visibilityState === 'hidden') flushConversations(false)
+    }
+    window.addEventListener('beforeunload', onUnload)
+    document.addEventListener('visibilitychange', onHidden)
+    return () => {
+      window.removeEventListener('beforeunload', onUnload)
+      document.removeEventListener('visibilitychange', onHidden)
+    }
+  }, [flushConversations])
 
   useEffect(() => {
     settingsRef.current = settings

@@ -55,6 +55,7 @@ import { listBotMessages, listBots, openBotConversation, sendBotMessage, testOpe
 import { normalizeBotsConfig } from '../shared/bots'
 import { owuiDeleteChat, owuiListChats, owuiPullChat, owuiPushChat, type OwuiAuth } from './sync'
 import { clearSessionFile, loadSessionFile, owuiSignin, owuiSignup, saveSessionFile } from './auth'
+import { loadConversations, saveConversations } from './conversationStore'
 import {
   autoInstallSkills,
   catalogStatus,
@@ -996,6 +997,23 @@ function registerIpc(): void {
   ipcMain.handle('auth:logout', () => {
     session = null
     clearSessionFile()
+  })
+
+  ipcMain.handle('conversations:load', (_event, userId: unknown) =>
+    typeof userId === 'string' ? loadConversations(userId) : null
+  )
+  ipcMain.handle('conversations:save', (_event, userId: unknown, json: unknown) => {
+    if (typeof userId !== 'string' || typeof json !== 'string') return
+    saveConversations(userId, json)
+  })
+  // Versão síncrona: usada no beforeunload, quando a janela fecha com algo pendente.
+  ipcMain.on('conversations:save-sync', (event, userId: unknown, json: unknown) => {
+    try {
+      if (typeof userId === 'string' && typeof json === 'string') saveConversations(userId, json)
+    } catch (err) {
+      console.error('conversations:save-sync falhou:', err)
+    }
+    event.returnValue = null
   })
 
   ipcMain.handle('browser:navigate', (_event, url: string) => browserNavigate(url))
