@@ -1,59 +1,88 @@
-import { type ChildProcess, spawn } from 'child_process'
+import localtunnel from 'localtunnel'
 
-let child: ChildProcess | null = null
-let publicUrl: string | null = null
+export interface Tunnel {
+  url: () => string | null
+  stop: () => void
+  /** Abre um endereço público temporário até a porta local. Exige rede na hora. */
+  start: (port: number, onClose: () => void) => Promise<string>
+}
+
+type LocalTunnel = Awaited<ReturnType<typeof localtunnel>>
+
+const OPEN_TIMEOUT_MS = 45_000
+
+/**
+ * Um túnel do localtunnel; cada chamada cria um túnel independente (webhooks, acesso remoto).
+ * Usa a biblioteca dentro do próprio processo: não depende de `npx`/Node no PATH, que some
+ * quando o app é aberto pelo Finder e o Node foi instalado por nvm/asdf/volta.
+ */
+export function createTunnel(): Tunnel {
+  let current: LocalTunnel | null = null
+  let publicUrl: string | null = null
+  // invalida tentativas antigas quando stop()/start() são chamados no meio da abertura
+  let generation = 0
+
+  const stop = (): void => {
+    generation += 1
+    publicUrl = null
+    const tunnel = current
+    current = null
+    tunnel?.close()
+  }
+
+  const start = async (port: number, onClose: () => void): Promise<string> => {
+    stop()
+    const myGeneration = generation
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const timeout = new Promise<never>((_resolve, reject) => {
+      timer = setTimeout(() => reject(new Error('O túnel demorou demais para abrir.')), OPEN_TIMEOUT_MS)
+    })
+
+    let tunnel: LocalTunnel
+    try {
+      tunnel = await Promise.race([localtunnel({ port, local_host: '127.0.0.1' }), timeout])
+    } catch (err) {
+      const detail = err instanceof Error ? err.message : String(err)
+      throw new Error(`Não foi possível abrir o túnel (${detail}). Verifique a conexão com a internet.`)
+    } finally {
+      clearTimeout(timer)
+    }
+
+    if (myGeneration !== generation) {
+      // alguém pediu para parar enquanto abria
+      tunnel.close()
+      throw new Error('A abertura do túnel foi cancelada.')
+    }
+
+    current = tunnel
+    publicUrl = tunnel.url
+    tunnel.on('error', () => {
+      // erro de rede no meio do caminho: fecha e avisa quem usa
+      if (current === tunnel) tunnel.close()
+    })
+    tunnel.on('close', () => {
+      if (current !== tunnel) return
+      current = null
+      publicUrl = null
+      onClose()
+    })
+    return tunnel.url
+  }
+
+  return { url: () => publicUrl, stop, start }
+}
+
+// Túnel dos webhooks das automações (API antiga, usada pelo index e pela bandeja).
+const hooksTunnel = createTunnel()
 
 export function tunnelUrl(): string | null {
-  return publicUrl
+  return hooksTunnel.url()
 }
 
 export function stopTunnel(): void {
-  publicUrl = null
-  if (!child) return
-  child.kill('SIGTERM')
-  child = null
+  hooksTunnel.stop()
 }
 
-/** Abre um endereço público temporário até o webhook local. Exige rede na hora. */
 export function startTunnel(port: number, onClose: () => void): Promise<string> {
-  stopTunnel()
-  return new Promise((resolve, reject) => {
-    const proc = spawn(`npx --yes localtunnel --port ${port}`, {
-      shell: true,
-      stdio: ['ignore', 'pipe', 'pipe'],
-      env: {
-        ...process.env,
-        PATH: `/opt/homebrew/bin:/usr/local/bin:${process.env.PATH ?? ''}`
-      }
-    })
-    child = proc
-    let settled = false
-    const fail = (message: string): void => {
-      if (settled) return
-      settled = true
-      stopTunnel()
-      reject(new Error(message))
-    }
-    const timer = setTimeout(() => fail('O túnel demorou demais para abrir.'), 45_000)
-    const onData = (chunk: Buffer): void => {
-      const text = chunk.toString('utf8')
-      const match = text.match(/https:\/\/[^\s]+/)
-      if (!match || settled) return
-      settled = true
-      clearTimeout(timer)
-      publicUrl = match[0].replace(/[).,]+$/, '')
-      resolve(publicUrl)
-    }
-    proc.stdout?.on('data', onData)
-    proc.stderr?.on('data', onData)
-    proc.on('error', () => fail('Não foi possível iniciar o túnel.'))
-    proc.on('exit', (code) => {
-      if (!settled) fail(`O túnel encerrou antes de informar o endereço (código ${code ?? 'desconhecido'}).`)
-      if (child === proc) {
-        child = null
-        publicUrl = null
-        onClose()
-      }
-    })
-  })
+  return hooksTunnel.start(port, onClose)
 }

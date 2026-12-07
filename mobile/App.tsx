@@ -1,0 +1,139 @@
+// Precisa vir antes de tudo: configura o gerador aleatório do tweetnacl.
+import './src/crypto'
+
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { ActivityIndicator, AppState, BackHandler, StyleSheet, Text, View } from 'react-native'
+import { StatusBar } from 'expo-status-bar'
+import * as Linking from 'expo-linking'
+import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context'
+import type { RemoteSessionSummary } from '../src/shared/remote'
+import { REMOTE_PAIR_URL_PREFIX } from '../src/shared/remote'
+import { decodePairingLink } from '../src/shared/remoteCrypto'
+import { RemoteProvider, useRemote, useRemoteStore } from './src/connection/RemoteContext'
+import { RemoteStore } from './src/connection/RemoteStore'
+import { StatusHeader } from './src/components/StatusHeader'
+import { TabBar, type TabKey } from './src/components/TabBar'
+import { Toasts } from './src/components/Toasts'
+import { ConversationScreen } from './src/screens/ConversationScreen'
+import { PairingScreen } from './src/screens/PairingScreen'
+import { SessionsScreen } from './src/screens/SessionsScreen'
+import { SettingsScreen } from './src/screens/SettingsScreen'
+import { TerminalScreen } from './src/screens/TerminalScreen'
+import { TerminalsScreen } from './src/screens/TerminalsScreen'
+import { colors } from './src/theme'
+
+const store = new RemoteStore()
+
+type Route = { name: 'conversation'; session: RemoteSessionSummary } | { name: 'terminal'; sessionId: string }
+
+/** Liga a conexão ao ciclo de vida do app e aos links osvacode://pair. */
+function useAppLifecycle() {
+  const remote = useRemoteStore()
+  const url = Linking.useURL()
+  const handled = useRef<string | null>(null)
+
+  useEffect(() => {
+    void remote.init()
+    const sub = AppState.addEventListener('change', (state) => {
+      remote.connection.setActive(state === 'active')
+    })
+    return () => sub.remove()
+  }, [remote])
+
+  useEffect(() => {
+    if (!url || handled.current === url) return
+    handled.current = url
+    // Aceita osvacode://pair?p=... (câmera do sistema) e variações com barra extra.
+    const match = /[?&]p=([^&#]+)/.exec(url)
+    if (!url.startsWith('osvacode:') || !match) return
+    const payload = decodePairingLink(REMOTE_PAIR_URL_PREFIX + decodeURIComponent(match[1]))
+    if (payload) remote.startPairing(payload)
+    else remote.toast('Link de pareamento inválido.')
+  }, [url, remote])
+}
+
+function MainTabs() {
+  const insets = useSafeAreaInsets()
+  const sessions = useRemote((s) => s.sessions)
+  const [tab, setTab] = useState<TabKey>('sessions')
+  const [route, setRoute] = useState<Route | null>(null)
+  const back = useCallback(() => setRoute(null), [])
+  const openTerminal = useCallback((sessionId: string) => setRoute({ name: 'terminal', sessionId }), [])
+
+  useEffect(() => {
+    if (!route) return
+    const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+      setRoute(null)
+      return true
+    })
+    return () => sub.remove()
+  }, [route])
+
+  if (route) {
+    return (
+      <View style={[styles.flex, { paddingTop: insets.top }]}>
+        {route.name === 'conversation' ? (
+          <ConversationScreen key={route.session.id} session={route.session} onBack={back} />
+        ) : (
+          <TerminalScreen key={route.sessionId} sessionId={route.sessionId} onBack={back} />
+        )}
+      </View>
+    )
+  }
+
+  return (
+    <View style={[styles.flex, { paddingTop: insets.top }]}>
+      <StatusHeader />
+      <View style={styles.flex}>
+        {tab === 'sessions' ? <SessionsScreen onOpen={(session) => setRoute({ name: 'conversation', session })} /> : null}
+        {tab === 'terminals' ? <TerminalsScreen onOpen={openTerminal} /> : null}
+        {tab === 'settings' ? <SettingsScreen /> : null}
+      </View>
+      <TabBar active={tab} onChange={setTab} badge={{ sessions: sessions.some((s) => s.awaitingPermission) }} />
+    </View>
+  )
+}
+
+function Root() {
+  useAppLifecycle()
+  const phase = useRemote((s) => s.phase)
+  const pairingHost = useRemote((s) => s.pairingHost)
+
+  let content
+  if (phase === 'loading') {
+    content = (
+      <View style={[styles.flex, styles.center]}>
+        <ActivityIndicator color={colors.accent} />
+        <Text style={styles.loading}>OsvaCode</Text>
+      </View>
+    )
+  } else if (phase === 'unpaired' || pairingHost) {
+    content = <PairingScreen />
+  } else {
+    content = <MainTabs />
+  }
+
+  return (
+    <View style={styles.flex}>
+      {content}
+      <Toasts />
+    </View>
+  )
+}
+
+export default function App() {
+  return (
+    <SafeAreaProvider>
+      <RemoteProvider store={store}>
+        <StatusBar style="light" />
+        <Root />
+      </RemoteProvider>
+    </SafeAreaProvider>
+  )
+}
+
+const styles = StyleSheet.create({
+  flex: { flex: 1, backgroundColor: colors.bg },
+  center: { alignItems: 'center', justifyContent: 'center', gap: 12 },
+  loading: { color: colors.muted, fontSize: 14 }
+})

@@ -1,19 +1,44 @@
-import { contextBridge, ipcRenderer } from 'electron'
-import type { AutomationHookEvent, BrowserState, ChatEventPayload, OpenCodeNotice, TerminalEvent } from '../shared/types'
+import { contextBridge, ipcRenderer, webFrame } from 'electron'
+import type {
+  AutomationHookEvent,
+  BrowserState,
+  ChatEventPayload,
+  GameLogEntry,
+  GameState,
+  TerminalEvent
+} from '../shared/types'
 import type { OsvaCodeApi } from '../shared/api'
+import type { RemoteHostState, RemoteRendererCommand } from '../shared/remote'
+import type { UpdateStatus } from '../shared/updates'
 
 const api: OsvaCodeApi = {
   getSettings: () => ipcRenderer.invoke('settings:get'),
+  setZoomFactor: (factor) => webFrame.setZoomFactor(factor),
   saveSettings: (settings) => ipcRenderer.invoke('settings:save', settings),
   getMcpStatus: () => ipcRenderer.invoke('mcp:status'),
   listModels: (providerId) => ipcRenderer.invoke('models:list', providerId),
+  runDecision: (req) => ipcRenderer.invoke('decisions:run', req),
+  testDecisionProvider: (provider) => ipcRenderer.invoke('decisions:test', provider),
+  testOpenBot: (server) => ipcRenderer.invoke('bots:test', server),
+  listBots: () => ipcRenderer.invoke('bots:list'),
+  openBotConversation: (botIds) => ipcRenderer.invoke('bots:open', botIds),
+  sendBotMessage: (conversationId, text, botId) => ipcRenderer.invoke('bots:send', conversationId, text, botId),
+  listBotMessages: (conversationId, botId) => ipcRenderer.invoke('bots:messages', conversationId, botId),
   pickFolder: () => ipcRenderer.invoke('dialog:pickFolder'),
+  saveShareFile: (defaultName, content) => ipcRenderer.invoke('dialog:saveShareFile', defaultName, content),
+  openShareFile: () => ipcRenderer.invoke('dialog:openShareFile'),
   pickAttachment: (kind) => ipcRenderer.invoke('dialog:pickAttachment', kind),
+  exportFlowFile: (fileName, content) => ipcRenderer.invoke('flow:exportFile', fileName, content),
+  importFlowFile: () => ipcRenderer.invoke('flow:importFile'),
+  saveArtifact: (folder, defaultName, content) => ipcRenderer.invoke('artifact:save', folder, defaultName, content),
+  downloadUrl: (url, defaultName, folder) => ipcRenderer.invoke('artifact:download-url', url, defaultName, folder),
+  canvaExport: (designId, format) => ipcRenderer.invoke('canva:export', designId, format),
   sendChat: (requestId, history, options) =>
     ipcRenderer.invoke('chat:send', requestId, history, options),
   simplify: (requestId, text) => ipcRenderer.invoke('chat:simplify', requestId, text),
-  respondPermission: (permissionId, decision) =>
-    ipcRenderer.invoke('chat:permission-response', permissionId, decision),
+  respondPermission: (permissionId, decision, edited) =>
+    ipcRenderer.invoke('chat:permission-response', permissionId, decision, edited),
+  setChatMode: (requestId, mode) => ipcRenderer.invoke('chat:set-mode', requestId, mode),
   abort: (requestId) => ipcRenderer.invoke('chat:abort', requestId),
   syncList: () => ipcRenderer.invoke('sync:list'),
   syncPull: (id) => ipcRenderer.invoke('sync:pull', id),
@@ -83,20 +108,34 @@ const api: OsvaCodeApi = {
     ipcRenderer.on('browser:state', listener)
     return () => ipcRenderer.removeListener('browser:state', listener)
   },
-  opencodeStatus: () => ipcRenderer.invoke('opencode:status'),
-  opencodeEnsure: (input) => ipcRenderer.invoke('opencode:ensure', input),
-  opencodeModels: () => ipcRenderer.invoke('opencode:models'),
-  opencodeUseModel: (sessionID, model) => ipcRenderer.invoke('opencode:model', sessionID, model),
-  opencodePrompt: (sessionID, text) => ipcRenderer.invoke('opencode:prompt', sessionID, text),
-  opencodeInterrupt: (sessionID) => ipcRenderer.invoke('opencode:interrupt', sessionID),
-  opencodePermission: (sessionID, requestID, decision) =>
-    ipcRenderer.invoke('opencode:permission', sessionID, requestID, decision),
-  opencodeDiff: (sessionID) => ipcRenderer.invoke('opencode:diff', sessionID),
-  onOpenCode: (callback) => {
-    const listener = (_event: Electron.IpcRendererEvent, notice: OpenCodeNotice): void => callback(notice)
-    ipcRenderer.on('opencode:event', listener)
-    return () => ipcRenderer.removeListener('opencode:event', listener)
+  scanMobileDevices: (folder) => ipcRenderer.invoke('devices:scan', folder),
+  startMobileDevice: (platform, id) => ipcRenderer.invoke('devices:start', platform, id),
+  detectGameSources: (folder) => ipcRenderer.invoke('game:detect', folder),
+  loadGame: (source, folder) => ipcRenderer.invoke('game:load', source, folder),
+  gameCommand: (command) => ipcRenderer.invoke('game:command', command),
+  setGameAutoReload: (enabled) => ipcRenderer.invoke('game:auto-reload', enabled),
+  setGameBounds: (bounds) => ipcRenderer.invoke('game:bounds', bounds),
+  getGameState: () => ipcRenderer.invoke('game:state'),
+  getGameLogs: () => ipcRenderer.invoke('game:logs'),
+  clearGameLogs: () => ipcRenderer.invoke('game:clear-logs'),
+  onGameState: (callback) => {
+    const listener = (_event: Electron.IpcRendererEvent, state: GameState): void => callback(state)
+    ipcRenderer.on('game:state', listener)
+    return () => ipcRenderer.removeListener('game:state', listener)
   },
+  onGameLogs: (callback) => {
+    const listener = (_event: Electron.IpcRendererEvent, logs: GameLogEntry[]): void => callback(logs)
+    ipcRenderer.on('game:logs', listener)
+    return () => ipcRenderer.removeListener('game:logs', listener)
+  },
+  cliLimits: (fresh) => ipcRenderer.invoke('cli:limits', fresh),
+  cliAuth: (agent, profileId) => ipcRenderer.invoke('cli:auth', agent, profileId),
+  cliProfileCreate: (agent, name) => ipcRenderer.invoke('cli:profile-create', agent, name),
+  cliProfileSelect: (agent, profileId) => ipcRenderer.invoke('cli:profile-select', agent, profileId),
+  cliProfileRename: (agent, profileId, name) => ipcRenderer.invoke('cli:profile-rename', agent, profileId, name),
+  cliProfileDelete: (agent, profileId) => ipcRenderer.invoke('cli:profile-delete', agent, profileId),
+  cliLogout: (agent, profileId) => ipcRenderer.invoke('cli:logout', agent, profileId),
+  listSubagents: (folder) => ipcRenderer.invoke('cli:subagents', folder),
   terminalTools: () => ipcRenderer.invoke('terminal:tools'),
   terminalStart: (input) => ipcRenderer.invoke('terminal:start', input),
   terminalWrite: (sessionId, data) => ipcRenderer.invoke('terminal:write', sessionId, data),
@@ -110,6 +149,51 @@ const api: OsvaCodeApi = {
     const listener = (_event: Electron.IpcRendererEvent, event: TerminalEvent): void => callback(event)
     ipcRenderer.on('terminal:event', listener)
     return () => ipcRenderer.removeListener('terminal:event', listener)
+  },
+  remoteState: () => ipcRenderer.invoke('remote:state'),
+  remoteSetEnabled: (enabled) => ipcRenderer.invoke('remote:set-enabled', enabled),
+  remoteStartPairing: () => ipcRenderer.invoke('remote:start-pairing'),
+  remoteCancelPairing: () => ipcRenderer.invoke('remote:cancel-pairing'),
+  remoteRevoke: (deviceId) => ipcRenderer.invoke('remote:revoke', deviceId),
+  remoteSetTunnel: (on) => ipcRenderer.invoke('remote:set-tunnel', on),
+  onRemoteState: (callback) => {
+    const listener = (_event: Electron.IpcRendererEvent, state: RemoteHostState): void => callback(state)
+    ipcRenderer.on('remote:state', listener)
+    return () => ipcRenderer.removeListener('remote:state', listener)
+  },
+  onRemotePaired: (callback) => {
+    const listener = (_event: Electron.IpcRendererEvent, deviceName: string): void => callback(deviceName)
+    ipcRenderer.on('remote:paired', listener)
+    return () => ipcRenderer.removeListener('remote:paired', listener)
+  },
+  remotePublish: (snapshot) => ipcRenderer.send('remote:publish', snapshot),
+  remotePromptRejected: (conversationId, message) =>
+    ipcRenderer.send('remote:prompt-rejected', conversationId, message),
+  onRemoteCommand: (callback) => {
+    const listener = (_event: Electron.IpcRendererEvent, command: RemoteRendererCommand): void => callback(command)
+    ipcRenderer.on('remote:command', listener)
+    return () => ipcRenderer.removeListener('remote:command', listener)
+  },
+  miniAppsList: () => ipcRenderer.invoke('miniapps:list'),
+  miniAppsCall: (id, method, args, folder) => ipcRenderer.invoke('miniapps:call', id, method, args, folder),
+  miniAppsCreateTemplate: () => ipcRenderer.invoke('miniapps:create-template'),
+  miniAppsCreateFromHtml: (input) => ipcRenderer.invoke('miniapps:create-from-html', input),
+  miniAppsRemove: (id) => ipcRenderer.invoke('miniapps:remove', id),
+  miniAppsReveal: (id) => ipcRenderer.invoke('miniapps:reveal', id),
+  miniAppsExport: (id) => ipcRenderer.invoke('miniapps:export', id),
+  miniAppsImportFile: () => ipcRenderer.invoke('miniapps:import-file'),
+  miniAppsImportFolder: () => ipcRenderer.invoke('miniapps:import-folder'),
+  miniAppsImportUrl: (url) => ipcRenderer.invoke('miniapps:import-url', url),
+  miniAppsInstall: (token, replace) => ipcRenderer.invoke('miniapps:install', token, replace),
+  miniAppsCancelImport: (token) => ipcRenderer.invoke('miniapps:cancel-import', token),
+  updateStatus: () => ipcRenderer.invoke('update:status'),
+  checkForUpdates: () => ipcRenderer.invoke('update:check'),
+  installUpdate: () => ipcRenderer.invoke('update:install'),
+  openUpdatePage: () => ipcRenderer.invoke('update:open-page'),
+  onUpdateStatus: (callback) => {
+    const listener = (_event: Electron.IpcRendererEvent, status: UpdateStatus): void => callback(status)
+    ipcRenderer.on('update:status', listener)
+    return () => ipcRenderer.removeListener('update:status', listener)
   }
 }
 

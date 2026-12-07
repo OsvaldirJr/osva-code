@@ -1,6 +1,43 @@
 import { useEffect, useRef } from 'react'
 import '../monacoEnvironment'
 import * as monaco from 'monaco-editor'
+import { effectiveTheme, THEME_EVENT } from '../appearance'
+
+let osvaMonacoThemeReady = false
+function ensureOsvaMonacoTheme(): void {
+  if (osvaMonacoThemeReady) return
+  osvaMonacoThemeReady = true
+  monaco.editor.defineTheme('osva-dark', {
+    base: 'vs-dark',
+    inherit: true,
+    rules: [],
+    colors: {
+      'editor.background': '#090b12',
+      'editor.foreground': '#eef1f6',
+      'editorLineNumber.foreground': '#5a6687',
+      'editorLineNumber.activeForeground': '#a4b3ff',
+      'editorCursor.foreground': '#3dd68c',
+      'editor.selectionBackground': '#5d6ef255',
+      'editor.lineHighlightBackground': '#13192c99',
+      'editorWidget.background': '#151b2e',
+      'editorWidget.border': '#aebcff2e'
+    }
+  })
+  monaco.editor.defineTheme('osva-light', {
+    base: 'vs',
+    inherit: true,
+    rules: [],
+    colors: {
+      'editor.background': '#ffffff',
+      'editorLineNumber.foreground': '#9aa3bb',
+      'editor.lineHighlightBackground': '#eef0f699'
+    }
+  })
+  // acompanha a troca de tema feita em Configurações → Aparência
+  window.addEventListener(THEME_EVENT, () => monaco.editor.setTheme(monacoTheme()))
+}
+
+const monacoTheme = (): string => (effectiveTheme() === 'light' ? 'osva-light' : 'osva-dark')
 
 export function FileEditor({
   path,
@@ -26,12 +63,13 @@ export function FileEditor({
   useEffect(() => {
     const node = hostRef.current
     if (!node) return
+    ensureOsvaMonacoTheme()
     const uri = monaco.Uri.parse(`file:///${path.replace(/\\/g, '/')}`)
     monaco.editor.getModel(uri)?.dispose()
     const model = monaco.editor.createModel(value, undefined, uri)
     const editor = monaco.editor.create(node, {
       model,
-      theme: 'vs-dark',
+      theme: monacoTheme(),
       readOnly,
       automaticLayout: true,
       fontSize: 14,

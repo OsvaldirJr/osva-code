@@ -1,0 +1,850 @@
+// Servidor do acesso remoto: o app do celular conecta por WebSocket (rede local ou túnel),
+// pareia lendo um QR e passa a espelhar as conversas e a abrir shells neste computador.
+// O protocolo e a criptografia estão descritos em src/shared/remote.ts.
+
+import { createServer, type IncomingMessage, type Server } from 'http'
+import { hostname, homedir, networkInterfaces } from 'os'
+import { randomUUID } from 'crypto'
+import type { Duplex } from 'stream'
+import nacl from 'tweetnacl'
+import QRCode from 'qrcode'
+import { WebSocketServer, WebSocket, type RawData } from 'ws'
+import {
+  REMOTE_DEFAULT_PORT,
+  REMOTE_PAIRING_TTL_MS,
+  REMOTE_PROTOCOL_VERSION,
+  REMOTE_WS_PATH,
+  type RemoteClearFrame,
+  type RemoteClientMessage,
+  type RemoteConversation,
+  type RemoteDeniedReason,
+  type RemoteHostMessage,
+  type RemoteHostState,
+  type RemoteHostStatus,
+  type RemotePairRequest,
+  type RemotePairingOffer,
+  type RemotePermissionDecision,
+  type RemoteRendererCommand,
+  type RemoteSnapshot,
+  type RemoteTerminalInfo
+} from '../shared/remote'
+import { createRemoteCrypto, encodePairingLink, fromBase64, toBase64, type RemoteChannel } from '../shared/remoteCrypto'
+import type { TerminalEvent, TerminalSessionInfo } from '../shared/types'
+import { loadRemoteStore, saveRemoteStore, type StoredDevice } from './remoteStore'
+import { createTunnel } from './tunnel'
+
+const crypto = createRemoteCrypto(nacl)
+
+/** Tempo para o app concluir o aperto de mão. */
+const HANDSHAKE_TIMEOUT_MS = 10_000
+/** Maior quadro aceito do celular (um prompt longo cabe com folga). */
+const MAX_PAYLOAD = 512 * 1024
+/** Quanto do histórico do terminal vai ao anexar. */
+const TERMINAL_HISTORY_TAIL = 200_000
+/** Tentativas de pareamento/autenticação erradas antes de travar por um tempo. */
+const MAX_FAILURES = 8
+const FAILURE_WINDOW_MS = 60_000
+const PING_INTERVAL_MS = 10_000
+/** Conexões ainda no aperto de mão ao mesmo tempo. */
+const MAX_PENDING = 20
+
+export interface RemoteTerminalBridge {
+  start: (input: { sessionId: string; cwd: string; cols: number; rows: number }) => TerminalSessionInfo
+  write: (sessionId: string, data: string) => void
+  resize: (sessionId: string, cols: number, rows: number) => void
+  stop: (sessionId: string) => void
+  history: (sessionId: string) => { session: TerminalSessionInfo | null; buffer: string }
+  list: () => TerminalSessionInfo[]
+}
+
+export interface RemoteHostDeps {
+  appVersion: string
+  terminals: RemoteTerminalBridge
+  /** Manda um pedido para a janela do desktop (prompt, parar, conversas assinadas). */
+  toRenderer: (command: RemoteRendererCommand) => void
+  respondPermission: (permissionId: string, decision: RemotePermissionDecision) => void
+  onState: (state: RemoteHostState) => void
+  onPaired: (deviceName: string) => void
+}
+
+interface PendingOffer {
+  offerId: string
+  key: Uint8Array
+  expiresAt: number
+}
+
+interface Client {
+  socket: WebSocket
+  address: string
+  challenge: Uint8Array
+  deviceId: string | null
+  channel: RemoteChannel | null
+  subscribed: string | null
+  attached: Set<string>
+  lastConversation: string
+  lastSessions: string
+  lastStatus: string
+  latencyMs: number | null
+  pingSentAt: number | null
+  handshakeTimer: ReturnType<typeof setTimeout> | null
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null
+}
+
+function text(value: unknown, max = 200_000): string | null {
+  return typeof value === 'string' && value.length <= max ? value : null
+}
+
+function size(value: unknown, fallback: number): number {
+  return typeof value === 'number' && Number.isFinite(value) ? Math.min(500, Math.max(4, Math.round(value))) : fallback
+}
+
+/** Endereços IPv4 da rede local (Wi-Fi/cabo), sem loopback e sem interfaces virtuais comuns. */
+function lanAddresses(): string[] {
+  const found: string[] = []
+  for (const [name, list] of Object.entries(networkInterfaces())) {
+    if (/^(utun|awdl|llw|bridge|docker|veth|vmnet|vboxnet|lo)/i.test(name)) continue
+    for (const item of list ?? []) {
+      if (item.family === 'IPv4' && !item.internal) found.push(item.address)
+    }
+  }
+  // 192.168.x e 10.x primeiro: são as redes de casa e escritório mais comuns
+  return found.sort((a, b) => Number(!/^(192\.168|10)\./.test(a)) - Number(!/^(192\.168|10)\./.test(b)))
+}
+
+export class RemoteHost {
+  private readonly deps: RemoteHostDeps
+  private enabled = false
+  private devices: StoredDevice[] = []
+  private server: Server | null = null
+  private wss: WebSocketServer | null = null
+  private port: number | null = null
+  private readonly clients = new Set<Client>()
+  private offer: PendingOffer | null = null
+  private snapshot: RemoteSnapshot = { activeConversationId: null, cwd: null, sessions: [], conversations: [] }
+  private readonly terminalOwners = new Map<string, { deviceId: string; name: string }>()
+  private readonly tunnel = createTunnel()
+  private tunnelBusy = false
+  private error: string | null = null
+  private failures: number[] = []
+  private pingTimer: ReturnType<typeof setInterval> | null = null
+  private lastWatch = ''
+
+  constructor(deps: RemoteHostDeps) {
+    this.deps = deps
+  }
+
+  // -------------------------------------------------------------------------
+  // Ciclo de vida
+  // -------------------------------------------------------------------------
+
+  async init(): Promise<void> {
+    const stored = loadRemoteStore()
+    this.devices = stored.devices
+    this.enabled = stored.enabled
+    if (this.enabled) {
+      try {
+        await this.listen()
+      } catch (err) {
+        this.error = err instanceof Error ? err.message : String(err)
+        this.enabled = false
+      }
+    }
+    this.emitState()
+  }
+
+  state(): RemoteHostState {
+    const connected = new Map<string, Client>()
+    for (const client of this.clients) {
+      if (client.deviceId && client.channel) connected.set(client.deviceId, client)
+    }
+    return {
+      enabled: this.enabled,
+      port: this.port,
+      lanUrls: this.lanUrls(),
+      tunnelUrl: this.tunnel.url(),
+      tunnelBusy: this.tunnelBusy,
+      error: this.error,
+      devices: this.devices.map((device) => ({
+        id: device.id,
+        name: device.name,
+        platform: device.platform,
+        pairedAt: device.pairedAt,
+        lastSeenAt: device.lastSeenAt,
+        connected: connected.has(device.id),
+        latencyMs: connected.get(device.id)?.latencyMs ?? null
+      }))
+    }
+  }
+
+  async setEnabled(on: boolean): Promise<RemoteHostState> {
+    if (on === this.enabled && (!on || this.server)) return this.state()
+    this.error = null
+    if (on) {
+      try {
+        await this.listen()
+        this.enabled = true
+      } catch (err) {
+        this.error = err instanceof Error ? err.message : String(err)
+        this.enabled = false
+      }
+    } else {
+      this.enabled = false
+      this.offer = null
+      this.closeServer('paused', 'O acesso remoto foi pausado no computador.')
+    }
+    this.persist()
+    this.emitState()
+    return this.state()
+  }
+
+  async startPairing(): Promise<RemotePairingOffer> {
+    if (!this.enabled || !this.server) {
+      await this.setEnabled(true)
+      if (!this.server) throw new Error(this.error ?? 'Não foi possível ligar o acesso remoto.')
+    }
+    const urls = this.urls()
+    if (urls.length === 0) {
+      throw new Error('Este computador não está em nenhuma rede. Conecte-se ao Wi-Fi ou abra o túnel.')
+    }
+    const offer: PendingOffer = {
+      offerId: randomUUID(),
+      key: crypto.random(32),
+      expiresAt: Date.now() + REMOTE_PAIRING_TTL_MS
+    }
+    this.offer = offer
+    const link = encodePairingLink({
+      v: REMOTE_PROTOCOL_VERSION,
+      host: hostname(),
+      urls,
+      offerId: offer.offerId,
+      key: toBase64(offer.key),
+      expiresAt: offer.expiresAt
+    })
+    const qrDataUrl = await QRCode.toDataURL(link, { errorCorrectionLevel: 'M', margin: 1, width: 480 })
+    return { offerId: offer.offerId, link, qrDataUrl, expiresAt: offer.expiresAt }
+  }
+
+  cancelPairing(): void {
+    this.offer = null
+  }
+
+  revoke(deviceId: string, message = 'Este celular foi removido no computador.'): RemoteHostState {
+    this.devices = this.devices.filter((device) => device.id !== deviceId)
+    for (const client of [...this.clients]) {
+      if (client.deviceId === deviceId) this.deny(client, 'revoked', message)
+    }
+    // shells abertos pelo aparelho revogado não ficam rodando sem dono
+    for (const [sessionId, owner] of [...this.terminalOwners]) {
+      if (owner.deviceId !== deviceId) continue
+      this.terminalOwners.delete(sessionId)
+      if (this.deps.terminals.history(sessionId).session?.running) this.deps.terminals.stop(sessionId)
+    }
+    this.persist()
+    this.emitState()
+    return this.state()
+  }
+
+  async setTunnel(on: boolean): Promise<RemoteHostState> {
+    if (!on) {
+      this.tunnel.stop()
+      this.tunnelBusy = false
+      this.afterAddressChange()
+      return this.state()
+    }
+    if (!this.enabled || !this.port) await this.setEnabled(true)
+    if (!this.port) return this.state()
+    this.tunnelBusy = true
+    this.error = null
+    this.emitState()
+    try {
+      await this.tunnel.start(this.port, () => this.afterAddressChange())
+    } catch (err) {
+      this.error = err instanceof Error ? err.message : String(err)
+    } finally {
+      this.tunnelBusy = false
+    }
+    this.afterAddressChange()
+    return this.state()
+  }
+
+  shutdown(): void {
+    this.tunnel.stop()
+    this.closeServer('paused', 'O OsvaCode foi fechado no computador.')
+  }
+
+  // -------------------------------------------------------------------------
+  // Dados vindos do desktop
+  // -------------------------------------------------------------------------
+
+  /** Estado das conversas publicado pela janela; vai para quem estiver conectado. */
+  updateSnapshot(snapshot: RemoteSnapshot): void {
+    if (!isRecord(snapshot) || !Array.isArray(snapshot.sessions) || !Array.isArray(snapshot.conversations)) return
+    this.snapshot = snapshot
+    for (const client of this.clients) {
+      if (!client.channel) continue
+      this.pushStatus(client)
+      this.pushSessions(client)
+      this.pushConversation(client)
+    }
+  }
+
+  /** A janela não conseguiu pôr o prompt do celular na conversa: avisa quem está olhando. */
+  promptRejected(conversationId: string, message: string): void {
+    for (const client of this.clients) {
+      if (client.channel && client.subscribed === conversationId) this.send(client, { type: 'error', message })
+    }
+  }
+
+  /** Eventos do terminal integrado (todos passam aqui; só os anexados seguem ao celular). */
+  onTerminalEvent(event: TerminalEvent): void {
+    if (this.clients.size === 0) return
+    if (event.type === 'data') {
+      for (const client of this.clients) {
+        if (client.channel && client.attached.has(event.sessionId)) {
+          this.send(client, { type: 'term-data', sessionId: event.sessionId, data: event.data })
+        }
+      }
+      return
+    }
+    if (event.type === 'exit') {
+      for (const client of this.clients) {
+        if (client.channel && client.attached.has(event.sessionId)) {
+          this.send(client, { type: 'term-exit', sessionId: event.sessionId, code: event.code })
+        }
+      }
+    }
+    if (event.type === 'exit' || event.type === 'status') this.broadcastTerminals()
+  }
+
+  // -------------------------------------------------------------------------
+  // Servidor
+  // -------------------------------------------------------------------------
+
+  private lanUrls(): string[] {
+    if (!this.port) return []
+    return lanAddresses().map((ip) => `ws://${ip}:${this.port}${REMOTE_WS_PATH}`)
+  }
+
+  private urls(): string[] {
+    const tunnel = this.tunnel.url()
+    const list = this.lanUrls()
+    if (tunnel) list.push(`${tunnel.replace(/^http/, 'ws')}${REMOTE_WS_PATH}`)
+    return list
+  }
+
+  private listen(): Promise<void> {
+    if (this.server) return Promise.resolve()
+    const server = createServer((_request, response) => {
+      response.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8' })
+      response.end('OsvaCode')
+    })
+    const wss = new WebSocketServer({ noServer: true, maxPayload: MAX_PAYLOAD })
+    server.on('upgrade', (request: IncomingMessage, socket: Duplex, head: Buffer) => {
+      const path = (request.url ?? '').split('?')[0]
+      if (path !== REMOTE_WS_PATH || !this.enabled) {
+        socket.destroy()
+        return
+      }
+      wss.handleUpgrade(request, socket, head, (ws) => this.accept(ws, request))
+    })
+    return new Promise((resolve, reject) => {
+      const tryListen = (port: number): void => {
+        server.once('error', (error: NodeJS.ErrnoException) => {
+          if (error.code === 'EADDRINUSE' && port < REMOTE_DEFAULT_PORT + 10) {
+            tryListen(port + 1)
+            return
+          }
+          reject(new Error(`Não foi possível abrir a porta do acesso remoto (${error.code ?? error.message}).`))
+        })
+        server.listen(port, '0.0.0.0', () => {
+          server.removeAllListeners('error')
+          server.on('error', (error) => {
+            this.error = error.message
+            this.emitState()
+          })
+          this.server = server
+          this.wss = wss
+          this.port = port
+          this.pingTimer = setInterval(() => this.pingAll(), PING_INTERVAL_MS)
+          resolve()
+        })
+      }
+      tryListen(REMOTE_DEFAULT_PORT)
+    })
+  }
+
+  private closeServer(reason: RemoteDeniedReason, message: string): void {
+    for (const client of [...this.clients]) this.deny(client, reason, message)
+    this.clients.clear()
+    if (this.pingTimer) clearInterval(this.pingTimer)
+    this.pingTimer = null
+    this.tunnel.stop()
+    this.tunnelBusy = false
+    this.wss?.close()
+    this.server?.close()
+    this.wss = null
+    this.server = null
+    this.port = null
+    this.syncWatch()
+  }
+
+  private persist(): void {
+    try {
+      saveRemoteStore(this.enabled, this.devices)
+    } catch (err) {
+      this.error = `Não foi possível salvar os dispositivos: ${err instanceof Error ? err.message : String(err)}`
+    }
+  }
+
+  private emitState(): void {
+    this.deps.onState(this.state())
+  }
+
+  private afterAddressChange(): void {
+    for (const client of this.clients) if (client.channel) this.pushStatus(client)
+    this.emitState()
+  }
+
+  /** Trava novas tentativas por um minuto depois de muitas falhas (força bruta, QR velho em loop). */
+  private blocked(): boolean {
+    const now = Date.now()
+    this.failures = this.failures.filter((at) => now - at < FAILURE_WINDOW_MS)
+    return this.failures.length >= MAX_FAILURES
+  }
+
+  private fail(client: Client, reason: RemoteDeniedReason, message: string): void {
+    this.failures.push(Date.now())
+    this.deny(client, reason, message)
+  }
+
+  // -------------------------------------------------------------------------
+  // Conexões
+  // -------------------------------------------------------------------------
+
+  private accept(socket: WebSocket, request: IncomingMessage): void {
+    const client: Client = {
+      socket,
+      address: request.socket.remoteAddress ?? '',
+      challenge: crypto.random(32),
+      deviceId: null,
+      channel: null,
+      subscribed: null,
+      attached: new Set(),
+      lastConversation: '',
+      lastSessions: '',
+      lastStatus: '',
+      latencyMs: null,
+      pingSentAt: null,
+      handshakeTimer: null
+    }
+    this.clients.add(client)
+    const pending = [...this.clients].filter((item) => !item.channel).length
+    if (pending > MAX_PENDING) {
+      this.deny(client, 'invalid', 'Conexões demais ao mesmo tempo. Tente de novo em instantes.')
+      return
+    }
+    client.handshakeTimer = setTimeout(() => {
+      if (!client.channel) this.deny(client, 'invalid', 'O aperto de mão demorou demais.')
+    }, HANDSHAKE_TIMEOUT_MS)
+
+    socket.on('message', (data: RawData, isBinary: boolean) => {
+      if (isBinary) {
+        this.fail(client, 'invalid', 'Quadro inesperado.')
+        return
+      }
+      this.onFrame(client, data.toString())
+    })
+    socket.on('pong', () => {
+      if (client.pingSentAt === null) return
+      client.latencyMs = Date.now() - client.pingSentAt
+      client.pingSentAt = null
+    })
+    socket.on('close', () => this.drop(client))
+    socket.on('error', () => this.drop(client))
+
+    this.sendClear(client, {
+      t: 'hello',
+      v: REMOTE_PROTOCOL_VERSION,
+      challenge: toBase64(client.challenge),
+      hostName: hostname()
+    })
+  }
+
+  private drop(client: Client): void {
+    if (!this.clients.delete(client)) return
+    if (client.handshakeTimer) clearTimeout(client.handshakeTimer)
+    if (client.deviceId && client.channel) {
+      const device = this.devices.find((item) => item.id === client.deviceId)
+      if (device) {
+        device.lastSeenAt = Date.now()
+        this.persist()
+      }
+    }
+    this.syncWatch()
+    this.emitState()
+  }
+
+  private deny(client: Client, reason: RemoteDeniedReason, message: string): void {
+    this.sendClear(client, { t: 'denied', reason, message })
+    try {
+      client.socket.close(4000, reason)
+    } catch {
+      // já fechado
+    }
+    // terminate garante a saída mesmo se o outro lado não responder ao close
+    setTimeout(() => client.socket.terminate(), 1000).unref()
+    this.drop(client)
+  }
+
+  private sendClear(client: Client, frame: RemoteClearFrame): void {
+    if (client.socket.readyState !== WebSocket.OPEN) return
+    client.socket.send(JSON.stringify(frame))
+  }
+
+  private send(client: Client, message: RemoteHostMessage): void {
+    if (!client.channel || client.socket.readyState !== WebSocket.OPEN) return
+    client.socket.send(JSON.stringify(client.channel.seal(message)))
+  }
+
+  private pingAll(): void {
+    for (const client of this.clients) {
+      if (!client.channel || client.socket.readyState !== WebSocket.OPEN) continue
+      if (client.pingSentAt !== null && Date.now() - client.pingSentAt > PING_INTERVAL_MS * 3) {
+        client.socket.terminate()
+        continue
+      }
+      client.pingSentAt = client.pingSentAt ?? Date.now()
+      client.socket.ping()
+    }
+    this.emitState()
+  }
+
+  private onFrame(client: Client, raw: string): void {
+    let frame: unknown
+    try {
+      frame = JSON.parse(raw)
+    } catch {
+      this.fail(client, 'invalid', 'Quadro ilegível.')
+      return
+    }
+    if (!isRecord(frame) || typeof frame.t !== 'string') {
+      this.fail(client, 'invalid', 'Quadro ilegível.')
+      return
+    }
+
+    if (client.channel) {
+      if (frame.t !== 'enc' || typeof frame.n !== 'string' || typeof frame.b !== 'string') {
+        this.deny(client, 'invalid', 'Quadro sem criptografia.')
+        return
+      }
+      let message: RemoteClientMessage
+      try {
+        message = client.channel.open<RemoteClientMessage>({ n: frame.n, b: frame.b })
+      } catch {
+        this.deny(client, 'invalid', 'Quadro cifrado inválido.')
+        return
+      }
+      this.onMessage(client, message)
+      return
+    }
+
+    if (frame.t === 'pair') this.onPair(client, frame)
+    else if (frame.t === 'auth') this.onAuth(client, frame)
+    else this.fail(client, 'invalid', 'Aperto de mão inesperado.')
+  }
+
+  private onPair(client: Client, frame: Record<string, unknown>): void {
+    if (this.blocked()) {
+      this.deny(client, 'invalid', 'Muitas tentativas de pareamento erradas. Espere um minuto e tente de novo.')
+      return
+    }
+    const offer = this.offer
+    if (!offer || frame.offerId !== offer.offerId) {
+      this.fail(client, 'expired', 'Este QR não vale mais. Gere outro no computador.')
+      return
+    }
+    if (Date.now() > offer.expiresAt) {
+      this.offer = null
+      this.fail(client, 'expired', 'O QR venceu. Gere outro no computador.')
+      return
+    }
+    const request =
+      typeof frame.nonce === 'string' && typeof frame.box === 'string'
+        ? crypto.openJson<RemotePairRequest>(offer.key, frame.nonce, frame.box)
+        : null
+    if (!request || request.challenge !== toBase64(client.challenge) || typeof request.clientNonce !== 'string') {
+      this.fail(client, 'invalid', 'O pareamento não confere.')
+      return
+    }
+    let clientNonce: Uint8Array
+    try {
+      clientNonce = fromBase64(request.clientNonce)
+    } catch {
+      this.fail(client, 'invalid', 'O pareamento não confere.')
+      return
+    }
+    if (client.socket.readyState !== WebSocket.OPEN) return
+    // a oferta vale uma vez só
+    this.offer = null
+
+    const device: StoredDevice = {
+      id: randomUUID(),
+      name: (text(request.deviceName, 80) ?? '').trim() || 'Celular',
+      platform: text(request.platform, 40) ?? '',
+      pairedAt: Date.now(),
+      lastSeenAt: Date.now(),
+      key: toBase64(crypto.random(32))
+    }
+    this.devices = [...this.devices, device]
+    this.persist()
+
+    const pairing = crypto.channel(offer.key)
+    client.socket.send(
+      JSON.stringify(pairing.seal({ type: 'paired', deviceId: device.id, deviceKey: device.key, hostName: hostname() }))
+    )
+    this.deps.onPaired(device.name)
+    this.authenticated(client, device, clientNonce)
+  }
+
+  private onAuth(client: Client, frame: Record<string, unknown>): void {
+    const device = this.devices.find((item) => item.id === frame.deviceId)
+    if (!device) {
+      this.deny(client, 'revoked', 'Este celular não está mais pareado com o computador. Pareie de novo.')
+      return
+    }
+    const key = fromBase64(device.key)
+    const body =
+      typeof frame.nonce === 'string' && typeof frame.box === 'string'
+        ? crypto.openJson<{ challenge?: string }>(key, frame.nonce, frame.box)
+        : null
+    if (!body || body.challenge !== toBase64(client.challenge) || typeof frame.clientNonce !== 'string') {
+      this.deny(client, 'invalid', 'A chave deste celular não confere. Pareie de novo.')
+      return
+    }
+    let clientNonce: Uint8Array
+    try {
+      clientNonce = fromBase64(frame.clientNonce)
+    } catch {
+      this.deny(client, 'invalid', 'A chave deste celular não confere. Pareie de novo.')
+      return
+    }
+    device.lastSeenAt = Date.now()
+    this.persist()
+    this.authenticated(client, device, clientNonce)
+  }
+
+  private authenticated(client: Client, device: StoredDevice, clientNonce: Uint8Array): void {
+    if (client.handshakeTimer) clearTimeout(client.handshakeTimer)
+    client.handshakeTimer = null
+    client.deviceId = device.id
+    client.channel = crypto.channel(crypto.sessionKey(fromBase64(device.key), client.challenge, clientNonce))
+    this.pushStatus(client)
+    this.pushSessions(client)
+    this.send(client, { type: 'terminals', items: this.terminalList() })
+    this.emitState()
+  }
+
+  private deviceName(client: Client): string {
+    return this.devices.find((item) => item.id === client.deviceId)?.name ?? 'Celular'
+  }
+
+  // -------------------------------------------------------------------------
+  // Mensagens do app
+  // -------------------------------------------------------------------------
+
+  private onMessage(client: Client, message: RemoteClientMessage): void {
+    if (!isRecord(message) || typeof message.type !== 'string') return
+    switch (message.type) {
+      case 'ping':
+        this.send(client, { type: 'pong', at: typeof message.at === 'number' ? message.at : 0, hostTime: Date.now() })
+        return
+      case 'subscribe': {
+        const id = typeof message.conversationId === 'string' ? message.conversationId : null
+        client.subscribed = id
+        client.lastConversation = ''
+        this.syncWatch()
+        this.pushConversation(client)
+        return
+      }
+      case 'prompt': {
+        const id = text(message.conversationId, 200)
+        const body = text(message.text)
+        if (!id || !body?.trim()) return
+        const session = this.snapshot.sessions.find((item) => item.id === id)
+        if (!session) {
+          this.send(client, { type: 'error', message: 'Essa conversa não está mais aberta no computador.' })
+          return
+        }
+        if (session.running) {
+          this.send(client, { type: 'error', message: 'A conversa ainda está respondendo. Pare antes de mandar outra mensagem.' })
+          return
+        }
+        this.deps.toRenderer({ type: 'prompt', conversationId: id, text: body, deviceName: this.deviceName(client) })
+        return
+      }
+      case 'abort': {
+        const id = text(message.conversationId, 200)
+        if (id) this.deps.toRenderer({ type: 'abort', conversationId: id })
+        return
+      }
+      case 'permission': {
+        const permissionId = text(message.permissionId, 200)
+        const decision = message.decision
+        if (!permissionId || (decision !== 'allow' && decision !== 'allow-always' && decision !== 'deny')) return
+        this.deps.respondPermission(permissionId, decision)
+        return
+      }
+      case 'term-open':
+        this.openTerminal(client, message)
+        return
+      case 'term-attach': {
+        const sessionId = text(message.sessionId, 200)
+        if (!sessionId) return
+        const { session, buffer } = this.deps.terminals.history(sessionId)
+        if (!session) {
+          this.send(client, { type: 'error', message: 'Esse terminal não existe mais.' })
+          return
+        }
+        client.attached.add(sessionId)
+        this.send(client, { type: 'term-history', sessionId, buffer: buffer.slice(-TERMINAL_HISTORY_TAIL) })
+        if (!session.running) this.send(client, { type: 'term-exit', sessionId, code: session.exitCode ?? null })
+        return
+      }
+      case 'term-detach': {
+        const sessionId = text(message.sessionId, 200)
+        if (sessionId) client.attached.delete(sessionId)
+        return
+      }
+      case 'term-input': {
+        const sessionId = text(message.sessionId, 200)
+        const data = text(message.data, 64_000)
+        if (sessionId && data && client.attached.has(sessionId)) this.deps.terminals.write(sessionId, data)
+        return
+      }
+      case 'term-resize': {
+        const sessionId = text(message.sessionId, 200)
+        if (sessionId && client.attached.has(sessionId)) {
+          this.deps.terminals.resize(sessionId, size(message.cols, 80), size(message.rows, 24))
+        }
+        return
+      }
+      case 'term-close': {
+        const sessionId = text(message.sessionId, 200)
+        if (sessionId && client.attached.has(sessionId)) {
+          client.attached.delete(sessionId)
+          this.deps.terminals.stop(sessionId)
+        }
+        return
+      }
+      case 'forget':
+        if (client.deviceId) this.revoke(client.deviceId, 'Este celular esqueceu o computador.')
+        return
+      case 'term-list':
+        this.send(client, { type: 'terminals', items: this.terminalList() })
+        return
+      default:
+        return
+    }
+  }
+
+  private openTerminal(client: Client, message: Extract<RemoteClientMessage, { type: 'term-open' }>): void {
+    const ref = text(message.ref, 200) ?? ''
+    const cwd = text(message.cwd, 4000) || this.snapshot.cwd || homedir()
+    const sessionId = `remote-${randomUUID()}`
+    try {
+      this.terminalOwners.set(sessionId, { deviceId: client.deviceId ?? '', name: this.deviceName(client) })
+      client.attached.add(sessionId)
+      const info = this.deps.terminals.start({
+        sessionId,
+        cwd,
+        cols: size(message.cols, 80),
+        rows: size(message.rows, 24)
+      })
+      this.send(client, { type: 'term-opened', ref, session: this.toTerminalInfo(info) })
+      this.broadcastTerminals()
+    } catch (err) {
+      client.attached.delete(sessionId)
+      this.terminalOwners.delete(sessionId)
+      this.send(client, {
+        type: 'error',
+        ref,
+        message: `Não foi possível abrir o shell: ${err instanceof Error ? err.message : String(err)}`
+      })
+    }
+  }
+
+  // -------------------------------------------------------------------------
+  // Envio de estado
+  // -------------------------------------------------------------------------
+
+  private status(): RemoteHostStatus {
+    return {
+      hostName: hostname(),
+      platform: process.platform,
+      cwd: this.snapshot.cwd || homedir(),
+      activeConversationId: this.snapshot.activeConversationId,
+      urls: this.urls(),
+      appVersion: this.deps.appVersion
+    }
+  }
+
+  private pushStatus(client: Client): void {
+    const status = this.status()
+    const key = JSON.stringify(status)
+    if (key === client.lastStatus) return
+    client.lastStatus = key
+    this.send(client, { type: 'status', status })
+  }
+
+  private pushSessions(client: Client): void {
+    const key = JSON.stringify(this.snapshot.sessions)
+    if (key === client.lastSessions) return
+    client.lastSessions = key
+    this.send(client, { type: 'sessions', items: this.snapshot.sessions })
+  }
+
+  private pushConversation(client: Client): void {
+    if (!client.subscribed) return
+    const conversation: RemoteConversation | undefined = this.snapshot.conversations.find(
+      (item) => item.id === client.subscribed
+    )
+    if (!conversation) return
+    const key = JSON.stringify(conversation)
+    if (key === client.lastConversation) return
+    client.lastConversation = key
+    this.send(client, { type: 'conversation', conversation })
+  }
+
+  /** Diz à janela quais conversas precisam ir com mensagens no snapshot. */
+  private syncWatch(): void {
+    const ids = [...new Set([...this.clients].map((client) => client.subscribed).filter((id): id is string => !!id))]
+    ids.sort()
+    const key = ids.join('\n')
+    if (key === this.lastWatch) return
+    this.lastWatch = key
+    this.deps.toRenderer({ type: 'watch', conversationIds: ids })
+  }
+
+  private toTerminalInfo(info: TerminalSessionInfo): RemoteTerminalInfo {
+    return {
+      sessionId: info.sessionId,
+      target: info.target,
+      cwd: info.cwd,
+      command: info.command,
+      running: info.running,
+      owner: this.terminalOwners.get(info.sessionId)?.name ?? 'Computador'
+    }
+  }
+
+  private terminalList(): RemoteTerminalInfo[] {
+    return this.deps.terminals.list().map((info) => this.toTerminalInfo(info))
+  }
+
+  private broadcastTerminals(): void {
+    const items = this.terminalList()
+    for (const client of this.clients) if (client.channel) this.send(client, { type: 'terminals', items })
+  }
+}

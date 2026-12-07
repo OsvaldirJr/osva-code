@@ -28,14 +28,64 @@ interface WorkspaceServer {
   folder: string
   client: Client
   tools: (McpToolInfo & { inputSchema?: Record<string, unknown> })[]
+  /** Ferramentas da pasta já com o nome exposto ao modelo. */
+  entries: Map<string, NamespacedTool>
+}
+
+interface WorkspaceSlot {
+  folder: string
+  /** Gerações que estão usando esta pasta agora. */
+  refs: number
+  ready: Promise<WorkspaceServer | null>
+  server: WorkspaceServer | null
+  error: string | null
+}
+
+/** O que uma geração usa do MCP: os servidores do app mais a pasta da conversa dela. */
+export interface McpTools {
+  listNamespacedTools(): NamespacedTool[]
+  lookup(fullName: string): NamespacedTool | undefined
+  resolveTool(name: string): NamespacedTool | undefined
+  callTool(fullName: string, args: Record<string, unknown>): Promise<string>
+  workspaceFolder(): string | null
+  serverConfig(id: string): McpServerConfig | undefined
+}
+
+/** Visão de uma pasta: duas conversas em pastas diferentes rodam juntas sem trocar a pasta uma da outra. */
+export interface McpScope extends McpTools {
+  release(): void
+}
+
+async function startWorkspace(folder: string): Promise<WorkspaceServer> {
+  const transport = new StdioClientTransport({
+    command: 'npx',
+    args: ['-y', '@modelcontextprotocol/server-filesystem', folder],
+    env: process.env as Record<string, string>
+  })
+  const client = new Client({ name: 'osvacode-workspace', version: '0.1.0' })
+  await client.connect(transport)
+  const result = await client.listTools()
+  const tools = result.tools.map((t) => ({
+    name: t.name,
+    description: t.description,
+    inputSchema: t.inputSchema as Record<string, unknown>
+  }))
+  const entries = new Map<string, NamespacedTool>()
+  for (const tool of tools) {
+    const fullName = `workspace__${sanitize(tool.name)}`.slice(0, 64)
+    entries.set(fullName, { fullName, serverId: WORKSPACE_ID, serverName: WORKSPACE_NAME, tool })
+  }
+  return { folder, client, tools, entries }
 }
 
 export class McpManager {
   private servers = new Map<string, ConnectedServer>()
   private errors = new Map<string, string>()
   private toolIndex = new Map<string, NamespacedTool>()
-  private workspace: WorkspaceServer | null = null
-  private workspaceError: string | null = null
+  /** Pastas com servidor de arquivos ligado, uma por pasta. */
+  private workspaces = new Map<string, WorkspaceSlot>()
+  /** Pasta da conversa aberta na tela (status e navegador embutido). */
+  private activeFolder: string | null = null
 
   /** Conecta servidores habilitados e desconecta os removidos/desabilitados. */
   async sync(configs: McpServerConfig[]): Promise<void> {
@@ -72,48 +122,82 @@ export class McpManager {
     this.rebuildToolIndex()
   }
 
-  /**
-   * Define a pasta de trabalho da conversa atual: sobe um servidor MCP de
-   * arquivos restrito a ela (ou derruba o anterior quando folder é null).
-   */
-  async setWorkspace(folder: string | null): Promise<void> {
-    if ((this.workspace?.folder ?? null) === folder) return
-
-    if (this.workspace) {
-      await this.workspace.client.close().catch(() => {})
-      this.workspace = null
-    }
-    this.workspaceError = null
-
-    if (folder) {
-      try {
-        const transport = new StdioClientTransport({
-          command: 'npx',
-          args: ['-y', '@modelcontextprotocol/server-filesystem', folder],
-          env: process.env as Record<string, string>
-        })
-        const client = new Client({ name: 'osvacode-workspace', version: '0.1.0' })
-        await client.connect(transport)
-        const result = await client.listTools()
-        this.workspace = {
-          folder,
-          client,
-          tools: result.tools.map((t) => ({
-            name: t.name,
-            description: t.description,
-            inputSchema: t.inputSchema as Record<string, unknown>
-          }))
-        }
-      } catch (err) {
-        this.workspaceError = err instanceof Error ? err.message : String(err)
+  private slotFor(folder: string): WorkspaceSlot {
+    const existing = this.workspaces.get(folder)
+    // uma falha ao subir o servidor não fica gravada: a próxima mensagem tenta de novo
+    if (existing && !(existing.error && existing.refs === 0)) return existing
+    const slot: WorkspaceSlot = { folder, refs: 0, server: null, error: null, ready: Promise.resolve(null) }
+    slot.ready = startWorkspace(folder).then(
+      (server) => {
+        slot.server = server
+        return server
+      },
+      (err) => {
+        slot.error = err instanceof Error ? err.message : String(err)
+        return null
       }
-    }
-    this.rebuildToolIndex()
+    )
+    this.workspaces.set(folder, slot)
+    return slot
   }
 
-  /** Pasta em que as ferramentas de arquivo estão presas, ou null. */
+  /** Desliga a pasta quando nenhuma geração a usa e ela não é a da tela. */
+  private dropIfIdle(folder: string): void {
+    const slot = this.workspaces.get(folder)
+    if (!slot || slot.refs > 0 || folder === this.activeFolder) return
+    this.workspaces.delete(folder)
+    void slot.ready.then((server) => server?.client.close().catch(() => {}))
+  }
+
+  /**
+   * Define a pasta da conversa aberta na tela. A pasta anterior só é
+   * desligada quando nenhuma geração em andamento depende dela.
+   */
+  async setWorkspace(folder: string | null): Promise<void> {
+    const previous = this.activeFolder
+    this.activeFolder = folder
+    if (folder) await this.slotFor(folder).ready
+    if (previous && previous !== folder) this.dropIfIdle(previous)
+  }
+
+  /** Reserva a pasta para uma geração; chame release() quando ela terminar. */
+  async acquire(folder: string | null): Promise<McpScope> {
+    const slot = folder ? this.slotFor(folder) : null
+    if (slot) slot.refs += 1
+    const server = slot ? await slot.ready : null
+    let released = false
+    const lookup = (fullName: string): NamespacedTool | undefined =>
+      server?.entries.get(fullName) ?? this.toolIndex.get(fullName)
+    return {
+      listNamespacedTools: () => [...this.toolIndex.values(), ...(server?.entries.values() ?? [])],
+      lookup,
+      resolveTool: (name) => {
+        const direct = lookup(name)
+        if (direct) return direct
+        for (const entry of server?.entries.values() ?? []) if (entry.tool.name === name) return entry
+        for (const entry of this.toolIndex.values()) if (entry.tool.name === name) return entry
+        return undefined
+      },
+      callTool: (fullName, args) => this.callWith(lookup(fullName), fullName, args, server?.client),
+      workspaceFolder: () => server?.folder ?? null,
+      serverConfig: (id) => this.serverConfig(id),
+      release: () => {
+        if (released || !slot) return
+        released = true
+        slot.refs -= 1
+        this.dropIfIdle(slot.folder)
+      }
+    }
+  }
+
+  /** Pasta da conversa aberta na tela, ou null. */
   workspaceFolder(): string | null {
-    return this.workspace?.folder ?? null
+    const slot = this.activeFolder ? this.workspaces.get(this.activeFolder) : undefined
+    return slot?.server?.folder ?? null
+  }
+
+  private activeWorkspace(): WorkspaceServer | null {
+    return (this.activeFolder ? this.workspaces.get(this.activeFolder)?.server : null) ?? null
   }
 
   private rebuildToolIndex(): void {
@@ -129,25 +213,19 @@ export class McpManager {
         })
       }
     }
-    if (this.workspace) {
-      for (const tool of this.workspace.tools) {
-        const fullName = `workspace__${sanitize(tool.name)}`.slice(0, 64)
-        this.toolIndex.set(fullName, {
-          fullName,
-          serverId: WORKSPACE_ID,
-          serverName: WORKSPACE_NAME,
-          tool
-        })
-      }
-    }
+  }
+
+  /** Configuração do servidor conectado com este id. */
+  serverConfig(id: string): McpServerConfig | undefined {
+    return this.servers.get(id)?.config
   }
 
   listNamespacedTools(): NamespacedTool[] {
-    return [...this.toolIndex.values()]
+    return [...this.toolIndex.values(), ...(this.activeWorkspace()?.entries.values() ?? [])]
   }
 
   lookup(fullName: string): NamespacedTool | undefined {
-    return this.toolIndex.get(fullName)
+    return this.activeWorkspace()?.entries.get(fullName) ?? this.toolIndex.get(fullName)
   }
 
   /**
@@ -156,19 +234,26 @@ export class McpManager {
    * (ex.: apenas "read_file"), que modelos pequenos costumam escrever.
    */
   resolveTool(name: string): NamespacedTool | undefined {
-    const direct = this.toolIndex.get(name)
+    const direct = this.lookup(name)
     if (direct) return direct
-    for (const entry of this.toolIndex.values()) {
+    for (const entry of this.listNamespacedTools()) {
       if (entry.tool.name === name) return entry
     }
     return undefined
   }
 
   async callTool(fullName: string, args: Record<string, unknown>): Promise<string> {
-    const entry = this.toolIndex.get(fullName)
+    return this.callWith(this.lookup(fullName), fullName, args, this.activeWorkspace()?.client)
+  }
+
+  private async callWith(
+    entry: NamespacedTool | undefined,
+    fullName: string,
+    args: Record<string, unknown>,
+    workspaceClient: Client | undefined
+  ): Promise<string> {
     if (!entry) throw new Error(`Ferramenta desconhecida: ${fullName}`)
-    const client =
-      entry.serverId === WORKSPACE_ID ? this.workspace?.client : this.servers.get(entry.serverId)?.client
+    const client = entry.serverId === WORKSPACE_ID ? workspaceClient : this.servers.get(entry.serverId)?.client
     if (!client) throw new Error(`Servidor MCP desconectado: ${entry.serverName}`)
 
     const result = await client.callTool({ name: entry.tool.name, arguments: args })
@@ -193,13 +278,14 @@ export class McpManager {
         tools: connected?.tools.map(({ name, description }) => ({ name, description })) ?? []
       }
     })
-    if (this.workspace || this.workspaceError) {
+    const slot = this.activeFolder ? this.workspaces.get(this.activeFolder) : undefined
+    if (slot?.server || slot?.error) {
       list.push({
         id: WORKSPACE_ID,
-        name: this.workspace ? `${WORKSPACE_NAME} (${this.workspace.folder})` : WORKSPACE_NAME,
-        connected: Boolean(this.workspace),
-        error: this.workspaceError ?? undefined,
-        tools: this.workspace?.tools.map(({ name, description }) => ({ name, description })) ?? []
+        name: slot.server ? `${WORKSPACE_NAME} (${slot.server.folder})` : WORKSPACE_NAME,
+        connected: Boolean(slot.server),
+        error: slot.error ?? undefined,
+        tools: slot.server?.tools.map(({ name, description }) => ({ name, description })) ?? []
       })
     }
     return list
@@ -209,8 +295,12 @@ export class McpManager {
     for (const server of this.servers.values()) {
       await server.client.close().catch(() => {})
     }
-    await this.workspace?.client.close().catch(() => {})
-    this.workspace = null
+    for (const slot of this.workspaces.values()) {
+      const server = await slot.ready
+      await server?.client.close().catch(() => {})
+    }
+    this.workspaces.clear()
+    this.activeFolder = null
     this.servers.clear()
     this.toolIndex.clear()
   }
