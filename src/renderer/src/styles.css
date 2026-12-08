@@ -1275,6 +1275,33 @@ body {
   background: var(--bg-input);
 }
 
+.conversation-rename:hover {
+  color: var(--text);
+}
+
+.conversation-title-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.conversation-title-input {
+  width: 100%;
+  font: inherit;
+  font-size: 13px;
+  padding: 2px 6px;
+  margin: -3px 0 1px -6px;
+  color: var(--text);
+  background: var(--bg-input);
+  border: 1px solid rgba(var(--accent-hi-rgb), 0.6);
+  border-radius: 6px;
+  outline: none;
+}
+
+.conversation-item.editing {
+  cursor: default;
+}
+
 .remote-section-title {
   display: flex;
   align-items: center;

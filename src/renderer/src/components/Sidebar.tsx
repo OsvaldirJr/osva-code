@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import type { AppSettings, RemoteChatStub } from '../../../shared/types'
 import { cliAgentLabel } from '../../../shared/types'
 import { folderKey, folderLabel, projectFolder, shortPath, worktreeInfo, type Conversation } from '../App'
-import { SquarePen, Folder, GitBranch, Trash2, Plug, Settings, Globe, Download, PanelLeftClose, PanelLeftOpen, ChevronDown, ChevronRight, Palette, TerminalSquare, Bot, LayoutGrid, Monitor } from 'lucide-react'
+import { SquarePen, Folder, GitBranch, Pencil, Trash2, Plug, Settings, Globe, Download, PanelLeftClose, PanelLeftOpen, ChevronDown, ChevronRight, Palette, TerminalSquare, Bot, LayoutGrid, Monitor } from 'lucide-react'
 import { BrandIcon } from './BrandIcon'
 
 /** Seções do menu lateral; 'computers' é o acesso a outro OsvaCode desktop. */
@@ -93,6 +93,46 @@ function groupConversations(list: Conversation[]): ConversationGroup[] {
     })
 }
 
+/** Campo que troca o título da conversa no próprio menu. Enter ou clicar fora salva; Esc cancela. */
+function ConversationTitleEditor({
+  initial,
+  onSave,
+  onCancel
+}: {
+  initial: string
+  onSave: (title: string) => void
+  onCancel: () => void
+}): JSX.Element {
+  const [value, setValue] = useState(initial)
+  const done = useRef(false)
+  const finish = (save: boolean): void => {
+    if (done.current) return
+    done.current = true
+    const next = value.trim()
+    if (save && next && next !== initial) onSave(next)
+    else onCancel()
+  }
+  return (
+    <input
+      className="conversation-title-input"
+      value={value}
+      maxLength={120}
+      autoFocus
+      aria-label="Título da conversa"
+      onFocus={(e) => e.currentTarget.select()}
+      onChange={(e) => setValue(e.target.value)}
+      onClick={(e) => e.stopPropagation()}
+      onDoubleClick={(e) => e.stopPropagation()}
+      onKeyDown={(e) => {
+        e.stopPropagation()
+        if (e.key === 'Enter') finish(true)
+        else if (e.key === 'Escape') finish(false)
+      }}
+      onBlur={() => finish(true)}
+    />
+  )
+}
+
 export function Sidebar({
   settings,
   conversations,
@@ -105,6 +145,7 @@ export function Sidebar({
   onSelect,
   onNew,
   onDelete,
+  onRename,
   onOpenSettings,
   section,
   onSectionChange,
@@ -123,6 +164,7 @@ export function Sidebar({
   onSelect: (id: string) => void
   onNew: () => void
   onDelete: (id: string) => void
+  onRename: (id: string, title: string) => void
   onOpenSettings: () => void
   section: SidebarSection
   onSectionChange: (section: SidebarSection) => void
@@ -130,6 +172,7 @@ export function Sidebar({
   documentsOpen?: boolean
 }): JSX.Element {
   const [query, setQuery] = useState('')
+  const [editingId, setEditingId] = useState<string | null>(null)
   const [collapsed, setCollapsed] = useState(readSidebarCollapsed)
   const [collapsedGroups, setCollapsedGroups] = useState<string[]>(readCollapsedGroups)
   const collapsedBeforeDocs = useRef<boolean | null>(null)
@@ -300,17 +343,38 @@ export function Sidebar({
               const cliLabel =
                 c.cliAgent ? cliAgentLabel(c.cliAgent, c.cliModel) : c.cliTarget === 'shell' ? 'Shell' : null
               const worktree = c.folder ? worktreeInfo(c.folder) : null
+              const editing = editingId === c.id
               return (
               <div
                 key={c.id}
-                className={`conversation-item ${c.id === activeId ? 'active' : ''} ${c.id === secondaryId ? 'split-active' : ''}`}
-                onClick={() => onSelect(c.id)}
+                className={`conversation-item ${c.id === activeId ? 'active' : ''} ${c.id === secondaryId ? 'split-active' : ''} ${editing ? 'editing' : ''}`}
+                onClick={() => {
+                  if (!editing) onSelect(c.id)
+                }}
               >
                 <div className="conversation-text">
-                  <span className="conversation-title">
-                    {(generatingIds.includes(c.id) || cliRunning) && <span className="generating-dot" />}
-                    {c.title}
-                  </span>
+                  {editing ? (
+                    <ConversationTitleEditor
+                      initial={c.title}
+                      onSave={(title) => {
+                        onRename(c.id, title)
+                        setEditingId(null)
+                      }}
+                      onCancel={() => setEditingId(null)}
+                    />
+                  ) : (
+                    <span
+                      className="conversation-title"
+                      title="Dois cliques para renomear"
+                      onDoubleClick={(e) => {
+                        e.stopPropagation()
+                        setEditingId(c.id)
+                      }}
+                    >
+                      {(generatingIds.includes(c.id) || cliRunning) && <span className="generating-dot" />}
+                      <span className="conversation-title-text">{c.title}</span>
+                    </span>
+                  )}
                   <span className="conversation-meta-row">
                     {cliLabel && (
                       <span className="conversation-cli-badge" title={c.cliAgent ? `Conversa com ${cliLabel}` : 'Sessão do Shell'}>
@@ -325,6 +389,21 @@ export function Sidebar({
                     <span className="conversation-when">{formatWhen(c.updatedAt)}</span>
                   </span>
                 </div>
+                {!editing && (
+                  <button
+                    type="button"
+                    className="conversation-delete conversation-rename"
+                    title="Renomear conversa"
+                    aria-label="Renomear conversa"
+                    onClick={(e) => {
+                      e.stopPropagation()
+                      setEditingId(c.id)
+                    }}
+                    style={{ display: 'flex', alignItems: 'center', justifyContent: 'center' }}
+                  >
+                    <Pencil size={14} />
+                  </button>
+                )}
                 <button
                   className="conversation-delete"
                   title="Apagar conversa"
