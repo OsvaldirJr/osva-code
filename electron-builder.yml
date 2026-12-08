@@ -12,6 +12,13 @@ publish:
   repo: osva-code
   releaseType: release
 
+# Links osvacode:// (ex.: "Instalar no OsvaCode" do site de plugins) abrem o app.
+# O instalador registra o link no Windows/Linux e o Info.plist no macOS.
+protocols:
+  - name: OsvaCode
+    schemes:
+      - osvacode
+
 directories:
   # onde o .dmg e o .app são gerados
   output: release

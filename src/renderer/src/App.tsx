@@ -60,6 +60,7 @@ import {
   isWaitingForModel
 } from './components/ToolCallCard'
 import { AutoModeBadge, PermissionModeSelect, nextPermissionMode } from './components/PermissionModeSelect'
+import { GitBranchBadge } from './components/GitBranchBadge'
 import { PLAN_APPROVED_MESSAGE, PlanApproval } from './components/PlanApproval'
 import { ErrorBubble } from './components/ErrorBubble'
 import { SettingsModal, type SettingsTab } from './components/SettingsModal'
@@ -72,6 +73,7 @@ import { RemoteComputersPanel } from './components/RemoteComputersPanel'
 import { AutomationsPanel, HOOK_SOURCES, scheduleIsDue } from './components/AutomationsPanel'
 import { DesignPanel, type DesignDoc } from './components/DesignPanel'
 import { PluginsPanel } from './components/PluginsPanel'
+import { PluginInstallDialog } from './components/PluginInstallDialog'
 import { LoginScreen } from './components/LoginScreen'
 import { ProjectPanel } from './components/ProjectPanel'
 import { SlashMenu, filterSlashCommands, slashQuery } from './components/SlashMenu'
@@ -4603,6 +4605,7 @@ export default function App(): JSX.Element {
                   <ChevronDown size={13} />
                 </button>
               )}
+              {activeKind === 'dev' && <GitBranchBadge folder={active?.folder} busy={busy} />}
               {activeKind === 'dev' && !terminalModeActive && <PermissionModeSelect mode={mode} onChange={setMode} />}
             </div>
             <div className="composer-usage" ref={usageRef}>
@@ -4883,6 +4886,13 @@ export default function App(): JSX.Element {
       )}
 
       <UpdateBanner />
+      <PluginInstallDialog
+        config={settings ? (settings.plugins ?? { serverUrl: '', installed: [] }) : null}
+        onSave={(plugins) => {
+          if (settings) persistSettings({ ...settings, plugins })
+        }}
+        onOpenPlugins={() => setSection('plugins')}
+      />
     </div>
   )
 }

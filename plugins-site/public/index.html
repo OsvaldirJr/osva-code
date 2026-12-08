@@ -1,0 +1,166 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Plugins do OsvaCode</title>
+  <meta name="description" content="Encontre, instale e publique plugins para o OsvaCode." />
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <header class="top">
+    <div class="wrap top-row">
+      <a class="brand" href="/"><img src="/favicon.svg" alt="" width="26" height="26" /> OsvaCode <span>Plugins</span></a>
+      <nav>
+        <a href="#catalogo">Catálogo</a>
+        <a href="#instalar">Como instalar</a>
+        <a href="#enviar" class="btn small">Publicar plugin</a>
+      </nav>
+    </div>
+  </header>
+
+  <main>
+    <section class="hero">
+      <div class="wrap">
+        <h1>Plugins para o OsvaCode</h1>
+        <p>Ferramentas extras para os seus agentes: bancos de dados, APIs, automações e muito mais.
+          Tudo revisado antes de aparecer aqui.</p>
+        <div class="server-box">
+          <span>Endereço do servidor de plugins</span>
+          <code id="server-url">…</code>
+          <button type="button" class="btn ghost small" data-copy-target="server-url">Copiar</button>
+        </div>
+      </div>
+    </section>
+
+    <section id="catalogo" class="wrap">
+      <div class="toolbar">
+        <input id="search" type="search" placeholder="Pesquisar plugins…" aria-label="Pesquisar plugins" />
+        <div id="categories" class="chips" role="group" aria-label="Filtrar por categoria"></div>
+      </div>
+      <p id="catalog-status" class="muted">Carregando catálogo…</p>
+      <div id="grid" class="grid"></div>
+    </section>
+
+    <section id="instalar" class="wrap panel">
+      <h2>Como instalar no OsvaCode</h2>
+      <ol class="steps">
+        <li>Com o OsvaCode instalado, clique em <strong>Instalar no OsvaCode</strong> no plugin que quiser.</li>
+        <li>O navegador pergunta se pode abrir o OsvaCode: permita.</li>
+        <li>O OsvaCode mostra o plugin e o comando que ele roda. Confira e clique em <strong>Instalar</strong>.
+          Ele vira um servidor MCP (uma "ferramenta" que os agentes podem usar) e já fica ativo.</li>
+      </ol>
+      <p class="muted">Prefere o catálogo dentro do app? Em <strong>Plugins → Servidor de plugins</strong>,
+        cole o endereço do topo desta página e clique em Sincronizar catálogo.</p>
+      <p class="muted">Um plugin roda um programa no seu computador. Só instale o que você
+        confia e confira o comando mostrado em cada card.</p>
+    </section>
+
+    <section id="enviar" class="wrap panel">
+      <h2>Publicar um plugin</h2>
+      <p class="muted">Hoje um plugin do OsvaCode é um servidor MCP iniciado por um comando
+        (por exemplo <code>npx -y @sua-org/seu-mcp</code>). Preencha os dados abaixo: o envio
+        passa por revisão antes de aparecer no catálogo.</p>
+
+      <form id="submit-form" class="form" novalidate>
+        <div class="row">
+          <label>Nome
+            <input name="name" required maxlength="60" placeholder="GitHub Issues" />
+          </label>
+          <label>Id (único, usado na URL)
+            <input name="id" required maxlength="40" pattern="[a-z0-9][a-z0-9-]*[a-z0-9]" placeholder="github-issues" />
+          </label>
+        </div>
+        <label>Descrição
+          <textarea name="description" required minlength="10" maxlength="500" rows="3"
+            placeholder="O que o plugin faz e quando usar."></textarea>
+        </label>
+        <div class="row">
+          <label>Versão
+            <input name="version" required value="1.0.0" maxlength="30" />
+          </label>
+          <label>Categoria
+            <select name="category" id="category-select" required></select>
+          </label>
+        </div>
+        <div class="row">
+          <label>Autor
+            <input name="author" required maxlength="60" placeholder="Seu nome ou organização" />
+          </label>
+          <label>Página do projeto (opcional)
+            <input name="homepage" type="url" maxlength="300" placeholder="https://github.com/…" />
+          </label>
+        </div>
+        <div class="row">
+          <label>Comando
+            <input name="command" required maxlength="100" placeholder="npx" />
+          </label>
+          <label>Argumentos (um por linha)
+            <textarea name="args" rows="3" placeholder="-y&#10;@sua-org/seu-mcp"></textarea>
+          </label>
+        </div>
+        <label>E-mail de contato (opcional, só a moderação vê)
+          <input name="contact" type="email" maxlength="200" placeholder="voce@exemplo.com" />
+        </label>
+        <details>
+          <summary>Já publiquei esse plugin e quero enviar uma versão nova</summary>
+          <label>Chave de edição
+            <input name="editKey" maxlength="100" autocomplete="off" placeholder="A chave que você recebeu na primeira publicação" />
+          </label>
+        </details>
+
+        <div class="preview">
+          <span class="muted">Comando que o OsvaCode vai rodar:</span>
+          <code id="command-preview">npx</code>
+        </div>
+
+        <p id="form-error" class="error" role="alert" hidden></p>
+        <button type="submit" class="btn">Enviar para revisão</button>
+      </form>
+
+      <div id="submit-result" class="result" hidden>
+        <h3>Recebido! 🎉</h3>
+        <p>Seu plugin está na fila de revisão e aparece no catálogo assim que for aprovado.</p>
+        <div id="edit-key-box" hidden>
+          <p><strong>Guarde esta chave de edição.</strong> Ela é mostrada uma única vez e é a
+            única forma de publicar versões novas deste plugin.</p>
+          <div class="server-box">
+            <code id="edit-key"></code>
+            <button type="button" class="btn ghost small" data-copy-target="edit-key">Copiar</button>
+          </div>
+        </div>
+        <button type="button" id="submit-again" class="btn ghost">Enviar outro</button>
+      </div>
+    </section>
+  </main>
+
+  <footer class="wrap foot muted">
+    Plugins enviados pela comunidade. O OsvaCode revisa cada envio, mas o código continua sendo de quem o publicou.
+  </footer>
+
+  <template id="card-template">
+    <article class="card">
+      <header>
+        <h3 class="card-name"></h3>
+        <span class="tag card-category"></span>
+      </header>
+      <p class="card-meta muted"></p>
+      <p class="card-desc"></p>
+      <code class="card-cmd"></code>
+      <div class="card-actions">
+        <a class="btn small card-install">Instalar no OsvaCode</a>
+        <button type="button" class="btn ghost small card-copy">Copiar comando</button>
+      </div>
+      <div class="card-links">
+        <a class="card-download" download>Baixar manifesto</a>
+        <a class="card-home" target="_blank" rel="noopener noreferrer">Projeto ↗</a>
+      </div>
+      <p class="card-hint muted" hidden>Não abriu? Confira se o OsvaCode está instalado e atualizado
+        e, se o navegador perguntar, permita abrir o OsvaCode.</p>
+    </article>
+  </template>
+
+  <script src="/app.js"></script>
+</body>
+</html>

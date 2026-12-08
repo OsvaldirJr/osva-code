@@ -1,7 +1,7 @@
 <!-- gerado automaticamente pelo OsvaCode a cada mensagem — não edite -->
 # Estrutura do projeto
 
-Atualizado em: 2026-12-07T16:53:04.131Z
+Atualizado em: 2026-12-08T18:07:40.345Z
 
 ```
 docs/
@@ -75,6 +75,21 @@ mobile/
   package.json
   README.md
   tsconfig.json
+plugins-site/
+  public/
+    admin.html
+    admin.js
+    app.js
+    favicon.svg
+    index.html
+    styles.css
+  package.json
+  README.md
+  server.js
+relay/
+  package.json
+  README.md
+  server.js
 scripts/
   publish-wiki.sh
 src/
@@ -92,12 +107,14 @@ src/
     config.ts
     conversationStore.ts
     decisions.ts
+    deepLinks.ts
     devices.ts
     fileEdit.ts
     flows.ts
     gamePreview.ts
     humanizer.ts
     index.ts
+    keepAwake.ts
     mcp.ts
     miniApps.ts
     miniAppSdk.ts
@@ -105,7 +122,10 @@ src/
     permissionModes.ts
     plugins.ts
     project.ts
+    remoteClient.ts
     remoteHost.ts
+    remoteHostsStore.ts
+    remoteRelay.ts
     remoteStore.ts
     skillCatalog.ts
     slashCommands.ts

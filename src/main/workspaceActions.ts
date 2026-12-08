@@ -64,6 +64,27 @@ export function createWorkspaceWorktree(folder: string, slug: string): { path: s
   return { path: dest, branch }
 }
 
+function gitOutput(folder: string, args: string[]): Promise<string | null> {
+  return new Promise((resolvePromise) => {
+    const child = spawn('git', args, { cwd: folder, windowsHide: true })
+    let out = ''
+    child.stdout?.on('data', (chunk: Buffer) => {
+      out += chunk.toString('utf8')
+    })
+    child.on('error', () => resolvePromise(null))
+    child.on('close', (code) => resolvePromise(code === 0 ? out.trim() || null : null))
+  })
+}
+
+/** Branch atual da pasta (ou o hash curto se o HEAD estiver solto); null fora de um repositório git. */
+export async function currentGitBranch(folder: string): Promise<string | null> {
+  if (!folder || !existsSync(folder)) return null
+  const branch = await gitOutput(folder, ['rev-parse', '--abbrev-ref', 'HEAD'])
+  if (branch !== 'HEAD') return branch
+  const sha = await gitOutput(folder, ['rev-parse', '--short', 'HEAD'])
+  return sha ? `HEAD solto (${sha})` : null
+}
+
 export function resolveInside(folder: string, input: string): string | null {
   const abs = resolve(folder, input)
   const rel = relative(folder, abs)

@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="robots" content="noindex" />
+  <title>Moderação · Plugins do OsvaCode</title>
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <header class="top">
+    <div class="wrap top-row">
+      <a class="brand" href="/"><img src="/favicon.svg" alt="" width="26" height="26" /> OsvaCode <span>Moderação</span></a>
+      <nav><button type="button" id="logout" class="btn ghost small" hidden>Sair</button></nav>
+    </div>
+  </header>
+
+  <main class="wrap">
+    <form id="login" class="panel form narrow">
+      <h2>Entrar</h2>
+      <label>Token de admin
+        <input id="token" type="password" autocomplete="current-password" required />
+      </label>
+      <p id="login-error" class="error" role="alert" hidden></p>
+      <button type="submit" class="btn">Entrar</button>
+    </form>
+
+    <div id="dashboard" hidden>
+      <section class="panel">
+        <h2>Aguardando revisão <span id="pending-count" class="tag"></span></h2>
+        <p class="muted">Confira com atenção o <strong>comando</strong>: é ele que roda no computador de quem instalar.</p>
+        <div id="pending" class="stack"></div>
+      </section>
+
+      <section class="panel">
+        <h2>Publicados</h2>
+        <div id="published" class="stack"></div>
+      </section>
+
+      <section class="panel">
+        <h2>Decisões recentes</h2>
+        <div id="recent" class="stack"></div>
+      </section>
+    </div>
+  </main>
+
+  <script src="/admin.js"></script>
+</body>
+</html>

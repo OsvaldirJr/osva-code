@@ -100,6 +100,7 @@ import {
 import { MINI_APP_EXTENSION, MINI_APP_SCHEME, type MiniAppCallMethod, type MiniAppPermission } from '../shared/miniApps'
 import {
   createWorkspaceWorktree,
+  currentGitBranch,
   listWorkspaceFiles,
   openInVscode,
   readWorkspaceFile,
@@ -109,6 +110,7 @@ import {
   type HunkEdit
 } from './workspaceActions'
 import { fetchPluginsCatalog, pluginMcpServers } from './plugins'
+import { DEEP_LINK_SCHEME, findDeepLink, loadPluginInstallRequest, parseDeepLink } from './deepLinks'
 import { applyUpdateOnQuit, checkForUpdates, getUpdateStatus, initUpdater, installUpdateNow, RELEASES_URL } from './updater'
 import {
   closeAllTerminals,
@@ -146,6 +148,7 @@ import type {
   OpenBotServerConfig,
   PermissionDecision,
   PermissionMode,
+  PluginInstallRequest,
   StreamEvent,
   SyncPushPayload
 } from '../shared/types'
@@ -177,6 +180,43 @@ let session: AuthSession | null = null
 let hookPort = AUTOMATION_HOOK_PORT
 let tray: Tray | null = null
 let quitting = false
+
+// Links osvacode:// (botão "Instalar no OsvaCode" do site de plugins). Só no app instalado:
+// a versão de desenvolvimento usa a mesma pasta de dados e não pode brigar pela instância única
+// nem tomar o registro do link do app instalado.
+const handlesDeepLinks = app.isPackaged
+const primaryInstance = !handlesDeepLinks || app.requestSingleInstanceLock()
+if (!primaryInstance) app.quit()
+let appReady = false
+/** Link recebido antes do app ficar pronto (no macOS chega pelo open-url, antes do ready). */
+let startupDeepLink: string | null = null
+/** Pedido de instalação esperando a janela buscar (ela pode ainda estar carregando). */
+let pendingPluginInstall: PluginInstallRequest | null = null
+
+async function handleDeepLink(raw: string): Promise<void> {
+  const link = parseDeepLink(raw)
+  if (!link) return
+  showMainWindow()
+  pendingPluginInstall = await loadPluginInstallRequest(link)
+  sendToWindow('plugins:install-ready', null)
+}
+
+function receiveDeepLink(raw: string): void {
+  if (appReady) void handleDeepLink(raw)
+  else startupDeepLink = raw
+}
+
+if (handlesDeepLinks && primaryInstance) {
+  app.on('open-url', (event, url) => {
+    event.preventDefault()
+    receiveDeepLink(url)
+  })
+  app.on('second-instance', (_event, argv) => {
+    const link = findDeepLink(argv)
+    if (link) receiveDeepLink(link)
+    else if (appReady) showMainWindow()
+  })
+}
 let remoteHost: RemoteHost | null = null
 /** Este desktop acessando outro OsvaCode desktop (o papel do app do celular). */
 const remoteClient = new RemoteClient({
@@ -479,9 +519,15 @@ function registerIpc(): void {
   ipcMain.handle('workspace:create-worktree', (_event, folder: string, slug: string) =>
     createWorkspaceWorktree(folder, slug)
   )
+  ipcMain.handle('workspace:git-branch', (_event, folder: string) => currentGitBranch(folder))
   ipcMain.handle('plugins:catalog', (_event, serverUrl?: string) =>
     fetchPluginsCatalog(serverUrl ?? settings.plugins?.serverUrl)
   )
+  ipcMain.handle('plugins:take-install-request', () => {
+    const request = pendingPluginInstall
+    pendingPluginInstall = null
+    return request
+  })
 
   ipcMain.handle('models:list', async (_event, providerId: string) => {
     const provider = settings.providers.find((p) => p.id === providerId)
@@ -1348,6 +1394,7 @@ function deliverHook(event: AutomationHookEvent): void {
 }
 
 app.whenReady().then(async () => {
+  if (!primaryInstance) return
   if (process.platform === 'darwin' && !app.isPackaged) {
     const icon = resolveAppIcon()
     if (icon) app.dock?.setIcon(icon)
@@ -1372,6 +1419,13 @@ app.whenReady().then(async () => {
   installTray()
   createWindow()
   initUpdater((status) => mainWindow?.webContents.send('update:status', status))
+  if (handlesDeepLinks) {
+    app.setAsDefaultProtocolClient(DEEP_LINK_SCHEME)
+    appReady = true
+    const link = startupDeepLink ?? findDeepLink(process.argv)
+    startupDeepLink = null
+    if (link) void handleDeepLink(link)
+  }
   await mcp.sync(allMcpServers())
 
   app.on('activate', () => {
