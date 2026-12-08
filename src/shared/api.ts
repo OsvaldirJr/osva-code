@@ -1,6 +1,7 @@
 import type {
   CliSubagent,
   AppSettings,
+  BackgroundState,
   AuthSession,
   BrowserBounds,
   BrowserState,
@@ -271,6 +272,10 @@ export interface OsvaCodeApi {
   /** Gera outro token de acesso; o antigo para de valer (quem já pareou continua). */
   remoteRegenerateToken: () => Promise<RemoteHostState>
   onRemoteState: (callback: (state: RemoteHostState) => void) => () => void
+  /** Se o app abre sozinho com o sistema, escondido na bandeja. */
+  backgroundState: () => Promise<BackgroundState>
+  setOpenAtLogin: (on: boolean) => Promise<BackgroundState>
+
   /** O par acabou de usar o QR: a tela de pareamento fecha. */
   onRemotePaired: (callback: (deviceName: string) => void) => () => void
   /** Estado das conversas para espelhar no celular. */

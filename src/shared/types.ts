@@ -383,6 +383,13 @@ export interface WorkspaceFileContent {
   message?: string
 }
 
+/** Iniciar com o sistema, escondido na bandeja (para receber pedidos do celular). */
+export interface BackgroundState {
+  /** Só no app instalado (Windows/macOS). */
+  available: boolean
+  openAtLogin: boolean
+}
+
 export interface AppSettings {
   providers: ProviderConfig[]
   activeProviderId: string | null

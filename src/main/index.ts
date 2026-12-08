@@ -137,6 +137,7 @@ import type {
 } from '../shared/types'
 import type {
   AppSettings,
+  BackgroundState,
   AuthSession,
   ChatEventPayload,
   ChatMessage,
@@ -181,6 +182,29 @@ let session: AuthSession | null = null
 let hookPort = AUTOMATION_HOOK_PORT
 let tray: Tray | null = null
 let quitting = false
+/** Já avisou nesta execução que fechar a janela deixa o app na bandeja. */
+let warnedBackground = false
+
+/** Argumento que o Windows passa ao abrir o app no login: começa escondido na bandeja. */
+const HIDDEN_ARG = '--hidden'
+
+function startedHidden(): boolean {
+  if (process.argv.includes(HIDDEN_ARG)) return true
+  return process.platform === 'darwin' && app.getLoginItemSettings().wasOpenedAtLogin
+}
+
+/** Iniciar com o sistema só vale no app instalado: no dev apontaria para o electron.exe solto. */
+function backgroundState(): BackgroundState {
+  if (!app.isPackaged || process.platform === 'linux') return { available: false, openAtLogin: false }
+  return { available: true, openAtLogin: app.getLoginItemSettings({ args: [HIDDEN_ARG] }).openAtLogin }
+}
+
+function setOpenAtLogin(on: boolean): BackgroundState {
+  if (backgroundState().available) {
+    app.setLoginItemSettings({ openAtLogin: on, args: [HIDDEN_ARG] })
+  }
+  return backgroundState()
+}
 
 // Links osvacode:// (botão "Instalar no OsvaCode" do site de plugins). Só no app instalado:
 // a versão de desenvolvimento usa a mesma pasta de dados e não pode brigar pela instância única
@@ -373,7 +397,7 @@ function createRemoteHost(): RemoteHost {
   })
 }
 
-function createWindow(): void {
+function createWindow(show = true): void {
   const icon = resolveAppIcon()
   mainWindow = new BrowserWindow({
     width: 1100,
@@ -382,10 +406,14 @@ function createWindow(): void {
     minHeight: 560,
     title: 'OsvaCode',
     backgroundColor: '#090b12',
+    show,
     ...(icon ? { icon } : {}),
     webPreferences: {
       preload: join(__dirname, '../preload/index.js'),
-      sandbox: false
+      sandbox: false,
+      // A janela escondida na bandeja é quem roda as conversas pedidas pelo celular:
+      // sem isso o Chromium desacelera os timers dela e as respostas travam.
+      backgroundThrottling: false
     }
   })
 
@@ -398,6 +426,15 @@ function createWindow(): void {
     if (quitting) return
     event.preventDefault()
     mainWindow?.hide()
+    if (!warnedBackground && Notification.isSupported()) {
+      warnedBackground = true
+      const note = new Notification({
+        title: 'OsvaCode continua aberto',
+        body: 'Ele segue rodando no ícone perto do relógio e recebendo pedidos do celular. Para fechar de vez, use "Sair" nesse ícone.'
+      })
+      note.on('click', () => showMainWindow())
+      note.show()
+    }
   })
 
   mainWindow.on('closed', () => {
@@ -1245,6 +1282,10 @@ function registerIpc(): void {
   )
 
   // Acesso a outro OsvaCode desktop
+  // Segundo plano: iniciar com o sistema, escondido na bandeja
+  ipcMain.handle('app:background-state', () => backgroundState())
+  ipcMain.handle('app:set-open-at-login', (_event, on: boolean) => setOpenAtLogin(on === true))
+
   ipcMain.handle('remote-client:state', () => remoteClient.state())
   ipcMain.handle('remote-client:pair', (_event, link: string) => remoteClient.pair(String(link ?? '')))
   ipcMain.handle('remote-client:set-relay', (_event, url: string) => remoteClient.setRelayUrl(String(url ?? '')))
@@ -1419,7 +1460,8 @@ app.whenReady().then(async () => {
   }
   registerPowerHandlers()
   installTray()
-  createWindow()
+  // Aberto pelo login do sistema: a janela carrega (as conversas e o celular dependem dela), mas fica escondida.
+  createWindow(!startedHidden())
   initUpdater((status) => mainWindow?.webContents.send('update:status', status))
   if (handlesDeepLinks) {
     app.setAsDefaultProtocolClient(DEEP_LINK_SCHEME)
