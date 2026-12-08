@@ -1351,6 +1351,11 @@ function drive(
 
 // ---------- Claude: stream-json ----------
 
+/** O que o modelo responde quando acha que o turno é só um aviso automático, sem pedido do usuário. */
+const NO_RESPONSE_REPLY = 'no response requested.'
+const RETRY_NOTE =
+  'A mensagem anterior era minha (do usuário), não só um aviso automático. Responda a ela:\n\n'
+
 async function runClaude(command: string[], options: CliRunOptions, cards: ToolCards): Promise<void> {
   const { emit, resume } = options
   const temp = mkdtempSync(join(tmpdir(), 'osvacode-'))
@@ -1402,6 +1407,14 @@ async function runClaude(command: string[], options: CliRunOptions, cards: ToolC
       let streamed = false
       let answered = false
       let needsBreak = false
+      // Ao retomar a sessão, o CLI pode pôr antes da mensagem um aviso automático (tarefa em
+      // segundo plano que parou etc.) dizendo que não há entrada do usuário; o modelo então
+      // responde só "No response requested.". O começo da resposta fica guardado até dar para
+      // saber se é isso; se for (ou se vier vazia, sem ferramentas), a mensagem é reenviada uma vez.
+      let holding = !options.compact
+      let held = ''
+      let usedTools = false
+      let retried = false
       let lastUsage: Json = {}
       let boundary: { trigger: 'manual' | 'auto'; pre: number | null; post: number | null } | null = null
       const flushCompact = (summary: string): void => {
@@ -1416,12 +1429,28 @@ async function runClaude(command: string[], options: CliRunOptions, cards: ToolC
         })
         boundary = null
       }
-      const writeText = (text: string): void => {
-        if (!text) return
+      const emitText = (text: string): void => {
         answered = true
         emit({ type: 'token', text: needsBreak ? `\n\n${text}` : text })
         needsBreak = false
       }
+      const releaseHeld = (): void => {
+        holding = false
+        const text = held
+        held = ''
+        if (text) emitText(text)
+      }
+      const writeText = (text: string): void => {
+        if (!text) return
+        if (holding) {
+          held += text
+          if (NO_RESPONSE_REPLY.startsWith(held.trimStart().toLowerCase())) return
+          releaseHeld()
+          return
+        }
+        emitText(text)
+      }
+      const prompt = buildPrompt(options.history, resume?.seen ?? 0)
 
       readLines(child, (message) => {
         if (options.signal.aborted) return
@@ -1473,6 +1502,8 @@ async function runClaude(command: string[], options: CliRunOptions, cards: ToolC
                 writeText(local ? commandText(str(block.text)) : str(block.text))
               }
               if (block.type === 'tool_use') {
+                usedTools = true
+                releaseHeld()
                 const name = str(block.name)
                 if (name === 'ToolSearch') continue
                 const input = obj(block.input)
@@ -1540,10 +1571,29 @@ async function runClaude(command: string[], options: CliRunOptions, cards: ToolC
             }
             const sessionId = str(message.session_id)
             flushCompact('')
+            const last = options.history[options.history.length - 1]?.content ?? ''
+            const silent = held.trim().replace(/\.$/, '').toLowerCase() === NO_RESPONSE_REPLY.replace(/\.$/, '')
+            if (
+              !retried &&
+              !usedTools &&
+              !options.compact &&
+              !isCliCommand(last) &&
+              (silent || (!answered && !held && !str(message.result).trim()))
+            ) {
+              // Mesma sessão, mesmo processo: o segundo turno já não tem o aviso na frente.
+              retried = true
+              held = ''
+              holding = false
+              writeLine(child, {
+                type: 'user',
+                message: { role: 'user', content: [{ type: 'text', text: `${RETRY_NOTE}${prompt.text || 'Veja o anexo.'}` }] }
+              })
+              break
+            }
+            releaseHeld()
             // Rede de segurança: nunca terminar em silêncio se o CLI respondeu algo.
             if (!answered && !options.compact) writeText(commandText(str(message.result)) || 'O Claude terminou sem escrever uma resposta.')
             // Um comando não leva o contexto pendente; a sessão só avança se não havia nenhum.
-            const last = options.history[options.history.length - 1]?.content ?? ''
             const pendingContext = (resume?.seen ?? 0) < options.history.length - 1
             if (sessionId && !(isCliCommand(last) && pendingContext)) emit({ type: 'cli-session', agent: 'claude', sessionId })
             const totals = obj(message.usage)
@@ -1576,7 +1626,6 @@ async function runClaude(command: string[], options: CliRunOptions, cards: ToolC
         if (resume && /no conversation found/i.test(stderr())) finish(new StaleSession(stderr()))
       })
 
-      const prompt = buildPrompt(options.history, resume?.seen ?? 0)
       writeLine(child, {
         type: 'user',
         message: {

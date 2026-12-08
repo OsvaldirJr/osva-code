@@ -1,7 +1,7 @@
 <!-- gerado automaticamente pelo OsvaCode a cada mensagem — não edite -->
 # Estrutura do projeto
 
-Atualizado em: 2026-12-08T18:47:41.287Z
+Atualizado em: 2026-12-08T18:58:28.092Z
 
 ```
 docs/

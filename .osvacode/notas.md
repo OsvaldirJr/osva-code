@@ -39,6 +39,10 @@
 ## Composer
 - Selo da branch git embaixo do chat (`components/GitBranchBadge.tsx`, IPC `workspace:git-branch` → `currentGitBranch`); relê ao trocar pasta, ao fim de cada resposta e no foco da janela.
 
+## Claude CLI (runClaude em src/main/cliAgents.ts)
+- Cada mensagem abre um `claude -p --resume` novo e o processo é morto no fim; tarefas em segundo plano do Claude morrem junto. Na mensagem seguinte o CLI põe antes um `<task-notification>` ("não é mensagem do usuário") e o modelo pode responder só "No response requested." (resposta "vazia").
+- Correção: o começo da resposta fica guardado; se for só essa frase (ou vazia) e sem ferramentas, a mensagem é reenviada uma vez no mesmo processo (stream-json aceita vários turnos; testado). Histórico das sessões fica no perfil do CLI em `projects/<pasta>/<sessão>.jsonl`, útil para diagnosticar.
+
 ## Desempenho do chat
 - O texto do campo do chat é estado do `App` (componente enorme): cada tecla redesenha o App. Por isso `MessageView`, `ToolCallCard`, `ToolActivityGroup` e `AgentCard` são `memo`; os callbacks passados a eles precisam continuar estáveis (`useCallback`).
 
