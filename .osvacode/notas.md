@@ -32,5 +32,10 @@
 ## Desempenho do chat
 - O texto do campo do chat é estado do `App` (componente enorme): cada tecla redesenha o App. Por isso `MessageView`, `ToolCallCard`, `ToolActivityGroup` e `AgentCard` são `memo`; os callbacks passados a eles precisam continuar estáveis (`useCallback`).
 
+## Ações das mensagens do usuário
+- Embaixo do balão (`UserMessage` em `MessageView.tsx`): fork (`forkFrom`), reexecutar (`rerunFrom`), editar (`editAndResend`) e copiar. Reexecutar/editar usam `retryConversation(id, { messageId, content? })` em `App.tsx`.
+- `MessageView` também é usado pelo `SplitPane.tsx`; lá só aparece o copiar (as ações são props opcionais).
+- Ao voltar a um ponto anterior, editar ou fazer fork, `cliSessions` é limpo para o CLI recomeçar com o histórico que ficou.
+
 ## Comandos
 - `npm run typecheck` (tsc nos dois tsconfig), `npm run build` (electron-vite build).
