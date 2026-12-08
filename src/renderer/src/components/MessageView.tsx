@@ -1,7 +1,7 @@
 import { Children, isValidElement, useEffect, useRef, useState, type ReactNode } from 'react'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
-import { AppWindow, Check, ChevronRight, Copy, FileCode2, Lightbulb } from 'lucide-react'
+import { AppWindow, Check, ChevronRight, Copy, FileCode2, Lightbulb, Pencil, RotateCcw, Split } from 'lucide-react'
 import type { UiMessage } from '../App'
 import { artifactFromMessage, type ArtifactDraft } from '../artifacts'
 
@@ -27,57 +27,43 @@ function useCopyFeedback(): [boolean, (text: string) => void] {
   return [copied, copy]
 }
 
+const IMAGE_MARKER = /^\[Imagem anexada:.*\]$/gm
+
+/** Separa o que o usuário escreveu dos marcadores de imagem e do conteúdo anexado. */
+function splitUserContent(content: string): { spoken: string; markers: string[]; attached: string } {
+  const attachmentAt = content.search(/(?:^|\n)--- (Arquivo anexado|Pasta anexada|Artefato ativo)/)
+  const head = attachmentAt >= 0 ? content.slice(0, attachmentAt) : content
+  return {
+    spoken: head.replace(IMAGE_MARKER, '').trim(),
+    markers: head.match(IMAGE_MARKER) ?? [],
+    attached: attachmentAt >= 0 ? content.slice(attachmentAt).trim() : ''
+  }
+}
+
+interface UserActions {
+  /** A conversa está gerando: reexecutar e editar ficam bloqueados. */
+  busy?: boolean
+  onFork?: (messageId: string) => void
+  onRerun?: (messageId: string) => void
+  onEdit?: (messageId: string, content: string) => void
+}
+
 export function MessageView({
   message,
   collapseCode,
   onSimplify,
-  onOpenArtifact
+  onOpenArtifact,
+  ...userActions
 }: {
   message: ChatBubble
   /** No DevMode o código da resposta fica recolhido, como uma alteração. */
   collapseCode?: boolean
   onSimplify: (messageId: string, content: string) => void
   onOpenArtifact: (artifact: ArtifactDraft) => void
-}): JSX.Element {
-  const [userCopied, copyUser] = useCopyFeedback()
+} & UserActions): JSX.Element {
   const [assistantCopied, copyAssistant] = useCopyFeedback()
 
-  if (message.kind === 'user') {
-    const attachmentAt = message.content.search(/(?:^|\n)--- (Arquivo anexado|Pasta anexada|Artefato ativo)/)
-    const spoken = (attachmentAt >= 0 ? message.content.slice(0, attachmentAt) : message.content)
-      .replace(/^\[Imagem anexada:.*\]$/gm, '')
-      .trim()
-    const attached = attachmentAt >= 0 ? message.content.slice(attachmentAt).trim() : ''
-    return (
-      <div className="row user">
-        <button
-          type="button"
-          className={`copy-user-btn ${userCopied ? 'copied' : ''}`}
-          title={userCopied ? 'Copiado' : 'Copiar texto'}
-          aria-label={userCopied ? 'Copiado' : 'Copiar texto'}
-          onClick={() => copyUser(message.content)}
-        >
-          {userCopied ? <Check size={13} /> : <Copy size={13} />}
-        </button>
-        <div className="bubble user-bubble">
-          {message.images && message.images.length > 0 && (
-            <div className="user-images">
-              {message.images.map((image, index) => (
-                <img key={index} src={image.dataUrl} alt="" />
-              ))}
-            </div>
-          )}
-          {spoken}
-          {attached && (
-            <details className="user-attachment">
-              <summary>Conteúdo anexado</summary>
-              <pre>{attached}</pre>
-            </details>
-          )}
-        </div>
-      </div>
-    )
-  }
+  if (message.kind === 'user') return <UserMessage message={message} {...userActions} />
 
   const showSimplified = message.simplified !== undefined
   const artifact = artifactFromMessage(message.id, message.content)
@@ -132,6 +118,130 @@ export function MessageView({
           </div>
         )}
       </div>
+    </div>
+  )
+}
+
+function UserMessage({
+  message,
+  busy,
+  onFork,
+  onRerun,
+  onEdit
+}: { message: Extract<ChatBubble, { kind: 'user' }> } & UserActions): JSX.Element {
+  const [copied, copy] = useCopyFeedback()
+  const [draft, setDraft] = useState<string | null>(null)
+  const { spoken, markers, attached } = splitUserContent(message.content)
+  const editing = draft !== null
+
+  const saveEdit = (): void => {
+    if (draft === null || !onEdit) return
+    const text = draft.trim()
+    if (!text && markers.length === 0 && !attached) return
+    setDraft(null)
+    const head = [text, ...markers].filter(Boolean).join('\n')
+    onEdit(message.id, attached ? `${head}\n\n${attached}` : head)
+  }
+
+  return (
+    <div className={`row user ${editing ? 'editing' : ''}`}>
+      <div className={`bubble user-bubble ${editing ? 'is-editing' : ''}`}>
+        {message.images && message.images.length > 0 && (
+          <div className="user-images">
+            {message.images.map((image, index) => (
+              <img key={index} src={image.dataUrl} alt="" />
+            ))}
+          </div>
+        )}
+        {editing ? (
+          <div className="user-edit">
+            <textarea
+              className="user-edit-input"
+              value={draft}
+              autoFocus
+              rows={Math.min(12, Math.max(2, draft.split('\n').length))}
+              onChange={(e) => setDraft(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Escape') setDraft(null)
+                if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+                  e.preventDefault()
+                  saveEdit()
+                }
+              }}
+            />
+            <div className="user-edit-actions">
+              <button type="button" className="msg-action-btn" onClick={() => setDraft(null)}>
+                Cancelar
+              </button>
+              <button
+                type="button"
+                className="msg-action-btn accent"
+                disabled={busy}
+                onClick={saveEdit}
+                title="Descarta o que veio depois desta mensagem e envia o texto novo"
+              >
+                Enviar
+              </button>
+            </div>
+          </div>
+        ) : (
+          spoken
+        )}
+        {attached && (
+          <details className="user-attachment">
+            <summary>Conteúdo anexado</summary>
+            <pre>{attached}</pre>
+          </details>
+        )}
+      </div>
+      {!editing && (
+        <div className="user-actions">
+          {onFork && (
+            <button
+              type="button"
+              className="user-action-btn"
+              title="Fork: abre uma conversa nova a partir deste ponto"
+              aria-label="Fazer fork a partir deste ponto"
+              onClick={() => onFork(message.id)}
+            >
+              <Split size={14} />
+            </button>
+          )}
+          {onRerun && (
+            <button
+              type="button"
+              className="user-action-btn"
+              title="Reexecutar: descarta o que veio depois e envia esta mensagem de novo"
+              aria-label="Reexecutar a partir desta mensagem"
+              disabled={busy}
+              onClick={() => onRerun(message.id)}
+            >
+              <RotateCcw size={14} />
+            </button>
+          )}
+          {onEdit && (
+            <button
+              type="button"
+              className="user-action-btn"
+              title="Editar mensagem"
+              aria-label="Editar mensagem"
+              disabled={busy}
+              onClick={() => setDraft(spoken)}
+            >
+              <Pencil size={14} />
+            </button>
+          )}
+          <button
+            type="button"
+            className={`user-action-btn ${copied ? 'copied' : ''}`}
+            title={copied ? 'Copiado' : 'Copiar texto'}
+            aria-label={copied ? 'Copiado' : 'Copiar texto'}
+            onClick={() => copy(spoken || message.content)}
+          >
+            {copied ? <Check size={14} /> : <Copy size={14} />}
+          </button>
+        </div>
+      )}
     </div>
   )
 }

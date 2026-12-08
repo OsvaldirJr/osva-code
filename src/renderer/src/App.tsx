@@ -2540,17 +2540,36 @@ export default function App(): JSX.Element {
     }
   }, [])
 
-  /** Reenvia a conversa a partir da última mensagem do usuário, descartando erros. */
+  /**
+   * Reenvia a conversa a partir de uma mensagem do usuário (por padrão, a última),
+   * descartando o que veio depois. Com `content`, a mensagem é trocada pelo texto editado.
+   */
   const retryConversation = useCallback(
-    (conversationId: string) => {
+    (conversationId: string, from?: { messageId: string; content?: string }) => {
       const conversation = conversationsRef.current.find((c) => c.id === conversationId)
       if (!conversation || runningRef.current[conversationId]) return
       if (conversationKind(conversation) === 'dev' && !conversation.folder) return
       const lastUserIdx = conversation.messages.map((m) => m.kind).lastIndexOf('user')
-      if (lastUserIdx < 0) return
+      const userIdx = from
+        ? conversation.messages.findIndex((m) => m.id === from.messageId && m.kind === 'user')
+        : lastUserIdx
+      if (userIdx < 0) return
       clearAutoResume(conversationId)
+      if (conversationId === activeIdRef.current) stickToBottomRef.current = true
 
-      const updated: Conversation = { ...conversation, messages: conversation.messages.slice(0, lastUserIdx + 1) }
+      const target = conversation.messages[userIdx]
+      const edited = from?.content !== undefined && target.kind === 'user' && from.content !== target.content
+      const kept = conversation.messages.slice(0, userIdx + 1)
+      if (edited && target.kind === 'user') kept[userIdx] = { ...target, content: from.content ?? target.content }
+      // Voltar a um ponto anterior ou mudar o texto: a sessão do CLI já conhece outra
+      // história, então recomeça uma nova com o histórico que ficou.
+      const rewound = edited || userIdx !== lastUserIdx
+      const updated: Conversation = {
+        ...conversation,
+        messages: kept,
+        updatedAt: Date.now(),
+        ...(rewound ? { cliSessions: undefined } : {})
+      }
       const nextConversations = conversationsRef.current.map((c) => (c.id === conversationId ? updated : c))
       conversationsRef.current = nextConversations
       setConversations(nextConversations)
@@ -2591,6 +2610,50 @@ export default function App(): JSX.Element {
   const retry = useCallback(() => {
     if (activeIdRef.current) retryConversation(activeIdRef.current)
   }, [retryConversation])
+
+  const rerunFrom = useCallback(
+    (messageId: string) => {
+      if (activeIdRef.current) retryConversation(activeIdRef.current, { messageId })
+    },
+    [retryConversation]
+  )
+
+  const editAndResend = useCallback(
+    (messageId: string, content: string) => {
+      if (activeIdRef.current) retryConversation(activeIdRef.current, { messageId, content })
+    },
+    [retryConversation]
+  )
+
+  /** Copia a conversa até a resposta desta mensagem numa conversa nova, aberta numa aba. */
+  const forkFrom = useCallback((messageId: string) => {
+    const conversation = conversationsRef.current.find((c) => c.id === activeIdRef.current)
+    if (!conversation) return
+    const userIdx = conversation.messages.findIndex((m) => m.id === messageId)
+    if (userIdx < 0) return
+    const nextUserIdx = conversation.messages.findIndex((m, i) => i > userIdx && m.kind === 'user')
+    const end = nextUserIdx < 0 ? conversation.messages.length : nextUserIdx
+    const id = crypto.randomUUID()
+    const forked: Conversation = {
+      ...conversation,
+      id,
+      title: `${conversation.title} (fork)`,
+      autoTitle: false,
+      messages: settleIncompleteMessages(
+        conversation.messages.slice(0, end).map((m) => ({ ...m, id: crypto.randomUUID() })),
+        'Execução interrompida antes do fork.'
+      ),
+      updatedAt: Date.now(),
+      // a sessão do CLI pertence à conversa original; o fork começa uma nova com este histórico
+      cliSessions: undefined,
+      owuiId: undefined
+    }
+    const nextConversations = [forked, ...conversationsRef.current]
+    conversationsRef.current = nextConversations
+    setConversations(nextConversations)
+    setActiveId(id)
+    setOpenTabIds((prev) => (prev.includes(id) ? prev : [...prev, id]))
+  }, [])
 
   /** Resume o contexto da conversa: o Claude usa o /compact dele; os outros escrevem um resumo. */
   const compactConversation = useCallback(
@@ -3979,6 +4042,10 @@ export default function App(): JSX.Element {
                             collapseCode={activeKind === 'dev'}
                             onSimplify={simplify}
                             onOpenArtifact={openArtifact}
+                            busy={busy}
+                            onFork={forkFrom}
+                            onRerun={rerunFrom}
+                            onEdit={editAndResend}
                           />
                           {item.kind === 'assistant' &&
                             item.plan &&

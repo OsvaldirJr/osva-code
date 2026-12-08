@@ -1880,9 +1880,9 @@ button.add:disabled {
 }
 
 .row.user {
-  justify-content: flex-end;
-  align-items: center;
-  gap: 6px;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 4px;
 }
 
 .row.user:not(:first-child) {
@@ -1936,8 +1936,21 @@ button.add:disabled {
   line-height: 1.58;
 }
 
-.copy-user-btn {
-  flex-shrink: 0;
+.user-actions {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  opacity: 0;
+  transition: opacity 0.15s ease;
+}
+
+.row.user:hover .user-actions,
+.user-actions:focus-within,
+.user-actions:has(.copied) {
+  opacity: 1;
+}
+
+.user-action-btn {
   width: 28px;
   height: 28px;
   border-radius: 8px;
@@ -1947,24 +1960,51 @@ button.add:disabled {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  opacity: 0;
-  transition: opacity 0.15s ease, background 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+  cursor: pointer;
+  transition: background 0.15s ease, color 0.15s ease, border-color 0.15s ease;
 }
 
-.row.user:hover .copy-user-btn,
-.copy-user-btn:focus-visible,
-.copy-user-btn.copied {
-  opacity: 1;
-}
-
-.copy-user-btn:hover {
+.user-action-btn:hover:not(:disabled) {
   background: var(--bg-hover);
   border-color: var(--border);
   color: var(--text);
 }
 
-.copy-user-btn.copied {
+.user-action-btn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.user-action-btn.copied {
   color: var(--ok);
+}
+
+.user-bubble.is-editing {
+  width: min(82%, 620px);
+}
+
+.user-edit {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.user-edit-input {
+  width: 100%;
+  resize: vertical;
+  border: none;
+  outline: none;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  line-height: inherit;
+  padding: 0;
+}
+
+.user-edit-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 6px;
 }
 
 .user-images {
@@ -3011,6 +3051,11 @@ button.add:disabled {
 
 .msg-action-btn.copied {
   color: var(--ok);
+}
+
+.msg-action-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
 }
 
 /* ---------- composer ---------- */
