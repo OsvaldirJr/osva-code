@@ -1,4 +1,4 @@
-import { Children, isValidElement, memo, useEffect, useRef, useState, type ReactNode } from 'react'
+import { Children, createContext, isValidElement, memo, useContext, useEffect, useRef, useState, type ReactNode } from 'react'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import { AppWindow, Check, ChevronRight, Copy, FileCode2, Lightbulb, Pencil, RotateCcw, Split } from 'lucide-react'
@@ -77,7 +77,7 @@ function MessageViewBase({
   return (
     <div className="row assistant">
       <div className="bubble assistant-bubble">
-        <MarkdownText text={message.content} collapseCode={collapseCode} />
+        <MarkdownText text={message.content} collapseCode={collapseCode} writing={message.streaming} />
         {message.streaming && <span className="cursor" aria-hidden="true" />}
 
         {showSimplified && (
@@ -85,7 +85,7 @@ function MessageViewBase({
             <div className="simplified-title">
               <Lightbulb size={14} /> Em palavras simples
             </div>
-            <MarkdownText text={message.simplified ?? ''} collapseCode={collapseCode} />
+            <MarkdownText text={message.simplified ?? ''} collapseCode={collapseCode} writing={message.simplifying} />
             {message.simplifying && <span className="cursor" aria-hidden="true" />}
           </div>
         )}
@@ -252,8 +252,23 @@ function UserMessage({
   )
 }
 
-function MarkdownText({ text, collapseCode }: { text: string; collapseCode?: boolean }): JSX.Element {
+/**
+ * O texto ainda está sendo escrito: os blocos de código ficam sem copiar até
+ * terminar. Vai por contexto porque quem desenha os blocos é o ReactMarkdown.
+ */
+const WritingContext = createContext(false)
+
+function MarkdownText({
+  text,
+  collapseCode,
+  writing = false
+}: {
+  text: string
+  collapseCode?: boolean
+  writing?: boolean
+}): JSX.Element {
   return (
+    <WritingContext.Provider value={writing}>
     <div className="markdown">
       <ReactMarkdown
         remarkPlugins={[remarkGfm]}
@@ -274,11 +289,13 @@ function MarkdownText({ text, collapseCode }: { text: string; collapseCode?: boo
         {text}
       </ReactMarkdown>
     </div>
+    </WritingContext.Provider>
   )
 }
 
 function CodeBlock({ children }: { children?: ReactNode }): JSX.Element {
   const [copied, copy] = useCopyFeedback()
+  const writing = useContext(WritingContext)
   const fence = fenceFromPre(children)
   if (!fence) return <pre>{children}</pre>
   return (
@@ -289,7 +306,8 @@ function CodeBlock({ children }: { children?: ReactNode }): JSX.Element {
           type="button"
           className={`code-copy-btn ${copied ? 'copied' : ''}`}
           onClick={() => copy(fence.code)}
-          title="Copiar código"
+          disabled={writing}
+          title={writing ? 'Aguarde terminar de escrever para copiar' : 'Copiar código'}
         >
           {copied ? <Check size={13} /> : <Copy size={13} />}
           {copied ? 'Copiado' : 'Copiar'}
@@ -312,6 +330,7 @@ function CollapsedCode({ children }: { children?: ReactNode }): JSX.Element {
 function InlineChange({ language, code }: { language: string; code: string }): JSX.Element {
   const [open, setOpen] = useState(false)
   const [copied, copy] = useCopyFeedback()
+  const writing = useContext(WritingContext)
   const cleanCode = code.replace(/\n$/, '')
   const lines = cleanCode.split('\n').length
   return (
@@ -336,7 +355,8 @@ function InlineChange({ language, code }: { language: string; code: string }): J
             e.stopPropagation()
             copy(cleanCode)
           }}
-          title="Copiar código"
+          disabled={writing}
+          title={writing ? 'Aguarde terminar de escrever para copiar' : 'Copiar código'}
         >
           {copied ? <Check size={13} /> : <Copy size={13} />}
           {copied ? 'Copiado' : 'Copiar'}

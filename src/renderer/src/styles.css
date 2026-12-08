@@ -2310,13 +2310,18 @@ button.add:disabled {
   font-weight: 500;
 }
 
-.code-copy-btn:hover {
+.code-copy-btn:hover:not(:disabled) {
   background: rgba(var(--overlay-rgb), 0.07);
   color: var(--text);
 }
 
 .code-copy-btn.copied {
   color: var(--ok);
+}
+
+.code-copy-btn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
 }
 
 .code-block pre {
