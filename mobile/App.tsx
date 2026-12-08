@@ -15,6 +15,7 @@ import { StatusHeader } from './src/components/StatusHeader'
 import { TabBar, type TabKey } from './src/components/TabBar'
 import { Toasts } from './src/components/Toasts'
 import { ConversationScreen } from './src/screens/ConversationScreen'
+import { NewConversationScreen } from './src/screens/NewConversationScreen'
 import { PairingScreen } from './src/screens/PairingScreen'
 import { SessionsScreen } from './src/screens/SessionsScreen'
 import { SettingsScreen } from './src/screens/SettingsScreen'
@@ -24,7 +25,10 @@ import { colors } from './src/theme'
 
 const store = new RemoteStore()
 
-type Route = { name: 'conversation'; session: RemoteSessionSummary } | { name: 'terminal'; sessionId: string }
+type Route =
+  | { name: 'conversation'; session: RemoteSessionSummary; firstMessage?: string }
+  | { name: 'new' }
+  | { name: 'terminal'; sessionId: string }
 
 /** Liga a conexão ao ciclo de vida do app e aos links osvacode://pair. */
 function useAppLifecycle() {
@@ -59,6 +63,10 @@ function MainTabs() {
   const [route, setRoute] = useState<Route | null>(null)
   const back = useCallback(() => setRoute(null), [])
   const openTerminal = useCallback((sessionId: string) => setRoute({ name: 'terminal', sessionId }), [])
+  const openStarted = useCallback(
+    (session: RemoteSessionSummary, firstMessage: string) => setRoute({ name: 'conversation', session, firstMessage }),
+    []
+  )
 
   useEffect(() => {
     if (!route) return
@@ -73,7 +81,9 @@ function MainTabs() {
     return (
       <View style={[styles.flex, { paddingTop: insets.top }]}>
         {route.name === 'conversation' ? (
-          <ConversationScreen key={route.session.id} session={route.session} onBack={back} />
+          <ConversationScreen key={route.session.id} session={route.session} firstMessage={route.firstMessage} onBack={back} />
+        ) : route.name === 'new' ? (
+          <NewConversationScreen onBack={back} onStarted={openStarted} />
         ) : (
           <TerminalScreen key={route.sessionId} sessionId={route.sessionId} onBack={back} />
         )}
@@ -85,7 +95,12 @@ function MainTabs() {
     <View style={[styles.flex, { paddingTop: insets.top }]}>
       <StatusHeader />
       <View style={styles.flex}>
-        {tab === 'sessions' ? <SessionsScreen onOpen={(session) => setRoute({ name: 'conversation', session })} /> : null}
+        {tab === 'sessions' ? (
+          <SessionsScreen
+            onOpen={(session) => setRoute({ name: 'conversation', session })}
+            onNew={() => setRoute({ name: 'new' })}
+          />
+        ) : null}
         {tab === 'terminals' ? <TerminalsScreen onOpen={openTerminal} /> : null}
         {tab === 'settings' ? <SettingsScreen /> : null}
       </View>

@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { ActivityIndicator, FlatList, Pressable, StyleSheet, Text, View } from 'react-native'
 import type { RemoteSessionSummary } from '../../../src/shared/remote'
+import { Button } from '../components/Button'
 import { useRemote } from '../connection/RemoteContext'
 import { basename, relativeTime } from '../format'
 import { colors } from '../theme'
@@ -44,7 +45,14 @@ function SessionRow({ session, now, active, onPress }: { session: RemoteSessionS
   )
 }
 
-export function SessionsScreen({ onOpen }: { onOpen: (session: RemoteSessionSummary) => void }) {
+export function SessionsScreen({
+  onOpen,
+  onNew
+}: {
+  onOpen: (session: RemoteSessionSummary) => void
+  /** Conversa nova: o rascunho abre na hora, mesmo sem conexão. */
+  onNew: () => void
+}) {
   const { sessions, connection, status } = useRemote()
   const now = useNow(30_000)
   const sorted = [...sessions].sort((a, b) => b.updatedAt - a.updatedAt)
@@ -55,6 +63,11 @@ export function SessionsScreen({ onOpen }: { onOpen: (session: RemoteSessionSumm
       data={sorted}
       keyExtractor={(item) => item.id}
       contentContainerStyle={sorted.length === 0 ? styles.emptyWrap : styles.content}
+      ListHeaderComponent={
+        <View style={styles.header}>
+          <Button label="+ Nova conversa" onPress={onNew} small />
+        </View>
+      }
       ItemSeparatorComponent={() => <View style={styles.sep} />}
       renderItem={({ item }) => (
         <SessionRow session={item} now={now} active={item.id === status?.activeConversationId} onPress={() => onOpen(item)} />
@@ -74,6 +87,7 @@ export function SessionsScreen({ onOpen }: { onOpen: (session: RemoteSessionSumm
 
 const styles = StyleSheet.create({
   list: { flex: 1, backgroundColor: colors.bg },
+  header: { flexDirection: 'row', justifyContent: 'flex-end', paddingHorizontal: 16, paddingVertical: 8 },
   content: { paddingVertical: 4 },
   row: { paddingHorizontal: 16, paddingVertical: 12, gap: 6 },
   pressed: { backgroundColor: colors.panel },

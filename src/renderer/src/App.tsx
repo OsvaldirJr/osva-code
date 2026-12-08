@@ -2705,12 +2705,48 @@ export default function App(): JSX.Element {
   const stop = useCallback(() => stopConversation(activeIdRef.current), [stopConversation])
 
   // Acesso remoto: espelha as conversas no celular conectado e atende os pedidos dele.
+  /**
+   * Conversa nova pedida pelo celular: nasce numa aba (sem trocar a da tela), com o mesmo agente da
+   * conversa mais recente daquela pasta, e a primeira mensagem já sai junto.
+   */
+  const startRemoteConversation = useCallback(
+    (folder: string, text: string): string | null => {
+      const base = [...conversationsRef.current]
+        .filter((c) => c.folder === folder && !c.cliTarget)
+        .sort((a, b) => b.updatedAt - a.updatedAt)[0]
+      const id = crypto.randomUUID()
+      const created: Conversation = {
+        id,
+        title: NEW_CONVERSATION_TITLE,
+        autoTitle: true,
+        messages: [],
+        updatedAt: Date.now(),
+        kind: 'dev',
+        folder,
+        ...(base?.cliAgent ? { cliAgent: base.cliAgent } : {}),
+        ...(base?.cliModel ? { cliModel: base.cliModel } : {}),
+        ...(base?.cliEffort ? { cliEffort: base.cliEffort } : {}),
+        ...(base && base.cliProfileId !== undefined ? { cliProfileId: base.cliProfileId } : {}),
+        ...(base?.modelChoice ? { modelChoice: base.modelChoice } : {}),
+        ...(base?.permissionMode ? { permissionMode: base.permissionMode } : {})
+      }
+      const nextConversations = [created, ...conversationsRef.current]
+      conversationsRef.current = nextConversations
+      setConversations(nextConversations)
+      setOpenTabIds((prev) => (prev.includes(id) ? prev : [...prev, id]))
+      const sent = sendToConversation(id, { text, titleSource: text, mode: modeForRef.current(id) })
+      return sent ? id : null
+    },
+    [sendToConversation]
+  )
+
   useRemoteMirror({
     conversations,
     running,
     activeId,
     settings,
     sendToConversation,
+    startConversation: startRemoteConversation,
     stopConversation,
     modeFor: (conversationId) => modeForRef.current(conversationId)
   })

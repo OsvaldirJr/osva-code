@@ -155,6 +155,13 @@ export type RemoteClientMessage =
   /** Passa a receber as mensagens desta conversa (null = nenhuma). */
   | { type: 'subscribe'; conversationId: string | null }
   | { type: 'prompt'; conversationId: string; text: string }
+  /**
+   * Cria uma conversa no computador já com a primeira mensagem, num pedido só (o rascunho nasce no
+   * celular). `folder` null = a pasta da conversa aberta no computador. `ref` é gerado pelo celular:
+   * reenviar o mesmo ref depois de cair a conexão não cria outra conversa. Resposta: 'started' ou
+   * 'error' com o mesmo ref.
+   */
+  | { type: 'start'; ref: string; text: string; folder: string | null }
   | { type: 'abort'; conversationId: string }
   | { type: 'permission'; permissionId: string; decision: RemotePermissionDecision }
   /** Abre um shell novo no computador. `ref` volta no 'term-opened' para o app casar a resposta. */
@@ -181,6 +188,8 @@ export type RemoteHostMessage =
   | { type: 'sessions'; items: RemoteSessionSummary[] }
   /** Estado inteiro da conversa assinada; chega de novo a cada mudança (com streaming, ~4 por segundo). */
   | { type: 'conversation'; conversation: RemoteConversation }
+  /** A conversa pedida com 'start' foi criada e a mensagem já foi enviada. */
+  | { type: 'started'; ref: string; conversationId: string }
   | { type: 'terminals'; items: RemoteTerminalInfo[] }
   | { type: 'term-opened'; ref: string; session: RemoteTerminalInfo }
   /** Saída acumulada do terminal, enviada ao abrir/anexar antes dos 'term-data'. */
@@ -355,4 +364,6 @@ export type RemoteRendererCommand =
   | { type: 'watch'; conversationIds: string[] }
   /** A janela responde com remotePromptRejected quando não consegue mandar. */
   | { type: 'prompt'; conversationId: string; text: string; deviceName: string }
+  /** Cria a conversa na pasta e manda o texto; a janela responde com remoteStartResult. */
+  | { type: 'start'; ref: string; text: string; folder: string; deviceName: string }
   | { type: 'abort'; conversationId: string }

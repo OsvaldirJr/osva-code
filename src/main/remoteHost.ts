@@ -139,6 +139,8 @@ export class RemoteHost {
   private offer: PendingOffer | null = null
   private snapshot: RemoteSnapshot = { activeConversationId: null, cwd: null, sessions: [], conversations: [] }
   private readonly terminalOwners = new Map<string, { deviceId: string; name: string }>()
+  /** Conversas pedidas com 'start', por ref: o celular reenvia ao reconectar e não pode duplicar. */
+  private readonly starts = new Map<string, { deviceId: string; conversationId: string | null; at: number }>()
   private readonly tunnel = createTunnel()
   private tunnelBusy = false
   private error: string | null = null
@@ -427,6 +429,21 @@ export class RemoteHost {
   promptRejected(conversationId: string, message: string): void {
     for (const client of this.clients) {
       if (client.channel && client.subscribed === conversationId) this.send(client, { type: 'error', message })
+    }
+  }
+
+  /** A janela criou (ou não) a conversa pedida com 'start': avisa o aparelho que pediu. */
+  startResult(ref: string, result: { conversationId: string } | { error: string }): void {
+    const entry = this.starts.get(ref)
+    if (!entry) return
+    if ('error' in result) this.starts.delete(ref)
+    else entry.conversationId = result.conversationId
+    const message: RemoteHostMessage =
+      'error' in result
+        ? { type: 'error', message: result.error, ref }
+        : { type: 'started', ref, conversationId: result.conversationId }
+    for (const client of this.clients) {
+      if (client.channel && client.deviceId === entry.deviceId) this.send(client, message)
     }
   }
 
@@ -802,6 +819,39 @@ export class RemoteHost {
     return this.devices.find((item) => item.id === client.deviceId)?.name ?? 'Celular'
   }
 
+  /** Conversa nova vinda do celular, já com a primeira mensagem. */
+  private startConversation(client: Client, message: Extract<RemoteClientMessage, { type: 'start' }>): void {
+    const ref = text(message.ref, 100)
+    const body = text(message.text)
+    if (!ref || !body?.trim() || !client.deviceId) return
+    const fail = (error: string): void => this.send(client, { type: 'error', message: error, ref })
+
+    const known = this.starts.get(ref)
+    if (known) {
+      // reenvio depois de cair a conexão: responde de novo se já criou; se ainda está criando, espera
+      if (known.conversationId) this.send(client, { type: 'started', ref, conversationId: known.conversationId })
+      return
+    }
+    const asked = message.folder == null ? null : text(message.folder, 4096)
+    if (message.folder != null && !asked) return fail('Pasta inválida.')
+    const folder = asked ?? this.snapshot.cwd
+    if (!folder) return fail('Nenhuma conversa aberta no computador para usar a pasta. Escolha uma pasta.')
+    // só pastas que o computador já usa em alguma conversa: o celular não abre pasta arbitrária
+    const knownFolders = new Set([this.snapshot.cwd, ...this.snapshot.sessions.map((item) => item.folder)])
+    if (!knownFolders.has(folder)) return fail('Essa pasta não está em nenhuma conversa do computador.')
+
+    const cutoff = Date.now() - 60 * 60_000
+    for (const [key, entry] of this.starts) if (entry.at < cutoff) this.starts.delete(key)
+    this.starts.set(ref, { deviceId: client.deviceId, conversationId: null, at: Date.now() })
+    this.deps.toRenderer({ type: 'start', ref, text: body, folder, deviceName: this.deviceName(client) })
+    // janela travada ou ainda carregando: libera o celular em vez de deixá-lo esperando para sempre
+    setTimeout(() => {
+      if (this.starts.get(ref)?.conversationId === null) {
+        this.startResult(ref, { error: 'O computador não respondeu a tempo. Tente enviar de novo.' })
+      }
+    }, 60_000)
+  }
+
   // -------------------------------------------------------------------------
   // Mensagens do app
   // -------------------------------------------------------------------------
@@ -836,6 +886,9 @@ export class RemoteHost {
         this.deps.toRenderer({ type: 'prompt', conversationId: id, text: body, deviceName: this.deviceName(client) })
         return
       }
+      case 'start':
+        this.startConversation(client, message)
+        return
       case 'abort': {
         const id = text(message.conversationId, 200)
         if (id) this.deps.toRenderer({ type: 'abort', conversationId: id })
