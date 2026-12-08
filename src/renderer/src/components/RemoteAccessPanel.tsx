@@ -9,6 +9,7 @@ import {
   Globe,
   KeyRound,
   Loader2,
+  Power,
   QrCode,
   RotateCw,
   Smartphone,
@@ -16,6 +17,7 @@ import {
 } from 'lucide-react'
 import type { RemoteDeviceInfo, RemoteHostState, RemotePairingOffer, RemoteRelayState } from '../../../shared/remote'
 import { formatAccessCode, formatHostId } from '../../../shared/remoteCrypto'
+import type { BackgroundState } from '../../../shared/types'
 
 function Switch({
   on,
@@ -195,6 +197,68 @@ function RelayCard({
           </span>
         </div>
       )}
+    </div>
+  )
+}
+
+/** Iniciar com o sistema escondido na bandeja: o celular manda pedidos sem a janela aberta. */
+function BackgroundCard(): JSX.Element {
+  const [state, setState] = useState<BackgroundState | null>(null)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+
+  useEffect(() => {
+    let alive = true
+    void window.api
+      .backgroundState()
+      .then((next) => {
+        if (alive) setState(next)
+      })
+      .catch((err) => {
+        if (alive) setError(errorText(err))
+      })
+    return () => {
+      alive = false
+    }
+  }, [])
+
+  const toggle = async (): Promise<void> => {
+    if (!state) return
+    setBusy(true)
+    setError(null)
+    try {
+      setState(await window.api.setOpenAtLogin(!state.openAtLogin))
+    } catch (err) {
+      setError(errorText(err))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <div className="card">
+      <div className="remote-row">
+        <div className="remote-row-text">
+          <strong className="remote-inline">
+            <Power size={14} /> Rodar em segundo plano
+          </strong>
+          <span className="help">
+            Fechar a janela no X não encerra o OsvaCode: ele fica no ícone perto do relógio e continua recebendo
+            pedidos do celular. Para encerrar de vez, use "Sair" nesse ícone.
+            {state?.available
+              ? ' Ligue abaixo para ele também abrir sozinho, escondido, quando o computador ligar.'
+              : ' Abrir junto com o sistema só funciona no app instalado.'}
+          </span>
+        </div>
+        {busy && <Loader2 size={14} className="remote-spin" />}
+        <Switch
+          on={Boolean(state?.openAtLogin)}
+          label="Iniciar com o sistema"
+          disabled={busy || !state?.available}
+          onToggle={() => void toggle()}
+        />
+      </div>
+      {error && <span className="status err">● {error}</span>}
     </div>
   )
 }
@@ -391,6 +455,8 @@ export function RemoteAccessPanel(): JSX.Element {
       </div>
 
       <RelayCard relay={state.relay} run={run} />
+
+      <BackgroundCard />
 
       <div className="card">
         <strong className="remote-inline">

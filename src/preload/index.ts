@@ -176,6 +176,8 @@ const api: OsvaCodeApi = {
   remoteSetTunnel: (on) => ipcRenderer.invoke('remote:set-tunnel', on),
   remoteConfigureRelay: (input) => ipcRenderer.invoke('remote:configure-relay', input),
   remoteRegenerateToken: () => ipcRenderer.invoke('remote:regenerate-token'),
+  backgroundState: () => ipcRenderer.invoke('app:background-state'),
+  setOpenAtLogin: (on) => ipcRenderer.invoke('app:set-open-at-login', on),
   onRemoteState: (callback) => {
     const listener = (_event: Electron.IpcRendererEvent, state: RemoteHostState): void => callback(state)
     ipcRenderer.on('remote:state', listener)
