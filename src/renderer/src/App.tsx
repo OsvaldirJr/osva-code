@@ -67,7 +67,8 @@ import { applyAppearance } from './appearance'
 import { UpdateBanner } from './components/Updates'
 import { BotsPanel } from './components/BotsPanel'
 import { ModelChoiceOptions } from './components/ModelChoice'
-import { Sidebar } from './components/Sidebar'
+import { Sidebar, type SidebarSection } from './components/Sidebar'
+import { RemoteComputersPanel } from './components/RemoteComputersPanel'
 import { AutomationsPanel, HOOK_SOURCES, scheduleIsDue } from './components/AutomationsPanel'
 import { DesignPanel, type DesignDoc } from './components/DesignPanel'
 import { PluginsPanel } from './components/PluginsPanel'
@@ -241,7 +242,8 @@ function chatOptionsFor(
     cliAgent: agent,
     cliModel: agent ? conversation.cliModel : null,
     cliEffort: normalizeCliEffort(agent, conversation.cliEffort),
-    cliSession: agent ? conversation.cliSessions?.[agent] : null
+    cliSession: agent ? conversation.cliSessions?.[agent] : null,
+    ...(agent && conversation.cliProfileId !== undefined ? { cliProfileId: conversation.cliProfileId } : {})
   }
 }
 
@@ -293,6 +295,8 @@ export interface Conversation {
   cliEffort?: string
   /** Sessão de cada CLI e quantas mensagens desta conversa ela já conhece. */
   cliSessions?: Partial<Record<CliAgentId, { sessionId: string; seen: number }>>
+  /** Conta do CLI desta conversa. Ausente = a conta ativa global; null = a conta padrão do sistema. */
+  cliProfileId?: string | null
   /** Equipe usada nesta conversa. Ausente = só o modelo ativo. */
   teamId?: string | null
   /** Modelo ou orquestração escolhido nesta conversa (valor da lista de modelos). Ausente = o do app. */
@@ -1086,14 +1090,113 @@ export function conversationKind(c: Conversation): ConversationKind {
   return c.folder || c.kind === 'dev' ? 'dev' : 'chat'
 }
 
-/** Nome da pasta principal: o último segmento do caminho. */
+/** Segmentos do caminho, aceitando "/" e "\" (Windows). */
+function pathParts(path: string): string[] {
+  return path.split(/[/\\]+/).filter(Boolean)
+}
+
+const WORKTREES_SUFFIX = '-worktrees'
+
+/**
+ * Nome curto da pasta: o último segmento do caminho.
+ * Numa worktree criada pelo app (…/projeto-worktrees/abc123) mostra "projeto · abc123",
+ * para o projeto continuar reconhecível.
+ */
 export function folderLabel(path: string): string {
-  return path.split('/').filter(Boolean).pop() ?? path
+  const parts = pathParts(path)
+  const last = parts.at(-1)
+  if (!last) return path
+  const parent = parts.at(-2)
+  if (parent && parent.endsWith(WORKTREES_SUFFIX) && parent.length > WORKTREES_SUFFIX.length) {
+    return `${parent.slice(0, -WORKTREES_SUFFIX.length)} · ${last}`
+  }
+  return last
 }
 
 /** Caminho sem barra final, para conversas da mesma pasta caírem no mesmo grupo. */
 export function folderKey(path: string): string {
-  return path.replace(/\/+$/, '')
+  return path.replace(/[/\\]+$/, '')
+}
+
+/**
+ * Formatos de worktree reconhecidos, com a pasta do projeto principal em [1] e o nome da worktree em [2]:
+ * - do OsvaCode: …/projeto-worktrees/abc123 → …/projeto
+ * - do Claude Code e afins: …/projeto/.claude/worktrees/nome ou …/projeto/.worktrees/nome → …/projeto
+ */
+const WORKTREE_PATTERNS: readonly RegExp[] = [
+  /^(.+?[/\\][^/\\]+?)-worktrees[/\\]([^/\\]+)$/,
+  /^(.+?)[/\\]\.claude[/\\]worktrees[/\\]([^/\\]+)$/,
+  /^(.+?)[/\\]\.worktrees[/\\]([^/\\]+)$/
+]
+
+export interface WorktreeInfo {
+  /** Pasta do projeto principal. */
+  project: string
+  /** Nome da worktree (última pasta do caminho). */
+  name: string
+}
+
+/** Se a pasta é uma worktree conhecida, diz de qual projeto ela é. */
+export function worktreeInfo(path: string): WorktreeInfo | null {
+  const key = folderKey(path)
+  for (const pattern of WORKTREE_PATTERNS) {
+    const match = pattern.exec(key)
+    if (match?.[1] && match[2]) return { project: match[1], name: match[2] }
+  }
+  return null
+}
+
+/** Pasta do projeto: numa worktree, a do repositório principal; nas outras, a própria pasta. */
+export function projectFolder(path: string): string {
+  return worktreeInfo(path)?.project ?? folderKey(path)
+}
+
+/** Onde o "+" das abas abre a conversa nova: numa worktree nova ou na mesma pasta, com o histórico (handoff). */
+export type NewTabMode = 'worktree' | 'handoff'
+
+const NEW_TAB_MODE_KEY = 'osvacode.chat.newTabMode'
+
+/** CLIs oferecidos no "+" das abas, nesta ordem. */
+const NEW_TAB_AGENTS: readonly CliAgentId[] = ['claude', 'cursor', 'gemini', 'copilot']
+
+function readNewTabMode(): NewTabMode {
+  try {
+    return localStorage.getItem(NEW_TAB_MODE_KEY) === 'handoff' ? 'handoff' : 'worktree'
+  } catch {
+    return 'worktree'
+  }
+}
+
+/**
+ * Cópia do histórico para o handoff, com ids novos.
+ * Ficam só mensagens concluídas: erros e pedidos de aprovação pendentes não fazem sentido na conversa nova.
+ * Sem sessão de CLI guardada, o agente da conversa nova recebe esse histórico inteiro na primeira mensagem.
+ */
+function handoffMessages(messages: UiMessage[]): UiMessage[] {
+  const copied: UiMessage[] = []
+  for (const message of messages) {
+    const id = crypto.randomUUID()
+    switch (message.kind) {
+      case 'user':
+      case 'compact':
+        copied.push({ ...message, id })
+        break
+      case 'assistant':
+        if (message.content.trim()) copied.push({ ...message, id, streaming: false, simplifying: false })
+        break
+      case 'tool':
+        if (message.status !== 'awaiting' && message.status !== 'running') {
+          copied.push({ ...message, id, permissionId: undefined })
+        }
+        break
+      case 'agent':
+        if (message.status !== 'running') copied.push({ ...message, id })
+        break
+      case 'error':
+        break
+    }
+  }
+  return copied
 }
 
 const NEW_CONVERSATION_TITLE = 'Nova conversa'
@@ -1129,7 +1232,7 @@ export function titleFromContext(text: string): string {
 
 /** Caminho encurtado para exibição: …/tres/ultimos/segmentos */
 export function shortPath(path: string): string {
-  const parts = path.split('/').filter(Boolean)
+  const parts = pathParts(path)
   if (parts.length <= 3) return path
   return '…/' + parts.slice(-3).join('/')
 }
@@ -1209,29 +1312,41 @@ function readDraftAgent(): CliAgentId | null {
   }
 }
 
-function loadConversationsFor(userId: string): Conversation[] {
+/** Conversas que ainda estejam no localStorage (versões antigas guardavam lá). */
+function readLegacyConversations(userId: string): string | null {
   try {
-    let data = localStorage.getItem(storageKeyFor(userId))
-    if (!data) {
-      // migração: conversas antigas (antes do login) passam a pertencer ao primeiro usuário
-      const legacy = localStorage.getItem(LEGACY_STORAGE_KEY)
-      if (legacy) {
-        data = legacy
-        localStorage.setItem(storageKeyFor(userId), legacy)
-        localStorage.removeItem(LEGACY_STORAGE_KEY)
-      }
-    }
-    return data
-      ? (JSON.parse(data) as StoredConversation[]).map((stored) => {
-          const conv = migrateCliTarget(stored)
-          const settled = settleIncompleteMessages(conv.messages)
-          return settled === conv.messages ? conv : { ...conv, messages: settled }
-        })
-      : []
+    return localStorage.getItem(storageKeyFor(userId)) ?? localStorage.getItem(LEGACY_STORAGE_KEY)
+  } catch {
+    return null
+  }
+}
+
+function forgetLegacyConversations(userId: string): void {
+  try {
+    localStorage.removeItem(storageKeyFor(userId))
+    localStorage.removeItem(LEGACY_STORAGE_KEY)
+  } catch {
+    // sem localStorage não há o que limpar
+  }
+}
+
+function parseConversations(data: string | null): Conversation[] {
+  if (!data) return []
+  try {
+    const parsed: unknown = JSON.parse(data)
+    if (!Array.isArray(parsed)) return []
+    return (parsed as StoredConversation[]).map((stored) => {
+      const conv = migrateCliTarget(stored)
+      const settled = settleIncompleteMessages(conv.messages)
+      return settled === conv.messages ? conv : { ...conv, messages: settled }
+    })
   } catch {
     return []
   }
 }
+
+/** Intervalo entre gravações: durante a resposta a conversa muda a cada trecho recebido. */
+const CONVERSATIONS_SAVE_DELAY_MS = 800
 
 const DOCS_WIDTH_KEY = 'osvacode.docs.width'
 
@@ -1326,7 +1441,7 @@ export default function App(): JSX.Element {
   const [artifactChatLinked, setArtifactChatLinked] = useState(false)
   const artifactSeen = useRef(new Set<string>())
   const artifactScanned = useRef(new Set<string>())
-  const [section, setSection] = useState<'chats' | 'design' | 'plugins' | 'bots' | 'miniapps'>('chats')
+  const [section, setSection] = useState<SidebarSection>('chats')
   /** Mini App aberto na seção Mini Apps (null mostra a galeria). */
   const [miniAppId, setMiniAppId] = useState<string | null>(null)
   /** Artefato HTML esperando para ser salvo como Mini App. */
@@ -1343,6 +1458,15 @@ export default function App(): JSX.Element {
   const [limitsBusy, setLimitsBusy] = useState(false)
   const [openTabIds, setOpenTabIds] = useState<string[]>(readChatTabs)
   const [agentMenuOpen, setAgentMenuOpen] = useState(false)
+  const [newTabMode, setNewTabMode] = useState<NewTabMode>(readNewTabMode)
+  const chooseNewTabMode = (mode: NewTabMode): void => {
+    setNewTabMode(mode)
+    try {
+      localStorage.setItem(NEW_TAB_MODE_KEY, mode)
+    } catch {
+      // a preferência só não persiste se o armazenamento estiver indisponível
+    }
+  }
   const usageRef = useRef<HTMLDivElement>(null)
   const [addOpen, setAddOpen] = useState(false)
   const addRef = useRef<HTMLDivElement>(null)
@@ -1743,23 +1867,78 @@ export default function App(): JSX.Element {
   // carrega as conversas do usuário logado (e busca as remotas dele)
   useEffect(() => {
     if (!session) return
-    setConversations(loadConversationsFor(session.user.id))
-    const storedDesigns = loadDesignsFor(session.user.id)
+    const userId = session.user.id
+    let cancelled = false
+    // Até o arquivo ser lido nada é gravado, para não sobrescrever as conversas com a lista vazia.
+    conversationsOwner.current = null
+    const storedDesigns = loadDesignsFor(userId)
     designsRef.current = storedDesigns
     setDesigns(storedDesigns)
     setDesignId(null)
-    conversationsOwner.current = session.user.id
     setActiveId(null)
     setRemoteChats([])
+    void window.api
+      .conversationsLoad(userId)
+      .catch(() => null)
+      .then((fromFile) => {
+        if (cancelled) return
+        const legacy = fromFile === null ? readLegacyConversations(userId) : null
+        conversationsOwner.current = userId
+        setConversations(parseConversations(fromFile ?? legacy))
+        if (legacy !== null) {
+          // migração: grava no arquivo e só então tira do localStorage
+          void window.api
+            .conversationsSave(userId, legacy)
+            .then(() => forgetLegacyConversations(userId))
+            .catch(() => {})
+        }
+      })
     if (session.token) void window.api.syncList().then(setRemoteChats)
+    return () => {
+      cancelled = true
+    }
   }, [session])
+
+  // Gravação em disco com intervalo: a conversa pendente fica guardada junto com o dono dela.
+  const pendingSave = useRef<{ owner: string; conversations: Conversation[] } | null>(null)
+  const saveTimer = useRef<number | null>(null)
+  const flushConversations = useCallback((sync: boolean): void => {
+    if (saveTimer.current !== null) {
+      window.clearTimeout(saveTimer.current)
+      saveTimer.current = null
+    }
+    const pending = pendingSave.current
+    if (!pending) return
+    pendingSave.current = null
+    const json = JSON.stringify(pending.conversations)
+    if (sync) window.api.conversationsSaveSync(pending.owner, json)
+    else void window.api.conversationsSave(pending.owner, json).catch((err) => console.error('Falha ao salvar conversas:', err))
+  }, [])
 
   useEffect(() => {
     conversationsRef.current = conversations
-    if (conversationsOwner.current) {
-      localStorage.setItem(storageKeyFor(conversationsOwner.current), JSON.stringify(conversations))
+    const owner = conversationsOwner.current
+    if (!owner) return
+    if (pendingSave.current && pendingSave.current.owner !== owner) flushConversations(false)
+    pendingSave.current = { owner, conversations }
+    if (saveTimer.current === null) {
+      saveTimer.current = window.setTimeout(() => flushConversations(false), CONVERSATIONS_SAVE_DELAY_MS)
     }
-  }, [conversations])
+  }, [conversations, flushConversations])
+
+  // Fechar o app ou esconder a janela grava o que estiver pendente.
+  useEffect(() => {
+    const onUnload = (): void => flushConversations(true)
+    const onHidden = (): void => {
+      if (document.visibilityState === 'hidden') flushConversations(false)
+    }
+    window.addEventListener('beforeunload', onUnload)
+    document.addEventListener('visibilitychange', onHidden)
+    return () => {
+      window.removeEventListener('beforeunload', onUnload)
+      document.removeEventListener('visibilitychange', onHidden)
+    }
+  }, [flushConversations])
 
   useEffect(() => {
     settingsRef.current = settings
@@ -2675,6 +2854,9 @@ export default function App(): JSX.Element {
           cliModel: conversation.cliAgent ? conversation.cliModel : null,
           cliEffort: normalizeCliEffort(conversation.cliAgent, conversation.cliEffort),
           cliSession: conversation.cliAgent ? conversation.cliSessions?.[conversation.cliAgent] : null,
+          ...(conversation.cliAgent && conversation.cliProfileId !== undefined
+            ? { cliProfileId: conversation.cliProfileId }
+            : {}),
           compact: true
         })
         .catch(() => {
@@ -2795,45 +2977,68 @@ export default function App(): JSX.Element {
   )
 
   const newAgentTab = useCallback(
-    async (agent: 'same' | 'shell' | CliAgentId) => {
+    /**
+     * `profileId`: conta do CLI escolhida no menu. Ausente = a conta ativa global
+     * (ou, em "Mesmo agente", a mesma conta da conversa de origem); null = a conta padrão.
+     */
+    async (agent: 'same' | 'shell' | CliAgentId, mode: NewTabMode, profileId?: string | null) => {
       setAgentMenuOpen(false)
       const source = conversationsRef.current.find((c) => c.id === activeIdRef.current)
-      const base = source?.folder
-      if (!base) {
-        window.alert('Esta conversa precisa de uma pasta git para abrir outra aba numa worktree.')
+      if (!source) {
+        window.alert('Abra uma conversa antes de criar outra a partir dela.')
         return
       }
-      if (typeof window.api.createWorktree !== 'function') {
-        window.alert('Reinicie o aplicativo para criar a worktree.')
-        return
-      }
+      const base = source.folder
       const id = crypto.randomUUID()
-      let path: string
-      try {
-        const created = await window.api.createWorktree(base, id.slice(0, 8))
-        path = created.path
-      } catch (err) {
-        window.alert(err instanceof Error ? err.message : 'Não consegui criar a worktree.')
-        return
+      let path: string | undefined
+      if (mode === 'worktree') {
+        if (!base) {
+          window.alert('Esta conversa precisa de uma pasta git para abrir outra aba numa worktree.')
+          return
+        }
+        if (typeof window.api.createWorktree !== 'function') {
+          window.alert('Reinicie o aplicativo para criar a worktree.')
+          return
+        }
+        try {
+          const created = await window.api.createWorktree(base, id.slice(0, 8))
+          path = created.path
+        } catch (err) {
+          window.alert(err instanceof Error ? err.message : 'Não consegui criar a worktree.')
+          return
+        }
+      } else {
+        // Handoff: mesma pasta, logo a mesma worktree e a mesma branch.
+        path = base
       }
-      const cliTarget = agent === 'same' ? source?.cliTarget : agent === 'shell' ? agent : undefined
-      const cliAgent = agent === 'same' ? source?.cliAgent : agent === 'shell' ? undefined : agent
+      const cliTarget = agent === 'same' ? source.cliTarget : agent === 'shell' ? agent : undefined
+      const cliAgent = agent === 'same' ? source.cliAgent : agent === 'shell' ? undefined : agent
+      const cliProfileId = !cliAgent ? undefined : agent === 'same' ? source.cliProfileId : profileId
+      const accountName =
+        cliAgent && cliProfileId !== undefined
+          ? cliProfileId === null
+            ? 'Padrão'
+            : cliProfilesFor(cliAgent, settingsRef.current?.terminal).find((p) => p.id === cliProfileId)?.name
+          : undefined
       const agentName =
-        cliAgent ? CLI_AGENT_LABEL[cliAgent] : cliTarget === 'shell' ? 'Shell' : 'Modelo'
-      const slug = path.split(/[/\\]/).pop() || 'worktree'
+        (cliAgent ? CLI_AGENT_LABEL[cliAgent] : cliTarget === 'shell' ? 'Shell' : 'Modelo') +
+        (accountName ? ` (${accountName})` : '')
+      const handoff = mode === 'handoff'
       const createdConversation: Conversation = {
         id,
-        title: `${agentName} · ${slug}`,
-        autoTitle: true,
-        messages: [],
+        title: handoff ? `${agentName} · ${source.title}` : `${agentName} · ${path ? folderLabel(path) : 'sem pasta'}`,
+        autoTitle: !handoff,
+        messages: handoff ? handoffMessages(source.messages) : [],
         updatedAt: Date.now(),
-        kind: 'dev',
-        folder: folderKey(path),
+        kind: path ? 'dev' : conversationKind(source),
+        ...(path ? { folder: folderKey(path) } : {}),
+        ...(handoff && source.permissionMode ? { permissionMode: source.permissionMode } : {}),
         ...(cliTarget ? { cliTarget } : {}),
         ...(cliAgent ? { cliAgent } : {}),
-        ...(cliAgent && agent === 'same' && source?.cliModel ? { cliModel: source.cliModel } : {}),
-        ...(cliAgent && agent === 'same' && source?.cliEffort ? { cliEffort: source.cliEffort } : {}),
-        ...(!cliAgent && !cliTarget && agent === 'same' && source?.modelChoice ? { modelChoice: source.modelChoice } : {})
+        ...(cliAgent && cliProfileId !== undefined ? { cliProfileId } : {}),
+        ...(cliAgent && agent === 'same' && source.cliModel ? { cliModel: source.cliModel } : {}),
+        ...(cliAgent && agent === 'same' && source.cliEffort ? { cliEffort: source.cliEffort } : {}),
+        ...(!cliAgent && !cliTarget && agent === 'same' && source.modelChoice ? { modelChoice: source.modelChoice } : {})
       }
       const nextConversations = [createdConversation, ...conversationsRef.current]
       conversationsRef.current = nextConversations
@@ -3593,6 +3798,8 @@ export default function App(): JSX.Element {
             config={settings.plugins ?? { serverUrl: '', installed: [] }}
             onSaveConfig={(plugins) => persistSettings({ ...settings, plugins })}
           />
+        ) : section === 'computers' ? (
+          <RemoteComputersPanel />
         ) : section === 'miniapps' ? (
           <MiniAppsPanel
             folder={active?.folder ?? null}
@@ -3740,7 +3947,7 @@ export default function App(): JSX.Element {
                 <button
                   type="button"
                   className="chat-tab-add"
-                  title="Nova conversa numa worktree"
+                  title="Nova conversa numa worktree ou em handoff"
                   aria-expanded={agentMenuOpen}
                   onClick={() => setAgentMenuOpen((open) => !open)}
                 >
@@ -3748,22 +3955,72 @@ export default function App(): JSX.Element {
                 </button>
                 {agentMenuOpen && (
                   <div className="chat-tab-menu" role="menu">
-                    <button type="button" onClick={() => void newAgentTab('same')}>
+                    <div className="chat-tab-menu-modes" role="radiogroup" aria-label="Onde abrir a conversa">
+                      <button
+                        type="button"
+                        role="radio"
+                        aria-checked={newTabMode === 'worktree'}
+                        className={newTabMode === 'worktree' ? 'active' : ''}
+                        onClick={() => chooseNewTabMode('worktree')}
+                      >
+                        Nova worktree
+                      </button>
+                      <button
+                        type="button"
+                        role="radio"
+                        aria-checked={newTabMode === 'handoff'}
+                        className={newTabMode === 'handoff' ? 'active' : ''}
+                        onClick={() => chooseNewTabMode('handoff')}
+                      >
+                        Handoff
+                      </button>
+                    </div>
+                    <p className="chat-tab-menu-hint">
+                      {newTabMode === 'worktree'
+                        ? 'Conversa vazia numa worktree e branch novas.'
+                        : 'Continua esta conversa, com o histórico, na mesma pasta e branch.'}
+                    </p>
+                    <button type="button" onClick={() => void newAgentTab('same', newTabMode)}>
                       Mesmo agente
                     </button>
-                    <button type="button" onClick={() => void newAgentTab('claude')}>
-                      Claude
-                    </button>
-                    <button type="button" onClick={() => void newAgentTab('cursor')}>
-                      Cursor
-                    </button>
-                    <button type="button" onClick={() => void newAgentTab('gemini')}>
-                      Gemini
-                    </button>
-                    <button type="button" onClick={() => void newAgentTab('copilot')}>
-                      Copilot
-                    </button>
-                    <button type="button" onClick={() => void newAgentTab('shell')}>
+                    {NEW_TAB_AGENTS.map((agentId) => {
+                      const profiles = cliProfilesFor(agentId, settings?.terminal)
+                      if (profiles.length === 0) {
+                        return (
+                          <button key={agentId} type="button" onClick={() => void newAgentTab(agentId, newTabMode)}>
+                            {CLI_AGENT_LABEL[agentId]}
+                          </button>
+                        )
+                      }
+                      const globalProfileId = activeCliProfile(agentId, settings?.terminal)?.id ?? null
+                      return (
+                        <div key={agentId} className="chat-tab-menu-agent">
+                          <span className="chat-tab-menu-agent-name">{CLI_AGENT_LABEL[agentId]}</span>
+                          <div className="chat-tab-menu-accounts" role="group" aria-label={`Conta do ${CLI_AGENT_LABEL[agentId]}`}>
+                            <button
+                              type="button"
+                              className={globalProfileId === null ? 'current' : ''}
+                              title="Conta padrão do sistema"
+                              onClick={() => void newAgentTab(agentId, newTabMode, null)}
+                            >
+                              Padrão
+                            </button>
+                            {profiles.map((profile) => (
+                              <button
+                                key={profile.id}
+                                type="button"
+                                className={globalProfileId === profile.id ? 'current' : ''}
+                                title={profile.account || profile.name}
+                                onClick={() => void newAgentTab(agentId, newTabMode, profile.id)}
+                              >
+                                {profile.name}
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+                      )
+                    })}
+                    <button type="button" onClick={() => void newAgentTab('shell', newTabMode)}>
                       Shell
                     </button>
                   </div>

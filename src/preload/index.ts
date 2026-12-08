@@ -8,7 +8,12 @@ import type {
   TerminalEvent
 } from '../shared/types'
 import type { OsvaCodeApi } from '../shared/api'
-import type { RemoteHostState, RemoteRendererCommand } from '../shared/remote'
+import type {
+  RemoteClientEvent,
+  RemoteClientState,
+  RemoteHostState,
+  RemoteRendererCommand
+} from '../shared/remote'
 import type { UpdateStatus } from '../shared/updates'
 
 const api: OsvaCodeApi = {
@@ -65,6 +70,11 @@ const api: OsvaCodeApi = {
     ipcRenderer.invoke('auth:signup', name, email, password, serverUrl),
   loginAnonymous: () => ipcRenderer.invoke('auth:anonymous'),
   logout: () => ipcRenderer.invoke('auth:logout'),
+  conversationsLoad: (userId) => ipcRenderer.invoke('conversations:load', userId),
+  conversationsSave: (userId, json) => ipcRenderer.invoke('conversations:save', userId, json),
+  conversationsSaveSync: (userId, json) => {
+    ipcRenderer.sendSync('conversations:save-sync', userId, json)
+  },
   onChatEvent: (callback) => {
     const listener = (_event: Electron.IpcRendererEvent, payload: ChatEventPayload): void =>
       callback(payload)
@@ -156,6 +166,8 @@ const api: OsvaCodeApi = {
   remoteCancelPairing: () => ipcRenderer.invoke('remote:cancel-pairing'),
   remoteRevoke: (deviceId) => ipcRenderer.invoke('remote:revoke', deviceId),
   remoteSetTunnel: (on) => ipcRenderer.invoke('remote:set-tunnel', on),
+  remoteConfigureRelay: (input) => ipcRenderer.invoke('remote:configure-relay', input),
+  remoteRegenerateToken: () => ipcRenderer.invoke('remote:regenerate-token'),
   onRemoteState: (callback) => {
     const listener = (_event: Electron.IpcRendererEvent, state: RemoteHostState): void => callback(state)
     ipcRenderer.on('remote:state', listener)
@@ -173,6 +185,25 @@ const api: OsvaCodeApi = {
     const listener = (_event: Electron.IpcRendererEvent, command: RemoteRendererCommand): void => callback(command)
     ipcRenderer.on('remote:command', listener)
     return () => ipcRenderer.removeListener('remote:command', listener)
+  },
+  remoteClientState: () => ipcRenderer.invoke('remote-client:state'),
+  remoteClientPair: (link) => ipcRenderer.invoke('remote-client:pair', link),
+  remoteClientSetRelay: (url) => ipcRenderer.invoke('remote-client:set-relay', url),
+  remoteClientCancelPairing: () => ipcRenderer.invoke('remote-client:cancel-pairing'),
+  remoteClientConnect: (hostId) => ipcRenderer.invoke('remote-client:connect', hostId),
+  remoteClientDisconnect: () => ipcRenderer.invoke('remote-client:disconnect'),
+  remoteClientRetry: () => ipcRenderer.invoke('remote-client:retry'),
+  remoteClientForget: (hostId) => ipcRenderer.invoke('remote-client:forget', hostId),
+  remoteClientSend: (request) => ipcRenderer.invoke('remote-client:send', request),
+  onRemoteClientState: (callback) => {
+    const listener = (_event: Electron.IpcRendererEvent, state: RemoteClientState): void => callback(state)
+    ipcRenderer.on('remote-client:state', listener)
+    return () => ipcRenderer.removeListener('remote-client:state', listener)
+  },
+  onRemoteClientEvent: (callback) => {
+    const listener = (_event: Electron.IpcRendererEvent, event: RemoteClientEvent): void => callback(event)
+    ipcRenderer.on('remote-client:event', listener)
+    return () => ipcRenderer.removeListener('remote-client:event', listener)
   },
   miniAppsList: () => ipcRenderer.invoke('miniapps:list'),
   miniAppsCall: (id, method, args, folder) => ipcRenderer.invoke('miniapps:call', id, method, args, folder),

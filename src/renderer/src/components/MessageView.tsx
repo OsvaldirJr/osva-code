@@ -1,4 +1,4 @@
-import { Children, isValidElement, useEffect, useRef, useState, type ReactNode } from 'react'
+import { Children, isValidElement, memo, useEffect, useRef, useState, type ReactNode } from 'react'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import { AppWindow, Check, ChevronRight, Copy, FileCode2, Lightbulb, Pencil, RotateCcw, Split } from 'lucide-react'
@@ -48,7 +48,13 @@ interface UserActions {
   onEdit?: (messageId: string, content: string) => void
 }
 
-export function MessageView({
+/**
+ * Só redesenha quando a mensagem (ou as opções) muda. Sem isso cada tecla no
+ * campo do chat refazia o markdown de todas as mensagens da conversa.
+ */
+export const MessageView = memo(MessageViewBase)
+
+function MessageViewBase({
   message,
   collapseCode,
   onSimplify,

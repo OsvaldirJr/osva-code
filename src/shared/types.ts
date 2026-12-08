@@ -749,6 +749,8 @@ export interface ChatSendOptions {
   cliEffort?: string | null
   /** Sessão do CLI a continuar e quantas mensagens ela já conhece. */
   cliSession?: { sessionId: string; seen: number } | null
+  /** Conta do CLI desta conversa. Ausente = a conta ativa global; null = a conta padrão do sistema. */
+  cliProfileId?: string | null
   /** Design aberto no canvas. Liga a ferramenta design_canvas. */
   design?: import('./design').DesignContext
   /** Compacta a conversa em vez de responder: o CLI resume o contexto (o Claude usa o /compact dele). */

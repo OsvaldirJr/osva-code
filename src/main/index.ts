@@ -44,7 +44,8 @@ import {
   normalizeTerminalConfig,
   renameCliProfile,
   selectCliProfile,
-  setCliProfileAccount
+  setCliProfileAccount,
+  withConversationProfile
 } from './cliProfiles'
 import { McpManager } from './mcp'
 import { runTeam } from './agents'
@@ -55,6 +56,7 @@ import { listBotMessages, listBots, openBotConversation, sendBotMessage, testOpe
 import { normalizeBotsConfig } from '../shared/bots'
 import { owuiDeleteChat, owuiListChats, owuiPullChat, owuiPushChat, type OwuiAuth } from './sync'
 import { clearSessionFile, loadSessionFile, owuiSignin, owuiSignup, saveSessionFile } from './auth'
+import { loadConversations, saveConversations } from './conversationStore'
 import {
   autoInstallSkills,
   catalogStatus,
@@ -77,7 +79,9 @@ import { canvaExport, canvaStatus, downloadUrlTo, saveArtifactFile } from './art
 import type { CanvaExportFormat } from '../shared/canva'
 import { startTunnel, stopTunnel, tunnelUrl } from './tunnel'
 import { RemoteHost } from './remoteHost'
-import type { RemoteSnapshot } from '../shared/remote'
+import { RemoteClient } from './remoteClient'
+import { setKeepAwake } from './keepAwake'
+import type { RemoteClientRequest, RemoteSnapshot } from '../shared/remote'
 import {
   callMiniApp,
   cancelMiniAppImport,
@@ -174,6 +178,11 @@ let hookPort = AUTOMATION_HOOK_PORT
 let tray: Tray | null = null
 let quitting = false
 let remoteHost: RemoteHost | null = null
+/** Este desktop acessando outro OsvaCode desktop (o papel do app do celular). */
+const remoteClient = new RemoteClient({
+  onState: (state) => sendToWindow('remote-client:state', state),
+  onEvent: (event) => sendToWindow('remote-client:event', event)
+})
 
 // Mini Apps rodam em osva-app://<id>/, uma origem própria fora do app.
 protocol.registerSchemesAsPrivileged([
@@ -314,7 +323,11 @@ function createRemoteHost(): RemoteHost {
     },
     toRenderer: (command) => sendToWindow('remote:command', command),
     respondPermission: (permissionId, decision) => respondPermission(permissionId, decision),
-    onState: (state) => sendToWindow('remote:state', state),
+    onState: (state) => {
+      setKeepAwake('remote-tunnel', Boolean(state.tunnelUrl))
+      setKeepAwake('relay', state.relay.status !== 'off')
+      sendToWindow('remote:state', state)
+    },
     onPaired: (deviceName) => sendToWindow('remote:paired', deviceName)
   })
 }
@@ -747,7 +760,7 @@ function registerIpc(): void {
         requestModes.set(requestId, { channel: modeChannel, folder: cwd })
         void runCliAgent({
           agent: cliAgent,
-          config: settings.terminal,
+          config: withConversationProfile(settings.terminal, cliAgent, options?.cliProfileId),
           cwd,
           folder,
           systemPrompt,
@@ -998,6 +1011,23 @@ function registerIpc(): void {
     clearSessionFile()
   })
 
+  ipcMain.handle('conversations:load', (_event, userId: unknown) =>
+    typeof userId === 'string' ? loadConversations(userId) : null
+  )
+  ipcMain.handle('conversations:save', (_event, userId: unknown, json: unknown) => {
+    if (typeof userId !== 'string' || typeof json !== 'string') return
+    saveConversations(userId, json)
+  })
+  // Versão síncrona: usada no beforeunload, quando a janela fecha com algo pendente.
+  ipcMain.on('conversations:save-sync', (event, userId: unknown, json: unknown) => {
+    try {
+      if (typeof userId === 'string' && typeof json === 'string') saveConversations(userId, json)
+    } catch (err) {
+      console.error('conversations:save-sync falhou:', err)
+    }
+    event.returnValue = null
+  })
+
   ipcMain.handle('browser:navigate', (_event, url: string) => browserNavigate(url))
   ipcMain.handle('browser:open-file', (_event, relativePath: string) => browserOpenFile(relativePath))
   ipcMain.handle('browser:command', (_event, command: 'back' | 'forward' | 'reload' | 'stop') =>
@@ -1154,10 +1184,28 @@ function registerIpc(): void {
   ipcMain.handle('remote:cancel-pairing', () => remote().cancelPairing())
   ipcMain.handle('remote:revoke', (_event, deviceId: string) => remote().revoke(deviceId))
   ipcMain.handle('remote:set-tunnel', (_event, on: boolean) => remote().setTunnel(on === true))
+  ipcMain.handle('remote:configure-relay', (_event, input: { enabled?: unknown; url?: unknown }) =>
+    remote().configureRelay({
+      ...(typeof input?.enabled === 'boolean' ? { enabled: input.enabled } : {}),
+      ...(typeof input?.url === 'string' ? { url: input.url } : {})
+    })
+  )
+  ipcMain.handle('remote:regenerate-token', () => remote().regenerateToken())
   ipcMain.on('remote:publish', (_event, snapshot: RemoteSnapshot) => remoteHost?.updateSnapshot(snapshot))
   ipcMain.on('remote:prompt-rejected', (_event, conversationId: string, message: string) =>
     remoteHost?.promptRejected(String(conversationId), String(message))
   )
+
+  // Acesso a outro OsvaCode desktop
+  ipcMain.handle('remote-client:state', () => remoteClient.state())
+  ipcMain.handle('remote-client:pair', (_event, link: string) => remoteClient.pair(String(link ?? '')))
+  ipcMain.handle('remote-client:set-relay', (_event, url: string) => remoteClient.setRelayUrl(String(url ?? '')))
+  ipcMain.handle('remote-client:cancel-pairing', () => remoteClient.cancelPairing())
+  ipcMain.handle('remote-client:connect', (_event, hostId: string) => remoteClient.connect(String(hostId)))
+  ipcMain.handle('remote-client:disconnect', () => remoteClient.disconnect())
+  ipcMain.handle('remote-client:retry', () => remoteClient.retryNow())
+  ipcMain.handle('remote-client:forget', (_event, hostId: string) => remoteClient.forget(String(hostId)))
+  ipcMain.handle('remote-client:send', (_event, request: RemoteClientRequest) => remoteClient.send(request))
 }
 
 /**
@@ -1235,6 +1283,8 @@ function showMainWindow(): void {
 }
 
 function refreshTray(): void {
+  // toda abertura/fechamento do túnel das automações passa por aqui
+  setKeepAwake('hooks-tunnel', Boolean(tunnelUrl()))
   if (!tray) return
   const url = tunnelUrl()
   const template: Electron.MenuItemConstructorOptions[] = [
@@ -1305,6 +1355,7 @@ app.whenReady().then(async () => {
   settings = loadSettings()
   session = loadSessionFile()
   remoteHost = createRemoteHost()
+  remoteClient.init()
   protocol.handle(MINI_APP_SCHEME, (request) => handleMiniAppRequest(request))
   registerIpc()
   try {
@@ -1336,6 +1387,7 @@ app.on('before-quit', () => {
   quitting = true
   stopTunnel()
   remoteHost?.shutdown()
+  remoteClient.shutdown()
   closeAllTerminals()
   closeAllCliAgents()
   flushMiniAppStores()

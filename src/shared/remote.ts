@@ -34,6 +34,61 @@ export const REMOTE_PAIRING_TTL_MS = 2 * 60_000
 /** Cabeçalho que pula a tela de aviso do localtunnel. */
 export const REMOTE_TUNNEL_BYPASS_HEADER = 'bypass-tunnel-reminder'
 
+// ---------------------------------------------------------------------------
+// Relay: endereço fixo + código de acesso (ID do computador + token)
+// ---------------------------------------------------------------------------
+//
+// O computador (host) mantém uma conexão de controle aberta com o relay, registrada com
+// um ID fixo de 9 dígitos e um segredo só dele. Quem quer acessar abre
+// wss://<relay>/connect?id=<ID>; o relay avisa o host, que abre uma conexão de dados
+// (/accept) para aquele acesso, e daí em diante o relay só repassa os quadros nos dois
+// sentidos. O aperto de mão e a criptografia continuam os mesmos de ponta a ponta:
+// o relay nunca vê o token nem as chaves.
+//
+// Pareamento por código: o quadro 'pair' leva offerId = REMOTE_TOKEN_OFFER_ID e a caixa é
+// cifrada com a chave derivada do token (remoteCrypto.tokenKey). O token tem 80 bits:
+// não dá para adivinhar nem testando offline, e o host trava depois de muitas tentativas.
+
+/** offerId reservado: o pareamento usa o token de acesso fixo do computador, não um QR. */
+export const REMOTE_TOKEN_OFFER_ID = 'token'
+/** Servidor relay padrão já embutido no app. Vazio = cada app configura o seu. */
+export const REMOTE_DEFAULT_RELAY_URL = ''
+/** Caminhos do relay: conexão de controle do host, conexão de dados do host e acesso. */
+export const RELAY_PATH_HOST = '/host'
+export const RELAY_PATH_ACCEPT = '/accept'
+export const RELAY_PATH_CONNECT = '/connect'
+export const RELAY_PROTOCOL_VERSION = 1
+
+/** Host → relay, sempre o primeiro quadro de cada conexão. */
+export type RelayHostFrame =
+  | { t: 'register'; v: number; id: string; secret: string }
+  | { t: 'accept'; v: number; id: string; secret: string; conn: string }
+
+/** Relay → host. */
+export type RelayServerFrame =
+  | { t: 'registered'; id: string }
+  | { t: 'incoming'; conn: string; address: string }
+  | { t: 'ready' }
+  | { t: 'error'; code: RelayErrorCode; message: string }
+
+export type RelayErrorCode = 'id-taken' | 'invalid' | 'version' | 'unknown-conn' | 'replaced'
+
+/** Situação da ligação deste computador com o relay. */
+export type RemoteRelayStatus = 'off' | 'connecting' | 'online' | 'error'
+
+export interface RemoteRelayState {
+  /** Acesso por código ligado. */
+  enabled: boolean
+  /** Endereço do relay (wss://…). */
+  url: string
+  /** ID fixo deste computador (9 dígitos). */
+  hostId: string
+  /** Token de acesso atual (16 caracteres). Fica só na tela deste computador. */
+  token: string
+  status: RemoteRelayStatus
+  error: string | null
+}
+
 /** Conteúdo do QR (antes de virar base64url). */
 export interface RemotePairingPayload {
   v: number
@@ -61,7 +116,8 @@ export type RemoteClearFrame =
   | { t: 'denied'; reason: RemoteDeniedReason; message: string }
   | { t: 'enc'; n: string; b: string }
 
-export type RemoteDeniedReason = 'expired' | 'revoked' | 'paused' | 'invalid' | 'version'
+/** 'offline' vem do relay: o computador não está conectado a ele agora. */
+export type RemoteDeniedReason = 'expired' | 'revoked' | 'paused' | 'invalid' | 'version' | 'offline'
 
 /** Corpo cifrado do quadro 'pair'. */
 export interface RemotePairRequest {
@@ -223,6 +279,8 @@ export interface RemoteHostState {
   devices: RemoteDeviceInfo[]
   /** Último erro do servidor ou do túnel, para mostrar na tela. */
   error: string | null
+  /** Acesso por código pelo relay. */
+  relay: RemoteRelayState
 }
 
 export interface RemotePairingOffer {
@@ -245,6 +303,51 @@ export interface RemoteSnapshot {
   /** Conversas assinadas por algum dispositivo (ids pedidos em 'watch'). */
   conversations: RemoteConversation[]
 }
+
+// ---------------------------------------------------------------------------
+// Desktop como cliente: este OsvaCode acessa outro OsvaCode desktop (como o celular faz)
+// ---------------------------------------------------------------------------
+
+export type RemoteClientConnection = 'idle' | 'connecting' | 'online' | 'offline' | 'paused'
+
+/** Computador pareado por este desktop, sem a chave (ela fica só no processo principal). */
+export interface RemoteHostEntry {
+  id: string
+  hostName: string
+  urls: string[]
+  pairedAt: number
+  lastConnectedAt: number | null
+}
+
+/** Estado do acesso a outro computador, como a janela mostra. */
+export interface RemoteClientState {
+  hosts: RemoteHostEntry[]
+  /** Relay usado para conectar por código (ID + token). Vazio = não configurado. */
+  relayUrl: string
+  /** Computador escolhido (conectado, conectando ou tentando de novo). */
+  activeHostId: string | null
+  connection: RemoteClientConnection
+  /** Motivo do estado atual (queda, pausa...), em português. */
+  detail: string | null
+  latencyMs: number | null
+  /** Nome do computador sendo pareado agora. */
+  pairingHost: string | null
+  /** Resultado do último pareamento que falhou. */
+  pairError: string | null
+  status: RemoteHostStatus | null
+  sessions: RemoteSessionSummary[]
+  terminals: RemoteTerminalInfo[]
+  /** Conversa assinada, com as mensagens. */
+  conversation: RemoteConversation | null
+}
+
+/** Mensagens que a janela pode mandar ao computador remoto (o resto o processo principal cuida). */
+export type RemoteClientRequest = Exclude<RemoteClientMessage, { type: 'ping' } | { type: 'forget' }>
+
+/** Eventos pontuais do computador remoto que não cabem no estado (terminais e avisos). */
+export type RemoteClientEvent =
+  | Extract<RemoteHostMessage, { type: 'term-opened' | 'term-history' | 'term-data' | 'term-exit' | 'error' }>
+  | { type: 'notice'; message: string }
 
 /** Pedidos do processo principal para a janela do desktop executar. */
 export type RemoteRendererCommand =

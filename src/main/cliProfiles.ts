@@ -65,6 +65,21 @@ export function resolveProfileId(
 }
 
 /**
+ * Configuração com a conta escolhida na conversa no lugar da conta ativa global.
+ * `undefined` mantém a global; `null` usa a conta padrão do sistema.
+ * Conta que não existe mais (apagada) também mantém a global.
+ */
+export function withConversationProfile(
+  config: TerminalCliConfig | undefined,
+  agent: CliAgentId,
+  profileId: string | null | undefined
+): TerminalCliConfig | undefined {
+  if (profileId === undefined || !config) return config
+  if (profileId !== null && !cliProfilesFor(agent, config).some((profile) => profile.id === profileId)) return config
+  return { ...config, activeProfiles: { ...(config.activeProfiles ?? {}), [agent]: profileId } }
+}
+
+/**
  * Variáveis de ambiente que isolam credenciais, histórico e estado do perfil.
  * Para o perfil padrão (`null`), retorna `{}` e usa os diretórios padrão do sistema.
  */

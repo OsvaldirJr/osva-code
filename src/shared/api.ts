@@ -51,6 +51,9 @@ import type {
   MiniAppSummary
 } from './miniApps'
 import type {
+  RemoteClientEvent,
+  RemoteClientRequest,
+  RemoteClientState,
   RemoteHostState,
   RemotePairingOffer,
   RemoteRendererCommand,
@@ -146,6 +149,11 @@ export interface OsvaCodeApi {
   /** Entra em modo anônimo/local: sem conta e sem Open WebUI; conversas ficam só neste computador. */
   loginAnonymous: () => Promise<AuthSession>
   logout: () => Promise<void>
+  /** JSON das conversas salvas do usuário (arquivo em userData), ou null se ainda não houver. */
+  conversationsLoad: (userId: string) => Promise<string | null>
+  conversationsSave: (userId: string, json: string) => Promise<void>
+  /** Gravação síncrona para o fechamento da janela (beforeunload). */
+  conversationsSaveSync: (userId: string, json: string) => void
   onChatEvent: (callback: (payload: ChatEventPayload) => void) => () => void
   /** Porta local dos webhooks de GitHub, Slack e das outras ferramentas. */
   hookPort: () => Promise<number>
@@ -248,6 +256,10 @@ export interface OsvaCodeApi {
   remoteRevoke: (deviceId: string) => Promise<RemoteHostState>
   /** Abre ou fecha o túnel público até o acesso remoto. */
   remoteSetTunnel: (on: boolean) => Promise<RemoteHostState>
+  /** Liga/desliga o acesso por código pelo relay e troca o endereço dele. */
+  remoteConfigureRelay: (input: { enabled?: boolean; url?: string }) => Promise<RemoteHostState>
+  /** Gera outro token de acesso; o antigo para de valer (quem já pareou continua). */
+  remoteRegenerateToken: () => Promise<RemoteHostState>
   onRemoteState: (callback: (state: RemoteHostState) => void) => () => void
   /** O par acabou de usar o QR: a tela de pareamento fecha. */
   onRemotePaired: (callback: (deviceName: string) => void) => () => void
@@ -256,6 +268,24 @@ export interface OsvaCodeApi {
   onRemoteCommand: (callback: (command: RemoteRendererCommand) => void) => () => void
   /** O prompt vindo do celular não entrou na conversa; o host avisa quem está olhando. */
   remotePromptRejected: (conversationId: string, message: string) => void
+  /** Acesso a outro OsvaCode desktop: computadores pareados, conexão e o que o outro mostra. */
+  remoteClientState: () => Promise<RemoteClientState>
+  /** Pareia com o link (osvacode://pair?p=…) copiado no Acesso remoto do outro computador. */
+  remoteClientPair: (link: string) => Promise<RemoteClientState>
+  /** Relay usado para conectar por código. Vazio = o padrão do app. */
+  remoteClientSetRelay: (url: string) => Promise<RemoteClientState>
+  remoteClientCancelPairing: () => Promise<RemoteClientState>
+  remoteClientConnect: (hostId: string) => Promise<RemoteClientState>
+  remoteClientDisconnect: () => Promise<RemoteClientState>
+  /** Tenta conectar de novo agora, sem esperar o próximo intervalo. */
+  remoteClientRetry: () => Promise<RemoteClientState>
+  /** Esquece o computador (e pede para ele remover este desktop, se estiver conectado). */
+  remoteClientForget: (hostId: string) => Promise<RemoteClientState>
+  /** Mensagem para o outro computador. False se não estiver conectado. */
+  remoteClientSend: (request: RemoteClientRequest) => Promise<boolean>
+  onRemoteClientState: (callback: (state: RemoteClientState) => void) => () => void
+  /** Saída dos terminais e avisos do outro computador. */
+  onRemoteClientEvent: (callback: (event: RemoteClientEvent) => void) => () => void
   /** Mini Apps instalados em ~/.osvacode/mini-apps. */
   miniAppsList: () => Promise<MiniAppSummary[]>
   /** Pedido do app pela ponte window.osva; a permissão é conferida no processo principal. */
