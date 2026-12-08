@@ -22,7 +22,16 @@ import { colors } from '../theme'
 
 const BOTTOM_SLACK = 48
 
-export function ConversationScreen({ session, onBack }: { session: RemoteSessionSummary; onBack: () => void }) {
+export function ConversationScreen({
+  session,
+  onBack,
+  firstMessage
+}: {
+  session: RemoteSessionSummary
+  onBack: () => void
+  /** Conversa recém-criada pelo celular: mostra a mensagem enquanto o computador não manda o conteúdo. */
+  firstMessage?: string
+}) {
   const store = useRemoteStore()
   const insets = useSafeAreaInsets()
   const { conversation: current, sessions, connection } = useRemote()
@@ -105,6 +114,11 @@ export function ConversationScreen({ session, onBack }: { session: RemoteSession
           }
           ListEmptyComponent={<Text style={styles.empty}>Nenhuma mensagem ainda.</Text>}
         />
+      ) : firstMessage ? (
+        <View style={[styles.flex, styles.content]}>
+          <MessageView message={{ kind: 'user', id: 'first', content: firstMessage, images: 0 }} onPermission={onPermission} disabled />
+          <ActivityIndicator color={colors.accent} />
+        </View>
       ) : (
         <View style={[styles.flex, styles.loading]}>
           {online ? <ActivityIndicator color={colors.accent} /> : <Text style={styles.empty}>Aguardando conexão…</Text>}

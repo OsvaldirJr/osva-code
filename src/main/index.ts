@@ -1280,6 +1280,13 @@ function registerIpc(): void {
   ipcMain.on('remote:prompt-rejected', (_event, conversationId: string, message: string) =>
     remoteHost?.promptRejected(String(conversationId), String(message))
   )
+  ipcMain.on('remote:start-result', (_event, ref: string, conversationId: string | null, error: string | null) => {
+    const id = typeof conversationId === 'string' && conversationId ? conversationId : null
+    remoteHost?.startResult(
+      String(ref),
+      id ? { conversationId: id } : { error: String(error || 'O computador não conseguiu criar a conversa.') }
+    )
+  })
 
   // Acesso a outro OsvaCode desktop
   // Segundo plano: iniciar com o sistema, escondido na bandeja

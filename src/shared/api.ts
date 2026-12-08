@@ -283,6 +283,8 @@ export interface OsvaCodeApi {
   onRemoteCommand: (callback: (command: RemoteRendererCommand) => void) => () => void
   /** O prompt vindo do celular não entrou na conversa; o host avisa quem está olhando. */
   remotePromptRejected: (conversationId: string, message: string) => void
+  /** Resposta ao 'start' do celular: o id da conversa criada, ou o erro. */
+  remoteStartResult: (ref: string, conversationId: string | null, error: string | null) => void
   /** Acesso a outro OsvaCode desktop: computadores pareados, conexão e o que o outro mostra. */
   remoteClientState: () => Promise<RemoteClientState>
   /** Pareia com o link (osvacode://pair?p=…) copiado no Acesso remoto do outro computador. */

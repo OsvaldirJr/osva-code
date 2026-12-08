@@ -189,6 +189,7 @@ const api: OsvaCodeApi = {
     return () => ipcRenderer.removeListener('remote:paired', listener)
   },
   remotePublish: (snapshot) => ipcRenderer.send('remote:publish', snapshot),
+  remoteStartResult: (ref, conversationId, error) => ipcRenderer.send('remote:start-result', ref, conversationId, error),
   remotePromptRejected: (conversationId, message) =>
     ipcRenderer.send('remote:prompt-rejected', conversationId, message),
   onRemoteCommand: (callback) => {
