@@ -101,6 +101,7 @@ import { MINI_APP_EXTENSION, MINI_APP_SCHEME, type MiniAppCallMethod, type MiniA
 import {
   createWorkspaceWorktree,
   currentGitBranch,
+  workspaceGitStatus,
   listWorkspaceFiles,
   openInVscode,
   readWorkspaceFile,
@@ -520,6 +521,7 @@ function registerIpc(): void {
     createWorkspaceWorktree(folder, slug)
   )
   ipcMain.handle('workspace:git-branch', (_event, folder: string) => currentGitBranch(folder))
+  ipcMain.handle('workspace:git-status', (_event, folder: string) => workspaceGitStatus(folder))
   ipcMain.handle('plugins:catalog', (_event, serverUrl?: string) =>
     fetchPluginsCatalog(serverUrl ?? settings.plugins?.serverUrl)
   )

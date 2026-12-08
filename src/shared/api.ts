@@ -38,6 +38,7 @@ import type {
   SyncMessage,
   SyncPushPayload,
   WorkspaceDocument,
+  WorkspaceFileStatus,
   WorkspaceFileContent,
   TerminalCliConfig,
   TerminalEvent,
@@ -183,6 +184,8 @@ export interface OsvaCodeApi {
   createWorktree: (folder: string, slug: string) => Promise<{ path: string; branch: string }>
   /** Branch git atual da pasta; null se não for um repositório. */
   gitBranch: (folder: string) => Promise<string | null>
+  /** Arquivos novos/modificados segundo o git (caminho relativo à pasta); null fora de um repositório. */
+  gitStatus: (folder: string) => Promise<Record<string, WorkspaceFileStatus> | null>
   /** Consulta o catálogo de plugins no servidor configurado. */
   fetchPluginsCatalog: (serverUrl?: string) => Promise<PluginCatalogResult>
   /** Pega (e limpa) o pedido de instalação vindo de um link osvacode://plugin/install. */

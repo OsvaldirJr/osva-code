@@ -36,6 +36,9 @@
 - Instância única e links só com `app.isPackaged`: o dev usa a mesma pasta de dados do app instalado e não pode ser fechado por ele. Para testar o link, use o app empacotado.
 - Para rodar `tsc` numa worktree sem dependências: junction `node_modules` → `../../osva-code/node_modules` e depois `cmd /c rmdir node_modules` (nunca Remove-Item, que pode apagar o conteúdo).
 
+## Painel de documentos (Workbench.tsx, aba files)
+- Arquivos alterados coloridos: laranja `--warn` = modificado (M), verde `--ok` = novo (N); pastas com algo alterado dentro ganham a cor e um ponto. Fonte: `workspaceGitStatus` (IPC `workspace:git-status`, `git status --porcelain -z` com o prefixo da subpasta removido); sem git, usa os `FileChange` da conversa. Relê ao abrir a aba, ao salvar, quando o agente muda arquivos e no foco da janela.
+
 ## Composer
 - Selo da branch git embaixo do chat (`components/GitBranchBadge.tsx`, IPC `workspace:git-branch` → `currentGitBranch`); relê ao trocar pasta, ao fim de cada resposta e no foco da janela.
 

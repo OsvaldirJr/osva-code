@@ -2,7 +2,7 @@ import { spawn, spawnSync } from 'child_process'
 import { closeSync, existsSync, mkdirSync, openSync, readFileSync, readSync, readdirSync, statSync, unlinkSync, writeFileSync } from 'fs'
 import { basename, dirname, isAbsolute, relative, resolve, sep } from 'path'
 import { changeBetween } from './changes'
-import type { FileChange, WorkspaceDocument, WorkspaceFileContent } from '../shared/types'
+import type { FileChange, WorkspaceDocument, WorkspaceFileContent, WorkspaceFileStatus } from '../shared/types'
 
 const SKIP = new Set([
   'node_modules',
@@ -64,7 +64,8 @@ export function createWorkspaceWorktree(folder: string, slug: string): { path: s
   return { path: dest, branch }
 }
 
-function gitOutput(folder: string, args: string[]): Promise<string | null> {
+/** Saída crua do git (pode ser vazia); null se o comando falhar, por exemplo fora de um repositório. */
+function gitRaw(folder: string, args: string[]): Promise<string | null> {
   return new Promise((resolvePromise) => {
     const child = spawn('git', args, { cwd: folder, windowsHide: true })
     let out = ''
@@ -72,8 +73,50 @@ function gitOutput(folder: string, args: string[]): Promise<string | null> {
       out += chunk.toString('utf8')
     })
     child.on('error', () => resolvePromise(null))
-    child.on('close', (code) => resolvePromise(code === 0 ? out.trim() || null : null))
+    child.on('close', (code) => resolvePromise(code === 0 ? out : null))
   })
+}
+
+async function gitOutput(folder: string, args: string[]): Promise<string | null> {
+  const out = await gitRaw(folder, args)
+  return out?.trim() || null
+}
+
+const MAX_STATUS_ENTRIES = 5000
+
+/**
+ * Arquivos alterados segundo o git, relativos à pasta (com barras /): novos (inclui os não
+ * rastreados) ou modificados. Apagados ficam de fora, já que não aparecem na lista de documentos.
+ * null se a pasta não estiver num repositório git.
+ */
+export async function workspaceGitStatus(folder: string): Promise<Record<string, WorkspaceFileStatus> | null> {
+  if (!folder || !existsSync(folder)) return null
+  // O git devolve caminhos a partir da raiz do repositório; o prefixo leva à pasta aberta.
+  const prefix = await gitRaw(folder, ['rev-parse', '--show-prefix'])
+  if (prefix === null) return null
+  const base = prefix.trim()
+  const out = await gitRaw(folder, ['status', '--porcelain=v1', '-z', '--untracked-files=all'])
+  if (out === null) return null
+  const result: Record<string, WorkspaceFileStatus> = {}
+  const entries = out.split('\0')
+  let count = 0
+  for (let i = 0; i < entries.length && count < MAX_STATUS_ENTRIES; i++) {
+    const entry = entries[i]
+    if (entry.length < 4) continue
+    const x = entry[0]
+    const y = entry[1]
+    const path = entry.slice(3)
+    // Renomeado/copiado: o próximo item é o caminho antigo.
+    if (x === 'R' || x === 'C') i++
+    if (!path.startsWith(base)) continue
+    const conflict = x === 'U' || y === 'U' || (x === 'A' && y === 'A') || (x === 'D' && y === 'D')
+    if (!conflict && (x === 'D' || y === 'D')) continue
+    const status: WorkspaceFileStatus =
+      !conflict && (x === '?' || x === 'A' || x === 'R' || x === 'C') ? 'added' : 'modified'
+    result[path.slice(base.length)] = status
+    count++
+  }
+  return result
 }
 
 /** Branch atual da pasta (ou o hash curto se o HEAD estiver solto); null fora de um repositório git. */

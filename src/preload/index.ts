@@ -107,6 +107,7 @@ const api: OsvaCodeApi = {
     ipcRenderer.invoke('workspace:open-vscode', folder, relativePath),
   createWorktree: (folder, slug) => ipcRenderer.invoke('workspace:create-worktree', folder, slug),
   gitBranch: (folder) => ipcRenderer.invoke('workspace:git-branch', folder),
+  gitStatus: (folder) => ipcRenderer.invoke('workspace:git-status', folder),
   fetchPluginsCatalog: (serverUrl) => ipcRenderer.invoke('plugins:catalog', serverUrl),
   takePluginInstallRequest: () => ipcRenderer.invoke('plugins:take-install-request'),
   onPluginInstallReady: (callback) => {

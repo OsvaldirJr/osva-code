@@ -6166,6 +6166,42 @@ body.docs-resizing {
   flex-shrink: 0;
 }
 
+/* Arquivos alterados (git ou edições do agente): laranja = modificado, verde = novo */
+.docs-item.status-modified .docs-item-name,
+.docs-item.status-modified .docs-item-status {
+  color: var(--warn);
+}
+
+.docs-item.status-added .docs-item-name,
+.docs-item.status-added .docs-item-status {
+  color: var(--ok);
+}
+
+.docs-item-status {
+  flex-shrink: 0;
+  width: 14px;
+  text-align: center;
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.docs-item-dot {
+  flex-shrink: 0;
+  width: 6px;
+  height: 6px;
+  margin: 0 4px;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+.docs-item.status-modified .docs-item-dot {
+  color: var(--warn);
+}
+
+.docs-item.status-added .docs-item-dot {
+  color: var(--ok);
+}
+
 .docs-open-btn {
   display: inline-flex;
   align-items: center;
