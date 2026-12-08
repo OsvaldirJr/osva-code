@@ -13,6 +13,7 @@ import {
   REMOTE_DEFAULT_PORT,
   REMOTE_PAIRING_TTL_MS,
   REMOTE_PROTOCOL_VERSION,
+  REMOTE_TOKEN_OFFER_ID,
   REMOTE_WS_PATH,
   type RemoteClearFrame,
   type RemoteClientMessage,
@@ -24,13 +25,26 @@ import {
   type RemotePairRequest,
   type RemotePairingOffer,
   type RemotePermissionDecision,
+  type RemoteRelayState,
+  type RemoteRelayStatus,
   type RemoteRendererCommand,
   type RemoteSnapshot,
   type RemoteTerminalInfo
 } from '../shared/remote'
-import { createRemoteCrypto, encodePairingLink, fromBase64, toBase64, type RemoteChannel } from '../shared/remoteCrypto'
+import {
+  createRemoteCrypto,
+  encodePairingLink,
+  fromBase64,
+  generateAccessToken,
+  generateHostId,
+  normalizeRelayUrl,
+  relayConnectUrl,
+  toBase64,
+  type RemoteChannel
+} from '../shared/remoteCrypto'
 import type { TerminalEvent, TerminalSessionInfo } from '../shared/types'
-import { loadRemoteStore, saveRemoteStore, type StoredDevice } from './remoteStore'
+import { RelayLink } from './remoteRelay'
+import { loadRemoteStore, saveRemoteStore, type StoredDevice, type StoredRelay } from './remoteStore'
 import { createTunnel } from './tunnel'
 
 const crypto = createRemoteCrypto(nacl)
@@ -131,6 +145,14 @@ export class RemoteHost {
   private failures: number[] = []
   private pingTimer: ReturnType<typeof setInterval> | null = null
   private lastWatch = ''
+  /** Acesso por código pelo relay (null até a primeira configuração). */
+  private relay: StoredRelay | null = null
+  private relayLink: RelayLink | null = null
+  /** URL com que a ligação atual foi aberta, para reabrir quando o endereço muda. */
+  private relayLinkUrl = ''
+  private relayStatus: RemoteRelayStatus = 'off'
+  private relayError: string | null = null
+  private tokenKey: Uint8Array | null = null
 
   constructor(deps: RemoteHostDeps) {
     this.deps = deps
@@ -144,6 +166,8 @@ export class RemoteHost {
     const stored = loadRemoteStore()
     this.devices = stored.devices
     this.enabled = stored.enabled
+    this.relay = stored.relay
+    this.tokenKey = this.relay ? crypto.tokenKey(this.relay.token) : null
     if (this.enabled) {
       try {
         await this.listen()
@@ -152,6 +176,7 @@ export class RemoteHost {
         this.enabled = false
       }
     }
+    this.syncRelay()
     this.emitState()
   }
 
@@ -167,6 +192,7 @@ export class RemoteHost {
       tunnelUrl: this.tunnel.url(),
       tunnelBusy: this.tunnelBusy,
       error: this.error,
+      relay: this.relayState(),
       devices: this.devices.map((device) => ({
         id: device.id,
         name: device.name,
@@ -195,6 +221,42 @@ export class RemoteHost {
       this.offer = null
       this.closeServer('paused', 'O acesso remoto foi pausado no computador.')
     }
+    this.persist()
+    this.syncRelay()
+    this.emitState()
+    return this.state()
+  }
+
+  /** Liga/desliga o acesso por código e troca o endereço do relay. Ligar liga o acesso remoto. */
+  async configureRelay(input: { enabled?: boolean; url?: string }): Promise<RemoteHostState> {
+    const relay = this.ensureRelay()
+    this.relayError = null
+    if (typeof input.url === 'string') {
+      const url = input.url.trim() ? normalizeRelayUrl(input.url) : ''
+      if (url === null) {
+        this.relayError = 'Endereço do relay inválido. Use algo como relay.seudominio.com.'
+        this.emitState()
+        return this.state()
+      }
+      relay.url = url
+    }
+    if (typeof input.enabled === 'boolean') relay.enabled = input.enabled
+    if (relay.enabled && !relay.url) {
+      relay.enabled = false
+      this.relayError = 'Informe o endereço do relay antes de ligar.'
+    }
+    this.persist()
+    if (relay.enabled && !this.enabled) await this.setEnabled(true)
+    this.syncRelay()
+    this.afterAddressChange()
+    return this.state()
+  }
+
+  /** Gera outro token. Quem já pareou continua com a própria chave; o token antigo para de valer. */
+  regenerateToken(): RemoteHostState {
+    const relay = this.ensureRelay()
+    relay.token = generateAccessToken(crypto.random)
+    this.tokenKey = crypto.tokenKey(relay.token)
     this.persist()
     this.emitState()
     return this.state()
@@ -272,7 +334,77 @@ export class RemoteHost {
 
   shutdown(): void {
     this.tunnel.stop()
+    this.stopRelayLink()
     this.closeServer('paused', 'O OsvaCode foi fechado no computador.')
+  }
+
+  // -------------------------------------------------------------------------
+  // Relay
+  // -------------------------------------------------------------------------
+
+  private ensureRelay(): StoredRelay {
+    if (!this.relay) {
+      this.relay = {
+        enabled: false,
+        url: '',
+        hostId: generateHostId(crypto.random),
+        secret: toBase64(crypto.random(32)),
+        token: generateAccessToken(crypto.random)
+      }
+      this.tokenKey = crypto.tokenKey(this.relay.token)
+    }
+    return this.relay
+  }
+
+  private relayState(): RemoteRelayState {
+    return {
+      enabled: Boolean(this.relay?.enabled),
+      url: this.relay?.url ?? '',
+      hostId: this.relay?.hostId ?? '',
+      token: this.relay?.token ?? '',
+      status: this.relayStatus,
+      error: this.relayError
+    }
+  }
+
+  /** Liga a ligação com o relay quando deve estar ligada; reabre se o endereço mudou. */
+  private syncRelay(): void {
+    const relay = this.relay
+    const shouldRun = Boolean(this.enabled && relay?.enabled && relay.url)
+    if (!shouldRun || !relay) {
+      this.stopRelayLink()
+      return
+    }
+    if (this.relayLink && this.relayLinkUrl === relay.url) return
+    this.stopRelayLink()
+    this.relayLinkUrl = relay.url
+    this.relayLink = new RelayLink({
+      url: relay.url,
+      hostId: relay.hostId,
+      secret: relay.secret,
+      onIncoming: (socket, address) => {
+        if (!this.enabled) {
+          socket.terminate()
+          return
+        }
+        this.accept(socket, address)
+      },
+      onStatus: (status, error) => {
+        if (status === this.relayStatus && error === this.relayError) return
+        this.relayStatus = status
+        this.relayError = error
+        this.emitState()
+      }
+    })
+    this.relayLink.start()
+  }
+
+  private stopRelayLink(): void {
+    const link = this.relayLink
+    this.relayLink = null
+    this.relayLinkUrl = ''
+    link?.stop()
+    this.relayStatus = 'off'
   }
 
   // -------------------------------------------------------------------------
@@ -328,9 +460,11 @@ export class RemoteHost {
     return lanAddresses().map((ip) => `ws://${ip}:${this.port}${REMOTE_WS_PATH}`)
   }
 
+  /** Endereços para conectar, em ordem: rede local, relay (fixo) e túnel. */
   private urls(): string[] {
     const tunnel = this.tunnel.url()
     const list = this.lanUrls()
+    if (this.relay?.enabled && this.relay.url && this.enabled) list.push(relayConnectUrl(this.relay.url, this.relay.hostId))
     if (tunnel) list.push(`${tunnel.replace(/^http/, 'ws')}${REMOTE_WS_PATH}`)
     return list
   }
@@ -348,7 +482,7 @@ export class RemoteHost {
         socket.destroy()
         return
       }
-      wss.handleUpgrade(request, socket, head, (ws) => this.accept(ws, request))
+      wss.handleUpgrade(request, socket, head, (ws) => this.accept(ws, request.socket.remoteAddress ?? ''))
     })
     return new Promise((resolve, reject) => {
       const tryListen = (port: number): void => {
@@ -393,7 +527,7 @@ export class RemoteHost {
 
   private persist(): void {
     try {
-      saveRemoteStore(this.enabled, this.devices)
+      saveRemoteStore(this.enabled, this.devices, this.relay)
     } catch (err) {
       this.error = `Não foi possível salvar os dispositivos: ${err instanceof Error ? err.message : String(err)}`
     }
@@ -424,10 +558,11 @@ export class RemoteHost {
   // Conexões
   // -------------------------------------------------------------------------
 
-  private accept(socket: WebSocket, request: IncomingMessage): void {
+  /** Conexão nova, da rede/túnel (servidor local) ou do relay (já repassada). */
+  private accept(socket: WebSocket, address: string): void {
     const client: Client = {
       socket,
-      address: request.socket.remoteAddress ?? '',
+      address,
       challenge: crypto.random(32),
       deviceId: null,
       channel: null,
@@ -561,22 +696,38 @@ export class RemoteHost {
       this.deny(client, 'invalid', 'Muitas tentativas de pareamento erradas. Espere um minuto e tente de novo.')
       return
     }
-    const offer = this.offer
-    if (!offer || frame.offerId !== offer.offerId) {
-      this.fail(client, 'expired', 'Este QR não vale mais. Gere outro no computador.')
-      return
-    }
-    if (Date.now() > offer.expiresAt) {
-      this.offer = null
-      this.fail(client, 'expired', 'O QR venceu. Gere outro no computador.')
-      return
+    // Pareamento por código (token fixo, pelo relay) ou pelo QR (oferta de uso único)
+    const usingToken = frame.offerId === REMOTE_TOKEN_OFFER_ID
+    let key: Uint8Array
+    if (usingToken) {
+      if (!this.relay?.enabled || !this.tokenKey) {
+        this.fail(client, 'invalid', 'O acesso por código está desligado neste computador.')
+        return
+      }
+      key = this.tokenKey
+    } else {
+      const offer = this.offer
+      if (!offer || frame.offerId !== offer.offerId) {
+        this.fail(client, 'expired', 'Este QR não vale mais. Gere outro no computador.')
+        return
+      }
+      if (Date.now() > offer.expiresAt) {
+        this.offer = null
+        this.fail(client, 'expired', 'O QR venceu. Gere outro no computador.')
+        return
+      }
+      key = offer.key
     }
     const request =
       typeof frame.nonce === 'string' && typeof frame.box === 'string'
-        ? crypto.openJson<RemotePairRequest>(offer.key, frame.nonce, frame.box)
+        ? crypto.openJson<RemotePairRequest>(key, frame.nonce, frame.box)
         : null
     if (!request || request.challenge !== toBase64(client.challenge) || typeof request.clientNonce !== 'string') {
-      this.fail(client, 'invalid', 'O pareamento não confere.')
+      this.fail(
+        client,
+        'invalid',
+        usingToken ? 'Código de acesso errado. Confira o token no computador.' : 'O pareamento não confere.'
+      )
       return
     }
     let clientNonce: Uint8Array
@@ -587,8 +738,8 @@ export class RemoteHost {
       return
     }
     if (client.socket.readyState !== WebSocket.OPEN) return
-    // a oferta vale uma vez só
-    this.offer = null
+    // a oferta do QR vale uma vez só; o token continua valendo até ser trocado
+    if (!usingToken) this.offer = null
 
     const device: StoredDevice = {
       id: randomUUID(),
@@ -601,7 +752,7 @@ export class RemoteHost {
     this.devices = [...this.devices, device]
     this.persist()
 
-    const pairing = crypto.channel(offer.key)
+    const pairing = crypto.channel(key)
     client.socket.send(
       JSON.stringify(pairing.seal({ type: 'paired', deviceId: device.id, deviceKey: device.key, hostName: hostname() }))
     )

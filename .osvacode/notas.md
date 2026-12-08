@@ -14,6 +14,20 @@
 ## Worktrees e menu lateral
 - O app cria worktrees em `<pai>/<projeto>-worktrees/<id8>` (`src/main/workspaceActions.ts`).
 - O menu lateral agrupa por `projectFolder()` (`App.tsx`): worktrees (`-worktrees/`, `.claude/worktrees/`, `.worktrees/`) caem no grupo do projeto principal e ganham um selo com o nome da worktree. A detecção é só pelo caminho, sem chamar o git.
+- O "+" das abas (`newAgentTab` em `App.tsx`) tem dois modos, lembrados em localStorage: "Nova worktree" (conversa vazia numa worktree nova) e "Handoff" (mesma pasta/branch, com cópia das mensagens via `handoffMessages`). Sem `cliSessions`, o CLI da conversa nova recebe o histórico inteiro na primeira mensagem.
+
+## Contas dos CLIs
+- Contas extras ficam em `settings.terminal.profiles` (pasta isolada em `~/.osvacode/cli-profiles/<agente>/<id>`, `src/main/cliProfiles.ts`); "Padrão" é a conta do sistema. `activeProfiles` é a conta ativa global.
+- Cada conversa pode fixar a sua em `Conversation.cliProfileId` (ausente = global; null = Padrão), escolhida no "+" das abas. Vai em `ChatSendOptions.cliProfileId` e o main aplica com `withConversationProfile()` antes do `runCliAgent`. O terminal integrado e os indicadores de uso continuam na conta global.
+
+## Acesso remoto
+- Protocolo e criptografia em `src/shared/remote.ts` e `remoteCrypto.ts` (NaCl secretbox, pareamento por link/QR de uso único, chave por dispositivo).
+- Host (este PC acessado pelo celular ou por outro desktop): `src/main/remoteHost.ts`; dispositivos em `<userData>/remote.json`; a janela publica o espelho das conversas por `remoteMirror.ts`.
+- Desktop como cliente (seção "Computadores" do menu): `src/main/remoteClient.ts` (adaptação de `mobile/src/connection/RemoteConnection.ts` com o `ws` do Node), computadores pareados em `<userData>/remote-hosts.json` com a chave cifrada pelo safeStorage; tela em `components/RemoteComputersPanel.tsx`; IPC `remote-client:*`. A chave nunca vai à janela.
+- Pareamento entre desktops: no outro PC, Acesso remoto → parear → "Copiar link"; colar em Computadores.
+- Acesso por código (relay): servidor em `relay/` (Node + ws, README com deploy na VPS). O host mantém `/host` aberto (`src/main/remoteRelay.ts`) com ID fixo de 9 dígitos + segredo; o cliente abre `/connect?id=`, o host abre `/accept`. Código = ID + token de 16 chars (Crockford base32); pareamento pelo frame 'pair' com `offerId='token'` e chave `tokenKey(token)`. Relay só repassa quadros cifrados. ID/segredo/token em `remote.json` (`StoredRelay`). Endereço do relay no cliente: desktop em `remote-hosts.json`, celular no SecureStore (`osvacode.relay.v1`). `REMOTE_DEFAULT_RELAY_URL` em `shared/remote.ts` embute um padrão.
+- Com qualquer túnel aberto (ou relay ligado) (Acesso remoto ou webhooks), `src/main/keepAwake.ts` segura o `powerSaveBlocker('prevent-display-sleep')`: monitor ligado e tela sem bloquear por inatividade. Ligado pelo `onState` do RemoteHost e pelo `refreshTray()` (todo caminho do túnel das automações passa por ele).
+- `mobile/` não tem node_modules instalado aqui: mudanças nele não dão para checar. Teste de ponta a ponta possível empacotando host+cliente com o esbuild do projeto e rodando no `electron.exe` com userData temporário.
 
 ## Desempenho do chat
 - O texto do campo do chat é estado do `App` (componente enorme): cada tecla redesenha o App. Por isso `MessageView`, `ToolCallCard`, `ToolActivityGroup` e `AgentCard` são `memo`; os callbacks passados a eles precisam continuar estáveis (`useCallback`).

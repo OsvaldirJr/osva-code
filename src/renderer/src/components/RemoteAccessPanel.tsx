@@ -1,6 +1,21 @@
 import { useEffect, useRef, useState } from 'react'
-import { Check, ChevronDown, ChevronRight, Copy, Globe, Loader2, QrCode, Smartphone, Wifi } from 'lucide-react'
-import type { RemoteDeviceInfo, RemoteHostState, RemotePairingOffer } from '../../../shared/remote'
+import {
+  Check,
+  ChevronDown,
+  ChevronRight,
+  Copy,
+  Eye,
+  EyeOff,
+  Globe,
+  KeyRound,
+  Loader2,
+  QrCode,
+  RotateCw,
+  Smartphone,
+  Wifi
+} from 'lucide-react'
+import type { RemoteDeviceInfo, RemoteHostState, RemotePairingOffer, RemoteRelayState } from '../../../shared/remote'
+import { formatAccessCode, formatHostId } from '../../../shared/remoteCrypto'
 
 function Switch({
   on,
@@ -55,6 +70,133 @@ function deviceStatus(device: RemoteDeviceInfo, now: number): string {
 
 function errorText(error: unknown): string {
   return error instanceof Error ? error.message : String(error)
+}
+
+const RELAY_STATUS_TEXT: Record<RemoteRelayState['status'], string> = {
+  off: 'Desligado',
+  connecting: 'Conectando ao relay…',
+  online: 'Conectado ao relay: dá para acessar este computador pelo código.',
+  error: 'Erro no relay'
+}
+
+/** Acesso por código: endereço fixo no relay + ID deste computador + token. */
+function RelayCard({
+  relay,
+  run
+}: {
+  relay: RemoteRelayState
+  run: (action: () => Promise<RemoteHostState>) => Promise<void>
+}): JSX.Element {
+  const [url, setUrl] = useState(relay.url)
+  const [showToken, setShowToken] = useState(false)
+  const [copied, setCopied] = useState(false)
+  const hasCode = Boolean(relay.hostId && relay.token)
+  const code = hasCode ? formatAccessCode(relay.hostId, relay.token) : ''
+  const hiddenCode = hasCode ? `${formatHostId(relay.hostId)} · ••••-••••-••••-••••` : ''
+
+  const saveUrl = (): void => {
+    void run(() => window.api.remoteConfigureRelay({ url }))
+  }
+
+  const copy = async (): Promise<void> => {
+    try {
+      await navigator.clipboard.writeText(code)
+      setCopied(true)
+      setTimeout(() => setCopied(false), 1500)
+    } catch {
+      setCopied(false)
+    }
+  }
+
+  const regenerate = (): void => {
+    if (
+      !confirm(
+        'Gerar outro token? O código atual para de valer para novos acessos. Quem já pareou continua conectando; para cortar, remova o aparelho na lista.'
+      )
+    ) {
+      return
+    }
+    void run(() => window.api.remoteRegenerateToken())
+  }
+
+  const statusClass = relay.status === 'online' ? 'ok' : relay.status === 'error' ? 'err' : ''
+
+  return (
+    <div className="card">
+      <div className="remote-row">
+        <div className="remote-row-text">
+          <strong className="remote-inline">
+            <KeyRound size={14} /> Acesso por código (relay)
+          </strong>
+          <span className="help">
+            Endereço fixo pelo seu servidor relay: quem tem o código conecta de qualquer lugar, sem QR e sem túnel.
+            Enquanto estiver ligado, o monitor fica sempre ligado.
+          </span>
+        </div>
+        <Switch
+          on={relay.enabled}
+          label="Acesso por código"
+          disabled={!relay.url && !url.trim()}
+          onToggle={() =>
+            void run(() =>
+              window.api.remoteConfigureRelay(
+                relay.enabled ? { enabled: false } : { enabled: true, ...(url.trim() !== relay.url ? { url } : {}) }
+              )
+            )
+          }
+        />
+      </div>
+
+      <form
+        className="perm-row"
+        onSubmit={(event) => {
+          event.preventDefault()
+          saveUrl()
+        }}
+      >
+        <input
+          className="remote-relay-input"
+          value={url}
+          placeholder="relay.seudominio.com"
+          aria-label="Endereço do relay"
+          onChange={(event) => setUrl(event.target.value)}
+        />
+        <button type="submit" className="ghost remote-inline" disabled={url.trim() === relay.url}>
+          Salvar
+        </button>
+      </form>
+
+      {relay.enabled && (
+        <span className={`status ${statusClass}`}>
+          ● {RELAY_STATUS_TEXT[relay.status]}
+          {relay.error ? ` ${relay.error}` : ''}
+        </span>
+      )}
+      {!relay.enabled && relay.error && <span className="status err">● {relay.error}</span>}
+
+      {hasCode && (
+        <div className="remote-code-box">
+          <span className="help">Código de acesso deste computador</span>
+          <code className="remote-code">{showToken ? code : hiddenCode}</code>
+          <div className="card-actions">
+            <button type="button" className="ghost remote-inline" onClick={() => setShowToken((value) => !value)}>
+              {showToken ? <EyeOff size={14} /> : <Eye size={14} />} {showToken ? 'Esconder' : 'Mostrar'}
+            </button>
+            <button type="button" className="ghost remote-inline" onClick={() => void copy()}>
+              {copied ? <Check size={14} /> : <Copy size={14} />} {copied ? 'Copiado' : 'Copiar código'}
+            </button>
+            <button type="button" className="ghost remote-inline" onClick={regenerate}>
+              <RotateCw size={14} /> Gerar outro token
+            </button>
+          </div>
+          <span className="help">
+            No celular, digite o código na tela de pareamento; em outro OsvaCode, na seção Computadores. Os dois
+            precisam ter o mesmo endereço de relay configurado.
+          </span>
+        </div>
+      )}
+    </div>
+  )
 }
 
 /** Configurações → Acesso remoto: ligar/pausar, endereços, túnel, pareamento e dispositivos. */
@@ -227,8 +369,8 @@ export function RemoteAccessPanel(): JSX.Element {
               {state.tunnelBusy
                 ? 'Abrindo o túnel…'
                 : state.tunnelUrl
-                  ? 'Aberto. O endereço muda a cada abertura; o celular recebe o novo sozinho.'
-                  : 'Para usar o celular fora da mesma Wi‑Fi.'}
+                  ? 'Aberto. O endereço muda a cada abertura; o celular recebe o novo sozinho. Enquanto ele estiver aberto, o monitor fica ligado e a tela não bloqueia por inatividade.'
+                  : 'Para usar o celular fora da mesma Wi‑Fi. Com o túnel aberto, o monitor fica sempre ligado.'}
             </span>
           </div>
           {state.tunnelBusy && <Loader2 size={14} className="remote-spin" />}
@@ -248,6 +390,8 @@ export function RemoteAccessPanel(): JSX.Element {
         {error && <span className="status err">● {error}</span>}
       </div>
 
+      <RelayCard relay={state.relay} run={run} />
+
       <div className="card">
         <strong className="remote-inline">
           <Smartphone size={14} /> Parear celular
@@ -255,6 +399,10 @@ export function RemoteAccessPanel(): JSX.Element {
         <p className="help">
           Instale o app OsvaCode no celular (veja <code>mobile/README.md</code>), toque em parear e leia o QR
           abaixo. O QR vale uma vez e por pouco tempo.
+        </p>
+        <p className="help">
+          Para acessar este computador de outro OsvaCode desktop, gere o QR, abra “Copiar link” e cole o link
+          na seção Computadores do outro desktop.
         </p>
 
         {paired && <span className="status ok">● {paired} pareado</span>}
@@ -283,7 +431,10 @@ export function RemoteAccessPanel(): JSX.Element {
                 </button>
                 {linkOpen && (
                   <div className="remote-link-body">
-                    <p className="help">Se a câmera não ler o QR, cole este link no app do celular.</p>
+                    <p className="help">
+                      Cole este link no app do celular (se a câmera não ler o QR) ou na seção Computadores de
+                      outro OsvaCode desktop.
+                    </p>
                     <div className="perm-row">
                       <code className="remote-link-text">{offer.link}</code>
                       <button className="ghost remote-inline" onClick={() => void copyLink()}>

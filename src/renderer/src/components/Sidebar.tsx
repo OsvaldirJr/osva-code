@@ -2,8 +2,11 @@ import { useEffect, useRef, useState } from 'react'
 import type { AppSettings, RemoteChatStub } from '../../../shared/types'
 import { cliAgentLabel } from '../../../shared/types'
 import { folderKey, folderLabel, projectFolder, shortPath, worktreeInfo, type Conversation } from '../App'
-import { SquarePen, Folder, GitBranch, Trash2, Plug, Settings, Globe, Download, PanelLeftClose, PanelLeftOpen, ChevronDown, ChevronRight, Palette, TerminalSquare, Bot, LayoutGrid } from 'lucide-react'
+import { SquarePen, Folder, GitBranch, Trash2, Plug, Settings, Globe, Download, PanelLeftClose, PanelLeftOpen, ChevronDown, ChevronRight, Palette, TerminalSquare, Bot, LayoutGrid, Monitor } from 'lucide-react'
 import { BrandIcon } from './BrandIcon'
+
+/** Seções do menu lateral; 'computers' é o acesso a outro OsvaCode desktop. */
+export type SidebarSection = 'chats' | 'design' | 'plugins' | 'bots' | 'miniapps' | 'computers'
 
 const SIDEBAR_COLLAPSED_KEY = 'osvacode.sidebar.collapsed'
 const GROUP_COLLAPSED_KEY = 'osvacode.sidebar.groupCollapsed'
@@ -121,8 +124,8 @@ export function Sidebar({
   onNew: () => void
   onDelete: (id: string) => void
   onOpenSettings: () => void
-  section: 'chats' | 'design' | 'plugins' | 'bots' | 'miniapps'
-  onSectionChange: (section: 'chats' | 'design' | 'plugins' | 'bots' | 'miniapps') => void
+  section: SidebarSection
+  onSectionChange: (section: SidebarSection) => void
   /** Com os documentos abertos, a lista de conversas fica só nos ícones. */
   documentsOpen?: boolean
 }): JSX.Element {
@@ -241,6 +244,14 @@ export function Sidebar({
           onClick={() => onSectionChange(section === 'bots' ? 'chats' : 'bots')}
         >
           <Bot size={16} /> <span>Bots</span>
+        </button>
+        <button
+          type="button"
+          title="Computadores: acessar outro OsvaCode desktop"
+          className={section === 'computers' ? 'active' : ''}
+          onClick={() => onSectionChange(section === 'computers' ? 'chats' : 'computers')}
+        >
+          <Monitor size={16} /> <span>Computadores</span>
         </button>
       </nav>
 

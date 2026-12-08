@@ -10,18 +10,39 @@ import { colors } from '../theme'
 /** Lê o QR (ou o link colado) e inicia o pareamento. */
 export function PairingScreen() {
   const store = useRemoteStore()
-  const { pairingHost, pairMessage } = useRemote()
+  const { pairingHost, pairMessage, relayUrl } = useRemote()
   const insets = useSafeAreaInsets()
   const [permission, requestPermission] = useCameraPermissions()
   const [link, setLink] = useState('')
+  const [relayDraft, setRelayDraft] = useState<string | null>(null)
   const [localError, setLocalError] = useState<string | null>(null)
   const lastScan = useRef<{ data: string; at: number } | null>(null)
+  const relayText = relayDraft ?? relayUrl
+
+  const saveRelay = (): void => {
+    if (relayDraft === null) return
+    if (store.setRelayUrl(relayDraft)) {
+      setRelayDraft(null)
+      setLocalError(null)
+    } else {
+      setLocalError('Endereço de relay inválido. Exemplo: relay.seudominio.com')
+    }
+  }
 
   const submit = useCallback(
     (text: string): boolean => {
       const payload = decodePairingLink(text)
       if (!payload) {
-        setLocalError('Isso não é um QR de pareamento do OsvaCode.')
+        const result = store.pairWithCode(text)
+        if (result === 'ok') {
+          setLocalError(null)
+          return true
+        }
+        setLocalError(
+          result === 'no-relay'
+            ? 'Para usar o código, informe o endereço do relay abaixo.'
+            : 'Isso não é um QR, link ou código de acesso do OsvaCode.'
+        )
         return false
       }
       setLocalError(null)
@@ -64,7 +85,7 @@ export function PairingScreen() {
         keyboardShouldPersistTaps="handled"
       >
         <Text style={styles.title}>Parear com o computador</Text>
-        <Text style={styles.muted}>No OsvaCode do computador, abra Configurações → Acesso remoto → Parear e aponte a câmera para o QR.</Text>
+        <Text style={styles.muted}>No OsvaCode do computador, abra Configurações → Acesso remoto → Parear e aponte a câmera para o QR. Com o acesso por código ligado, basta digitar o código lá de baixo.</Text>
 
         {error ? (
           <View style={styles.error}>
@@ -90,13 +111,13 @@ export function PairingScreen() {
           {permission?.granted ? <View pointerEvents="none" style={styles.frame} /> : null}
         </View>
 
-        <Text style={styles.label}>Ou cole o link</Text>
+        <Text style={styles.label}>Ou digite o código de acesso / cole o link</Text>
         <TextInput
           value={link}
           onChangeText={setLink}
-          placeholder="osvacode://pair?p=…"
+          placeholder="482 915 337 · K7MQ-3XZP-9TRA-B2WD"
           placeholderTextColor={colors.muted}
-          autoCapitalize="none"
+          autoCapitalize="characters"
           autoCorrect={false}
           style={styles.input}
           returnKeyType="go"
@@ -105,6 +126,23 @@ export function PairingScreen() {
           }}
         />
         <Button label="Conectar" onPress={() => submit(link)} disabled={!link.trim()} />
+
+        <Text style={styles.label}>Servidor relay (para o código de acesso)</Text>
+        <TextInput
+          value={relayText}
+          onChangeText={setRelayDraft}
+          placeholder="relay.seudominio.com"
+          placeholderTextColor={colors.muted}
+          autoCapitalize="none"
+          autoCorrect={false}
+          keyboardType="url"
+          style={styles.input}
+          returnKeyType="done"
+          onSubmitEditing={saveRelay}
+        />
+        {relayDraft !== null && relayDraft.trim() !== relayUrl ? (
+          <Button label="Salvar relay" variant="secondary" onPress={saveRelay} />
+        ) : null}
       </ScrollView>
     </KeyboardAvoidingView>
   )

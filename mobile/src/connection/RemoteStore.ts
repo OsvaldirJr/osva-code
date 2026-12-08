@@ -7,7 +7,10 @@ import type {
   RemoteSessionSummary,
   RemoteTerminalInfo
 } from '../../../src/shared/remote'
-import { clearHost, loadHost, saveHost, type StoredHost } from '../store/hostStore'
+import { REMOTE_DEFAULT_RELAY_URL } from '../../../src/shared/remote'
+import { accessCodePairing, normalizeRelayUrl, parseAccessCode } from '../../../src/shared/remoteCrypto'
+import { remoteCrypto } from '../crypto'
+import { clearHost, loadHost, loadRelayUrl, saveHost, saveRelayUrl, type StoredHost } from '../store/hostStore'
 import { RemoteConnection, type ConnectionState } from './RemoteConnection'
 
 export interface Toast {
@@ -30,6 +33,8 @@ export interface RemoteState {
   pairingHost: string | null
   /** Mensagem para a tela de pareamento (erro ou motivo de ter voltado para ela). */
   pairMessage: string | null
+  /** Endereço do relay (wss://…) para parear por código; '' = nenhum. */
+  relayUrl: string
   toasts: Toast[]
 }
 
@@ -45,6 +50,7 @@ const initialState: RemoteState = {
   conversation: null,
   pairingHost: null,
   pairMessage: null,
+  relayUrl: '',
   toasts: []
 }
 
@@ -85,7 +91,7 @@ export class RemoteStore {
     })
     c.on('forget', (message) => {
       void clearHost()
-      this.set({ ...initialState, phase: 'unpaired', pairMessage: message })
+      this.set({ ...initialState, phase: 'unpaired', pairMessage: message, relayUrl: this.state.relayUrl })
     })
     c.on('fatal', (message) => this.toast(message))
     c.on('message', (message) => {
@@ -126,13 +132,37 @@ export class RemoteStore {
   }
 
   async init(): Promise<void> {
-    const host = await loadHost()
+    const [host, relayUrl] = await Promise.all([loadHost(), loadRelayUrl()])
+    this.set({ relayUrl })
     if (host) {
       this.set({ phase: 'paired', host })
       this.connection.connect(host)
     } else {
       this.set({ phase: 'unpaired' })
     }
+  }
+
+  /** Guarda o endereço do relay. Devolve false se não der para entender o endereço. */
+  setRelayUrl(text: string): boolean {
+    const trimmed = text.trim()
+    const url = trimmed ? normalizeRelayUrl(trimmed) : ''
+    if (url === null) return false
+    void saveRelayUrl(url)
+    this.set({ relayUrl: url })
+    return true
+  }
+
+  /**
+   * Pareia pelo código de acesso (ID + token) através do relay.
+   * 'not-code' se o texto não for um código; 'no-relay' se falta o endereço do relay.
+   */
+  pairWithCode(text: string): 'ok' | 'not-code' | 'no-relay' {
+    const code = parseAccessCode(text)
+    if (!code) return 'not-code'
+    const relayUrl = this.state.relayUrl || REMOTE_DEFAULT_RELAY_URL
+    if (!relayUrl) return 'no-relay'
+    this.startPairing(accessCodePairing(remoteCrypto, relayUrl, code))
+    return 'ok'
   }
 
   startPairing(payload: RemotePairingPayload): void {

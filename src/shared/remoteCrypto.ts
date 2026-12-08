@@ -3,7 +3,12 @@
 // importa este arquivo direto, sem Buffer, TextEncoder ou módulos do Node.
 
 import type { RemotePairingPayload } from './remote'
-import { REMOTE_PAIR_URL_PREFIX } from './remote'
+import {
+  RELAY_PATH_CONNECT,
+  REMOTE_PAIR_URL_PREFIX,
+  REMOTE_PROTOCOL_VERSION,
+  REMOTE_TOKEN_OFFER_ID
+} from './remote'
 
 /** O pedaço do tweetnacl que usamos. */
 export interface NaclLike {
@@ -142,6 +147,120 @@ export function decodePairingLink(link: string): RemotePairingPayload | null {
 }
 
 // ---------------------------------------------------------------------------
+// Código de acesso pelo relay: ID do computador (9 dígitos) + token (16 caracteres)
+// ---------------------------------------------------------------------------
+
+export const RELAY_HOST_ID_DIGITS = 9
+export const ACCESS_TOKEN_LENGTH = 16
+/** Base32 de Crockford: sem I, L, O e U, para não confundir na hora de digitar. */
+const TOKEN_ALPHABET = '0123456789ABCDEFGHJKMNPQRSTVWXYZ'
+
+/**
+ * ID novo do computador: 9 dígitos, o primeiro diferente de zero. Não é segredo (é o
+ * "endereço" no relay); a proteção fica no token e no segredo de registro.
+ */
+export function generateHostId(random: (length: number) => Uint8Array): string {
+  const bytes = random(RELAY_HOST_ID_DIGITS * 2)
+  let id = ''
+  for (let i = 0; i < RELAY_HOST_ID_DIGITS; i++) {
+    const value = (bytes[i * 2] << 8) | bytes[i * 2 + 1]
+    id += i === 0 ? String(1 + (value % 9)) : String(value % 10)
+  }
+  return id
+}
+
+/** Token novo: 16 caracteres de base32 = 80 bits aleatórios. */
+export function generateAccessToken(random: (length: number) => Uint8Array): string {
+  const bytes = random(10)
+  let bits = 0
+  let buffer = 0
+  let out = ''
+  for (const byte of bytes) {
+    buffer = (buffer << 8) | byte
+    bits += 8
+    while (bits >= 5) {
+      bits -= 5
+      out += TOKEN_ALPHABET[(buffer >> bits) & 31]
+    }
+  }
+  return out
+}
+
+/** Token como a pessoa digitou: maiúsculas, sem separadores, letras parecidas trocadas. */
+export function normalizeAccessToken(text: string): string {
+  return text
+    .toUpperCase()
+    .replace(/[^0-9A-Z]/g, '')
+    .replace(/O/g, '0')
+    .replace(/[IL]/g, '1')
+}
+
+export function formatHostId(id: string): string {
+  return id.replace(/(\d{3})(?=\d)/g, '$1 ')
+}
+
+export function formatAccessToken(token: string): string {
+  return token.replace(/(.{4})(?=.)/g, '$1-')
+}
+
+/** Código completo para passar a alguém: "482 915 337 · K7MQ-3XZP-9TRA-B2WD". */
+export function formatAccessCode(hostId: string, token: string): string {
+  return `${formatHostId(hostId)} · ${formatAccessToken(token)}`
+}
+
+/** Lê o código digitado (com ou sem espaços, traços e pontos). Null se não for um código. */
+export function parseAccessCode(text: string): { hostId: string; token: string } | null {
+  const clean = normalizeAccessToken(text)
+  if (clean.length !== RELAY_HOST_ID_DIGITS + ACCESS_TOKEN_LENGTH) return null
+  const hostId = clean.slice(0, RELAY_HOST_ID_DIGITS)
+  const token = clean.slice(RELAY_HOST_ID_DIGITS)
+  if (!/^[1-9]\d{8}$/.test(hostId)) return null
+  if ([...token].some((char) => !TOKEN_ALPHABET.includes(char))) return null
+  return { hostId, token }
+}
+
+/**
+ * Endereço do relay como a pessoa digitou → wss://… sem barra no fim. Sem esquema vira wss.
+ * Null se não der para entender.
+ */
+export function normalizeRelayUrl(text: string): string | null {
+  let value = text.trim().replace(/\/+$/, '')
+  if (!value) return null
+  if (/^https:\/\//i.test(value)) value = `wss://${value.slice(8)}`
+  else if (/^http:\/\//i.test(value)) value = `ws://${value.slice(7)}`
+  else if (!/^wss?:\/\//i.test(value)) value = `wss://${value}`
+  try {
+    const url = new URL(value)
+    if (!url.hostname) return null
+    return `${url.protocol}//${url.host}${url.pathname.replace(/\/+$/, '')}`
+  } catch {
+    return null
+  }
+}
+
+/** Endereço de acesso a um computador pelo relay. */
+export function relayConnectUrl(relayUrl: string, hostId: string): string {
+  return `${relayUrl.replace(/\/+$/, '')}${RELAY_PATH_CONNECT}?id=${encodeURIComponent(hostId)}`
+}
+
+/** Monta o pareamento por código: mesmo fluxo do QR, com a chave derivada do token. */
+export function accessCodePairing(
+  crypto: RemoteCrypto,
+  relayUrl: string,
+  code: { hostId: string; token: string }
+): RemotePairingPayload {
+  return {
+    v: REMOTE_PROTOCOL_VERSION,
+    host: `computador ${formatHostId(code.hostId)}`,
+    urls: [relayConnectUrl(relayUrl, code.hostId)],
+    offerId: REMOTE_TOKEN_OFFER_ID,
+    key: toBase64(crypto.tokenKey(code.token)),
+    // o token não vence; o prazo só limita esta tentativa
+    expiresAt: Date.now() + 5 * 60_000
+  }
+}
+
+// ---------------------------------------------------------------------------
 // Caixas cifradas
 // ---------------------------------------------------------------------------
 
@@ -155,6 +274,8 @@ export interface RemoteCrypto {
   sessionKey: (deviceKey: Uint8Array, challenge: Uint8Array, clientNonce: Uint8Array) => Uint8Array
   /** Canal com sequência: cada `seal` usa s = 1, 2, 3...; `open` exige a próxima sequência. */
   channel: (key: Uint8Array) => RemoteChannel
+  /** Chave de pareamento do token de acesso: primeiros 32 bytes de SHA-512("osvacode-token-v1:" ‖ token). */
+  tokenKey: (token: string) => Uint8Array
 }
 
 export interface RemoteChannel {
@@ -191,6 +312,8 @@ export function createRemoteCrypto(nacl: NaclLike): RemoteCrypto {
       joined.set(clientNonce, deviceKey.length + challenge.length)
       return nacl.hash(joined).subarray(0, nacl.secretbox.keyLength)
     },
+    tokenKey: (token) =>
+      nacl.hash(utf8Encode(`osvacode-token-v1:${normalizeAccessToken(token)}`)).subarray(0, nacl.secretbox.keyLength),
     channel: (key) => {
       let sent = 0
       let received = 0

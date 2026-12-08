@@ -42,3 +42,19 @@ export async function saveHost(host: StoredHost): Promise<void> {
 export async function clearHost(): Promise<void> {
   await SecureStore.deleteItemAsync(KEY)
 }
+
+const RELAY_KEY = 'osvacode.relay.v1'
+
+/** Endereço do relay para parear por código ('' = nenhum). Sobrevive a esquecer o computador. */
+export async function loadRelayUrl(): Promise<string> {
+  try {
+    return (await SecureStore.getItemAsync(RELAY_KEY)) ?? ''
+  } catch {
+    return ''
+  }
+}
+
+export async function saveRelayUrl(url: string): Promise<void> {
+  if (url) await SecureStore.setItemAsync(RELAY_KEY, url)
+  else await SecureStore.deleteItemAsync(RELAY_KEY)
+}
