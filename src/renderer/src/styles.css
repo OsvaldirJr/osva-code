@@ -1275,6 +1275,33 @@ body {
   background: var(--bg-input);
 }
 
+.conversation-rename:hover {
+  color: var(--text);
+}
+
+.conversation-title-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.conversation-title-input {
+  width: 100%;
+  font: inherit;
+  font-size: 13px;
+  padding: 2px 6px;
+  margin: -3px 0 1px -6px;
+  color: var(--text);
+  background: var(--bg-input);
+  border: 1px solid rgba(var(--accent-hi-rgb), 0.6);
+  border-radius: 6px;
+  outline: none;
+}
+
+.conversation-item.editing {
+  cursor: default;
+}
+
 .remote-section-title {
   display: flex;
   align-items: center;
@@ -3405,6 +3432,12 @@ button.add:disabled {
   border: none;
   cursor: pointer;
   min-width: 0;
+}
+
+.composer-branch {
+  cursor: default;
+  max-width: 220px;
+  font-family: var(--mono, ui-monospace, monospace);
 }
 
 .composer-model {
@@ -6183,6 +6216,42 @@ body.docs-resizing {
   flex-shrink: 0;
 }
 
+/* Arquivos alterados (git ou edições do agente): laranja = modificado, verde = novo */
+.docs-item.status-modified .docs-item-name,
+.docs-item.status-modified .docs-item-status {
+  color: var(--warn);
+}
+
+.docs-item.status-added .docs-item-name,
+.docs-item.status-added .docs-item-status {
+  color: var(--ok);
+}
+
+.docs-item-status {
+  flex-shrink: 0;
+  width: 14px;
+  text-align: center;
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.docs-item-dot {
+  flex-shrink: 0;
+  width: 6px;
+  height: 6px;
+  margin: 0 4px;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+.docs-item.status-modified .docs-item-dot {
+  color: var(--warn);
+}
+
+.docs-item.status-added .docs-item-dot {
+  color: var(--ok);
+}
+
 .docs-open-btn {
   display: inline-flex;
   align-items: center;
@@ -7217,6 +7286,34 @@ button.add.add-inline {
   font-size: 13px;
   color: var(--text-dim);
   line-height: 1.5;
+}
+
+.plugin-install-box {
+  width: min(520px, 92vw);
+}
+
+.plugin-install-box h3 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.plugin-install-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.plugin-install-cmd {
+  display: block;
+  padding: 8px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--bg);
+  font-size: 12.5px;
+  white-space: pre-wrap;
+  word-break: break-all;
 }
 
 .confirm-actions {

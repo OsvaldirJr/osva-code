@@ -7,7 +7,7 @@ function normalizeServerUrl(raw?: string): string {
   return url.replace(/\/+$/, '')
 }
 
-function normalizePlugin(entry: unknown): PluginItem | null {
+export function normalizePlugin(entry: unknown): PluginItem | null {
   if (!entry || typeof entry !== 'object') return null
   const obj = entry as Record<string, unknown>
   const id = typeof obj.id === 'string' ? obj.id.trim() : ''

@@ -29,6 +29,23 @@
 - Com qualquer túnel aberto (ou relay ligado) (Acesso remoto ou webhooks), `src/main/keepAwake.ts` segura o `powerSaveBlocker('prevent-display-sleep')`: monitor ligado e tela sem bloquear por inatividade. Ligado pelo `onState` do RemoteHost e pelo `refreshTray()` (todo caminho do túnel das automações passa por ele).
 - `mobile/` não tem node_modules instalado aqui: mudanças nele não dão para checar. Teste de ponta a ponta possível empacotando host+cliente com o esbuild do projeto e rodando no `electron.exe` com userData temporário.
 
+## Plugins
+- O app lê o catálogo em `GET <servidor>/plugins` (`src/main/plugins.ts`), formato `{ plugins: PluginItem[] }`; plugin = servidor MCP (`mcp.command` + `args`). Servidor configurado no painel Plugins.
+- Site de plugins em `plugins-site/` (Node puro, sem dependências, porta 8788, README com deploy igual ao relay): página pública com busca e envio, `/admin` com moderação (`ADMIN_TOKEN`), dados em `data/store.json`. Todo envio fica pendente; versão nova do mesmo id exige a chave de edição (só o hash é guardado). JS/CSS em arquivos separados por causa da CSP `script-src 'self'`; dados de usuário só via `textContent`.
+- Link `osvacode://plugin/install?manifest=<url>` (botão do site): `src/main/deepLinks.ts` valida (manifesto só https ou http local) e baixa; o main guarda em `pendingPluginInstall` e avisa `plugins:install-ready`; a janela busca com `takePluginInstallRequest` e mostra `PluginInstallDialog` (nunca instala sem clique). Registro do esquema em `electron-builder.yml` (`protocols`) e `setAsDefaultProtocolClient`.
+- Instância única e links só com `app.isPackaged`: o dev usa a mesma pasta de dados do app instalado e não pode ser fechado por ele. Para testar o link, use o app empacotado.
+- Para rodar `tsc` numa worktree sem dependências: junction `node_modules` → `../../osva-code/node_modules` e depois `cmd /c rmdir node_modules` (nunca Remove-Item, que pode apagar o conteúdo).
+
+## Painel de documentos (Workbench.tsx, aba files)
+- Arquivos alterados coloridos: laranja `--warn` = modificado (M), verde `--ok` = novo (N); pastas com algo alterado dentro ganham a cor e um ponto. Fonte: `workspaceGitStatus` (IPC `workspace:git-status`, `git status --porcelain -z` com o prefixo da subpasta removido); sem git, usa os `FileChange` da conversa. Relê ao abrir a aba, ao salvar, quando o agente muda arquivos e no foco da janela.
+
+## Composer
+- Selo da branch git embaixo do chat (`components/GitBranchBadge.tsx`, IPC `workspace:git-branch` → `currentGitBranch`); relê ao trocar pasta, ao fim de cada resposta e no foco da janela.
+
+## Claude CLI (runClaude em src/main/cliAgents.ts)
+- Cada mensagem abre um `claude -p --resume` novo e o processo é morto no fim; tarefas em segundo plano do Claude morrem junto. Na mensagem seguinte o CLI põe antes um `<task-notification>` ("não é mensagem do usuário") e o modelo pode responder só "No response requested." (resposta "vazia").
+- Correção: o começo da resposta fica guardado; se for só essa frase (ou vazia) e sem ferramentas, a mensagem é reenviada uma vez no mesmo processo (stream-json aceita vários turnos; testado). Histórico das sessões fica no perfil do CLI em `projects/<pasta>/<sessão>.jsonl`, útil para diagnosticar.
+
 ## Desempenho do chat
 - O texto do campo do chat é estado do `App` (componente enorme): cada tecla redesenha o App. Por isso `MessageView`, `ToolCallCard`, `ToolActivityGroup` e `AgentCard` são `memo`; os callbacks passados a eles precisam continuar estáveis (`useCallback`).
 

@@ -21,6 +21,7 @@ import type {
   FileChange,
   PickedAttachment,
   PluginCatalogResult,
+  PluginInstallRequest,
   ChatSendOptions,
   DecisionProviderConfig,
   DecisionRequest,
@@ -37,6 +38,7 @@ import type {
   SyncMessage,
   SyncPushPayload,
   WorkspaceDocument,
+  WorkspaceFileStatus,
   WorkspaceFileContent,
   TerminalCliConfig,
   TerminalEvent,
@@ -180,8 +182,16 @@ export interface OsvaCodeApi {
   openInVscode: (folder: string, relativePath?: string) => Promise<{ ok: boolean; error?: string }>
   /** Cria uma worktree git ao lado do repositório para uma conversa isolada. */
   createWorktree: (folder: string, slug: string) => Promise<{ path: string; branch: string }>
+  /** Branch git atual da pasta; null se não for um repositório. */
+  gitBranch: (folder: string) => Promise<string | null>
+  /** Arquivos novos/modificados segundo o git (caminho relativo à pasta); null fora de um repositório. */
+  gitStatus: (folder: string) => Promise<Record<string, WorkspaceFileStatus> | null>
   /** Consulta o catálogo de plugins no servidor configurado. */
   fetchPluginsCatalog: (serverUrl?: string) => Promise<PluginCatalogResult>
+  /** Pega (e limpa) o pedido de instalação vindo de um link osvacode://plugin/install. */
+  takePluginInstallRequest: () => Promise<PluginInstallRequest | null>
+  /** Avisa que chegou um pedido de instalação; busque com takePluginInstallRequest. */
+  onPluginInstallReady: (callback: () => void) => () => void
   /** Abre uma URL http(s) no navegador embutido. Sem esquema, assume https. */
   navigateBrowser: (url: string) => Promise<BrowserState>
   /** Abre um arquivo da pasta de trabalho atual no navegador embutido. */

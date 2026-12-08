@@ -355,6 +355,14 @@ export interface PluginCatalogResult {
   plugins: PluginItem[]
 }
 
+/** Pedido de instalação vindo de um link osvacode://plugin/install (botão do site de plugins). */
+export type PluginInstallRequest =
+  | { ok: true; plugin: PluginItem; source: string }
+  | { ok: false; error: string; source: string }
+
+/** Situação de um arquivo em relação ao último commit (git) ou às alterações do agente. */
+export type WorkspaceFileStatus = 'added' | 'modified'
+
 export interface WorkspaceDocument {
   /** Caminho relativo à pasta de trabalho, com barras /. */
   path: string

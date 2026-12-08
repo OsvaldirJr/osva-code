@@ -1,7 +1,7 @@
 <!-- gerado automaticamente pelo OsvaCode a cada mensagem — não edite -->
 # Estrutura do projeto
 
-Atualizado em: 2026-12-08T12:46:07.078Z
+Atualizado em: 2026-12-08T19:34:51.092Z
 
 ```
 docs/
@@ -75,6 +75,17 @@ mobile/
   package.json
   README.md
   tsconfig.json
+plugins-site/
+  public/
+    admin.html
+    admin.js
+    app.js
+    favicon.svg
+    index.html
+    styles.css
+  package.json
+  README.md
+  server.js
 relay/
   package.json
   README.md
@@ -96,6 +107,7 @@ src/
     config.ts
     conversationStore.ts
     decisions.ts
+    deepLinks.ts
     devices.ts
     fileEdit.ts
     flows.ts
