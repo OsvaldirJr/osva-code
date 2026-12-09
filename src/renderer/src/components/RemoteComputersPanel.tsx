@@ -245,7 +245,7 @@ function RelayField({ saved }: { saved: string }): JSX.Element {
         id="rc-relay-url"
         className="rc-relay-input"
         value={url}
-        placeholder="relay.seudominio.com"
+        placeholder="relay.osvacode.tech (padrão)"
         onChange={(event) => setUrl(event.target.value)}
       />
       {dirty && (
@@ -253,7 +253,7 @@ function RelayField({ saved }: { saved: string }): JSX.Element {
           Salvar relay
         </button>
       )}
-      <p className="rc-dim">Necessário só para o código de acesso; o link de pareamento funciona sem ele.</p>
+      <p className="rc-dim">Usado só pelo código de acesso; vazio usa o relay padrão (relay.osvacode.tech). O link de pareamento funciona sem ele.</p>
     </form>
   )
 }

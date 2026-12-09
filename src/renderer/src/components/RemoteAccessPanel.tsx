@@ -15,7 +15,13 @@ import {
   Smartphone,
   Wifi
 } from 'lucide-react'
-import type { RemoteDeviceInfo, RemoteHostState, RemotePairingOffer, RemoteRelayState } from '../../../shared/remote'
+import {
+  REMOTE_DEFAULT_RELAY_URL,
+  type RemoteDeviceInfo,
+  type RemoteHostState,
+  type RemotePairingOffer,
+  type RemoteRelayState
+} from '../../../shared/remote'
 import { formatAccessCode, formatHostId } from '../../../shared/remoteCrypto'
 import type { BackgroundState } from '../../../shared/types'
 
@@ -82,6 +88,11 @@ const RELAY_STATUS_TEXT: Record<RemoteRelayState['status'], string> = {
 }
 
 /** Acesso por código: endereço fixo no relay + ID deste computador + token. */
+/** Mostra o relay padrão no campo vazio (sem o wss://), ou um exemplo quando não há padrão. */
+function relayPlaceholder(): string {
+  return REMOTE_DEFAULT_RELAY_URL ? `${REMOTE_DEFAULT_RELAY_URL.replace(/^wss?:\/\//, '')} (padrão)` : 'relay.seudominio.com'
+}
+
 function RelayCard({
   relay,
   run
@@ -90,6 +101,7 @@ function RelayCard({
   run: (action: () => Promise<RemoteHostState>) => Promise<void>
 }): JSX.Element {
   const [url, setUrl] = useState(relay.url)
+  useEffect(() => setUrl(relay.url), [relay.url])
   const [showToken, setShowToken] = useState(false)
   const [copied, setCopied] = useState(false)
   const hasCode = Boolean(relay.hostId && relay.token)
@@ -138,7 +150,7 @@ function RelayCard({
         <Switch
           on={relay.enabled}
           label="Acesso por código"
-          disabled={!relay.url && !url.trim()}
+          disabled={!relay.url && !url.trim() && !REMOTE_DEFAULT_RELAY_URL}
           onToggle={() =>
             void run(() =>
               window.api.remoteConfigureRelay(
@@ -159,7 +171,7 @@ function RelayCard({
         <input
           className="remote-relay-input"
           value={url}
-          placeholder="relay.seudominio.com"
+          placeholder={relayPlaceholder()}
           aria-label="Endereço do relay"
           onChange={(event) => setUrl(event.target.value)}
         />

@@ -51,8 +51,8 @@ export const REMOTE_TUNNEL_BYPASS_HEADER = 'bypass-tunnel-reminder'
 
 /** offerId reservado: o pareamento usa o token de acesso fixo do computador, não um QR. */
 export const REMOTE_TOKEN_OFFER_ID = 'token'
-/** Servidor relay padrão já embutido no app. Vazio = cada app configura o seu. */
-export const REMOTE_DEFAULT_RELAY_URL = ''
+/** Servidor relay padrão já embutido no app (usado quando o campo fica vazio). Vazio = cada app configura o seu. */
+export const REMOTE_DEFAULT_RELAY_URL = 'wss://relay.osvacode.tech'
 /** Caminhos do relay: conexão de controle do host, conexão de dados do host e acesso. */
 export const RELAY_PATH_HOST = '/host'
 export const RELAY_PATH_ACCEPT = '/accept'
