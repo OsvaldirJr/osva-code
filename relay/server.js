@@ -15,7 +15,8 @@
 import { createServer } from 'node:http'
 import { createHash, randomUUID, timingSafeEqual } from 'node:crypto'
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { WebSocketServer, WebSocket } from 'ws'
 
 const PORT = Number(process.env.PORT || 8787)
@@ -343,10 +344,19 @@ function log(...args) {
 
 loadRegistry()
 
+/** Ícone do OsvaCode na aba do navegador. Sem o arquivo, o relay funciona igual (404 no ícone). */
+const faviconFile = join(dirname(fileURLToPath(import.meta.url)), 'favicon.ico')
+const favicon = existsSync(faviconFile) ? readFileSync(faviconFile) : null
+
 const server = createServer((request, response) => {
   if (request.url === '/health') {
     response.writeHead(200, { 'Content-Type': 'application/json' })
     response.end(JSON.stringify({ ok: true, hostsOnline: online.size, registered: registry.size }))
+    return
+  }
+  if (request.url === '/favicon.ico') {
+    response.writeHead(favicon ? 200 : 404, favicon ? { 'Content-Type': 'image/x-icon', 'Cache-Control': 'public, max-age=86400' } : {})
+    response.end(favicon ?? undefined)
     return
   }
   response.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8' })
