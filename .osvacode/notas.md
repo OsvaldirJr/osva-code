@@ -58,3 +58,8 @@
 
 ## Comandos
 - `npm run typecheck` (tsc nos dois tsconfig), `npm run build` (electron-vite build).
+
+## Mostrar no Finder / Abrir pasta
+- Botão direito em arquivo/pasta abre menu nativo (`src/main/revealItem.ts`, IPC `workspace:item-menu`): Mostrar no Finder (Explorador no Windows), Abrir pasta (do arquivo) e Copiar caminho. Nunca abre o arquivo em si (um .app/script citado no chat rodaria). `workspace:reveal-item` faz o mesmo direto pelos botões.
+- Onde funciona: linhas do painel de documentos, lista e detalhe da aba Alterações, título do documento aberto (+ botão de lupa), tela de arquivo que não abre no app (ex.: .apk) e, no chat, código inline ou link que pareça caminho (`chatPathContextMenu` em `revealPath.ts`, por delegação no `.chat-thread`). Caminho aceita absoluto, `~/`, `file://`, relativo à pasta da conversa e sufixo `:linha`.
+- O painel de documentos não lista `build/`, `dist/`, `out/` (SKIP em `workspaceActions.ts`) nem passa de 5 níveis: um .apk em `android/app/build/...` só aparece pelo caminho citado no chat.

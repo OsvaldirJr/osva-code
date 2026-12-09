@@ -52,6 +52,7 @@ import { AgentCard } from './components/AgentCard'
 import { BrandIcon } from './components/BrandIcon'
 import { DeviceMenu } from './components/DeviceMenu'
 import { MessageView } from './components/MessageView'
+import { chatPathContextMenu } from './revealPath'
 import {
   ThinkingIndicator,
   ToolActivityGroup,
@@ -4299,7 +4300,7 @@ export default function App(): JSX.Element {
             )
             const items = groupChatItems(messages)
             return (
-              <div className="chat-thread">
+              <div className="chat-thread" onContextMenu={(event) => chatPathContextMenu(event, active?.folder)}>
                 {items.map((item, index) => {
                   const prev = index > 0 ? items[index - 1] : null
                   const startsAssistantTurn =

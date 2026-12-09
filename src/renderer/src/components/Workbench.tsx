@@ -10,6 +10,7 @@ import {
   FileText,
   Folder,
   FolderOpen,
+  FolderSearch,
   Gamepad2,
   Globe,
   RotateCw,
@@ -33,6 +34,7 @@ import { ArtifactPanel } from './ArtifactPanel'
 import { FileEditor } from './FileEditor'
 import { GamePreview } from './GamePreview'
 import { IntegratedTerminal } from './IntegratedTerminal'
+import { REVEAL_LABEL, openItemMenu } from '../revealPath'
 
 import { folderLabel as folderName } from '../App'
 
@@ -500,10 +502,23 @@ export function Workbench({
                     <button type="button" onClick={closeDocument}>
                       <ArrowLeft size={14} /> Documentos
                     </button>
-                    <span className={docDirty ? 'doc-title dirty' : 'doc-title'} title={openDoc.path}>
+                    <span
+                      className={docDirty ? 'doc-title dirty' : 'doc-title'}
+                      title={openDoc.path}
+                      onContextMenu={(event) => openItemMenu(event, folder, openDoc.path)}
+                    >
                       {openDoc.name}
                       {docDirty ? ' ●' : ''}
                     </span>
+                    <button
+                      type="button"
+                      className="docs-action-btn"
+                      title={REVEAL_LABEL}
+                      aria-label={REVEAL_LABEL}
+                      onClick={() => void window.api.revealWorkspaceItem(folder, openDoc.path, 'reveal')}
+                    >
+                      <FolderSearch size={13} />
+                    </button>
                     {(openDoc.kind === 'text' || openDoc.kind === 'markdown') && !openDoc.truncated && (
                       <button
                         type="button"
@@ -539,6 +554,22 @@ export function Workbench({
                     ) : (
                       <div className="workbench-empty">
                         {openDoc.message || 'Não dá para mostrar este arquivo aqui.'}
+                        <div className="doc-reveal-actions">
+                          <button
+                            type="button"
+                            className="folder-chip"
+                            onClick={() => void window.api.revealWorkspaceItem(folder, openDoc.path, 'reveal')}
+                          >
+                            <FolderSearch size={14} /> {REVEAL_LABEL}
+                          </button>
+                          <button
+                            type="button"
+                            className="folder-chip"
+                            onClick={() => void window.api.revealWorkspaceItem(folder, openDoc.path, 'folder')}
+                          >
+                            <FolderOpen size={14} /> Abrir pasta
+                          </button>
+                        </div>
                       </div>
                     )}
                   </div>
@@ -589,6 +620,7 @@ export function Workbench({
                               : baseTitle
                           }
                           aria-expanded={doc.kind === 'folder' ? expanded : undefined}
+                          onContextMenu={(event) => openItemMenu(event, folder, doc.path)}
                           onClick={() => {
                             if (doc.kind === 'folder') {
                               toggleDir(doc.path)
@@ -673,6 +705,9 @@ export function Workbench({
                     className={change.path === selected?.path ? 'active' : ''}
                     title={change.path}
                     onClick={() => setSelectedPath(change.path)}
+                    onContextMenu={
+                      change.kind === 'deleted' ? undefined : (event) => openItemMenu(event, folder, change.path)
+                    }
                   >
                     <span className="change-name">{change.path.split('/').pop()}</span>
                     <span className={`change-kind ${change.kind}`}>{kindLabel(change.kind)}</span>
@@ -706,6 +741,15 @@ export function Workbench({
                           }}
                         >
                           Abrir
+                        </button>
+                      )}
+                      {selected.kind !== 'deleted' && (
+                        <button
+                          title={`${REVEAL_LABEL} (botão direito para mais opções)`}
+                          onClick={() => void window.api.revealWorkspaceItem(folder ?? null, selected.path, 'reveal')}
+                          onContextMenu={(event) => openItemMenu(event, folder, selected.path)}
+                        >
+                          {REVEAL_LABEL}
                         </button>
                       )}
                       {embedded && selected.kind !== 'deleted' && (

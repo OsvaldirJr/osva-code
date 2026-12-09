@@ -10727,3 +10727,12 @@ button.danger.small {
   padding: 8px;
   background: #090b12;
 }
+
+/* Botões "Mostrar no Finder" / "Abrir pasta" quando o arquivo não abre no app (ex.: .apk). */
+.doc-reveal-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+  margin-top: 12px;
+}
