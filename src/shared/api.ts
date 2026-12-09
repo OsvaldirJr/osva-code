@@ -181,6 +181,17 @@ export interface OsvaCodeApi {
   writeWorkspaceFile: (folder: string, relativePath: string, text: string) => Promise<void>
   /** Abre um arquivo (ou a pasta inteira) no VS Code como editor padrão. */
   openInVscode: (folder: string, relativePath?: string) => Promise<{ ok: boolean; error?: string }>
+  /**
+   * Menu do botão direito de um arquivo ou pasta (Mostrar no Finder, Abrir pasta, Copiar
+   * caminho). `path` pode ser absoluto, `~/` ou relativo à pasta de trabalho.
+   */
+  workspaceItemMenu: (folder: string | null, path: string) => Promise<{ ok: boolean }>
+  /** Mostra o item no Finder/Explorador ('reveal') ou abre a pasta dele ('folder'). */
+  revealWorkspaceItem: (
+    folder: string | null,
+    path: string,
+    mode: 'reveal' | 'folder'
+  ) => Promise<{ ok: boolean; error?: string }>
   /** Cria uma worktree git ao lado do repositório para uma conversa isolada. */
   createWorktree: (folder: string, slug: string) => Promise<{ path: string; branch: string }>
   /** Branch git atual da pasta; null se não for um repositório. */

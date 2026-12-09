@@ -110,6 +110,7 @@ import {
   restoreWorkspaceFile,
   type HunkEdit
 } from './workspaceActions'
+import { popupItemMenu, revealItem } from './revealItem'
 import { fetchPluginsCatalog, pluginMcpServers } from './plugins'
 import { DEEP_LINK_SCHEME, findDeepLink, loadPluginInstallRequest, parseDeepLink } from './deepLinks'
 import { applyUpdateOnQuit, checkForUpdates, getUpdateStatus, initUpdater, installUpdateNow, RELEASES_URL } from './updater'
@@ -556,6 +557,12 @@ function registerIpc(): void {
   )
   ipcMain.handle('workspace:create-worktree', (_event, folder: string, slug: string) =>
     createWorkspaceWorktree(folder, slug)
+  )
+  ipcMain.handle('workspace:item-menu', (event, folder: string | null, path: string) =>
+    popupItemMenu(BrowserWindow.fromWebContents(event.sender), folder, path)
+  )
+  ipcMain.handle('workspace:reveal-item', (_event, folder: string | null, path: string, mode: 'reveal' | 'folder') =>
+    revealItem(folder, path, mode)
   )
   ipcMain.handle('workspace:git-branch', (_event, folder: string) => currentGitBranch(folder))
   ipcMain.handle('workspace:git-status', (_event, folder: string) => workspaceGitStatus(folder))

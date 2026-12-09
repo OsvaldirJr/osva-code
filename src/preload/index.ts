@@ -105,6 +105,8 @@ const api: OsvaCodeApi = {
     ipcRenderer.invoke('workspace:write-file', folder, relativePath, text),
   openInVscode: (folder, relativePath) =>
     ipcRenderer.invoke('workspace:open-vscode', folder, relativePath),
+  workspaceItemMenu: (folder, path) => ipcRenderer.invoke('workspace:item-menu', folder, path),
+  revealWorkspaceItem: (folder, path, mode) => ipcRenderer.invoke('workspace:reveal-item', folder, path, mode),
   createWorktree: (folder, slug) => ipcRenderer.invoke('workspace:create-worktree', folder, slug),
   gitBranch: (folder) => ipcRenderer.invoke('workspace:git-branch', folder),
   gitStatus: (folder) => ipcRenderer.invoke('workspace:git-status', folder),
