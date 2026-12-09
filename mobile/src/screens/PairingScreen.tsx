@@ -131,7 +131,7 @@ export function PairingScreen() {
         <TextInput
           value={relayText}
           onChangeText={setRelayDraft}
-          placeholder="relay.seudominio.com"
+          placeholder="relay.osvacode.tech (padrão)"
           placeholderTextColor={colors.muted}
           autoCapitalize="none"
           autoCorrect={false}

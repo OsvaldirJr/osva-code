@@ -29,7 +29,8 @@ import {
   type RemoteRelayStatus,
   type RemoteRendererCommand,
   type RemoteSnapshot,
-  type RemoteTerminalInfo
+  type RemoteTerminalInfo,
+  REMOTE_DEFAULT_RELAY_URL
 } from '../shared/remote'
 import {
   createRemoteCrypto,
@@ -243,6 +244,7 @@ export class RemoteHost {
       relay.url = url
     }
     if (typeof input.enabled === 'boolean') relay.enabled = input.enabled
+    if (relay.enabled && !relay.url) relay.url = REMOTE_DEFAULT_RELAY_URL
     if (relay.enabled && !relay.url) {
       relay.enabled = false
       this.relayError = 'Informe o endereço do relay antes de ligar.'
