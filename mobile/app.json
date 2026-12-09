@@ -7,7 +7,7 @@
     "orientation": "default",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "dark",
-    "backgroundColor": "#090b10",
+    "backgroundColor": "#090b12",
     "ios": {
       "supportsTablet": true,
       "bundleIdentifier": "com.osvaldir.osvacode.mobile",
@@ -21,7 +21,7 @@
     "android": {
       "package": "com.osvaldir.osvacode.mobile",
       "adaptiveIcon": {
-        "backgroundColor": "#090b10",
+        "backgroundColor": "#090b12",
         "foregroundImage": "./assets/android-icon-foreground.png",
         "backgroundImage": "./assets/android-icon-background.png",
         "monochromeImage": "./assets/android-icon-monochrome.png"
