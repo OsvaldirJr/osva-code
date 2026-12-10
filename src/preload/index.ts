@@ -177,7 +177,6 @@ const api: OsvaCodeApi = {
   remoteRevoke: (deviceId) => ipcRenderer.invoke('remote:revoke', deviceId),
   remoteSetTunnel: (on) => ipcRenderer.invoke('remote:set-tunnel', on),
   remoteConfigureRelay: (input) => ipcRenderer.invoke('remote:configure-relay', input),
-  remoteRelaySubscription: (request) => ipcRenderer.invoke('remote:relay-subscription', request),
   remoteRegenerateToken: () => ipcRenderer.invoke('remote:regenerate-token'),
   backgroundState: () => ipcRenderer.invoke('app:background-state'),
   setOpenAtLogin: (on) => ipcRenderer.invoke('app:set-open-at-login', on),

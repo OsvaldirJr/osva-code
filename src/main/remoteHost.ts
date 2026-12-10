@@ -25,8 +25,6 @@ import {
   type RemotePairRequest,
   type RemotePairingOffer,
   type RemotePermissionDecision,
-  type RelaySubscription,
-  type RelaySubscriptionRequest,
   type RemoteRelayState,
   type RemoteRelayStatus,
   type RemoteRendererCommand,
@@ -47,7 +45,6 @@ import {
 } from '../shared/remoteCrypto'
 import type { TerminalEvent, TerminalSessionInfo } from '../shared/types'
 import { RelayLink } from './remoteRelay'
-import { requestRelaySubscription } from './relaySubscription'
 import { loadRemoteStore, saveRemoteStore, type StoredDevice, type StoredRelay } from './remoteStore'
 import { createTunnel } from './tunnel'
 
@@ -257,16 +254,6 @@ export class RemoteHost {
     this.syncRelay()
     this.afterAddressChange()
     return this.state()
-  }
-
-  /** Consulta ou muda a assinatura do relay em uso. Assim que ela vale, a ligação reabre na hora. */
-  async relaySubscription(request: RelaySubscriptionRequest): Promise<RelaySubscription> {
-    const relay = this.ensureRelay()
-    // o ID que paga precisa continuar sendo o deste computador depois de fechar o app
-    this.persist()
-    const result = await requestRelaySubscription(relay.url || REMOTE_DEFAULT_RELAY_URL, relay.hostId, relay.secret, request)
-    if (this.relayStatus === 'unpaid' && (!result.billing || result.active)) this.relayLink?.start()
-    return result
   }
 
   /** Gera outro token. Quem já pareou continua com a própria chave; o token antigo para de valer. */

@@ -128,31 +128,37 @@ As variáveis da cobrança estão na próxima seção.
 
 ## Relay pago (assinatura pelo Mercado Pago)
 
-Sem configurar nada, o relay é livre. Com `BILLING=1`, só entra computador com a assinatura
-mensal **paga em dia**. Se faltar alguma variável obrigatória, o relay não sobe: ele nunca
-roda de graça por engano.
+É assim que o `relay.osvacode.tech` funciona. No **seu** relay você não precisa de nada disto:
+sem `BILLING=1` ele é livre e não pede código.
+
+Com `BILLING=1`, só entra computador com o código de uma assinatura **paga em dia** no fim do
+endereço: `relay.osvacode.tech/OSVA-XXXXX-XXXXX-XXXXX-XXXXX`. Se faltar alguma variável
+obrigatória, o relay não sobe: ele nunca roda de graça por engano.
 
 | Variável | Padrão | Para que serve |
 | --- | --- | --- |
 | `BILLING` | desligado | `1` liga a cobrança. |
 | `MP_ACCESS_TOKEN` | obrigatória | Access token da aplicação no Mercado Pago. |
 | `MP_WEBHOOK_SECRET` | obrigatória | Assinatura secreta dos webhooks da aplicação. |
-| `PUBLIC_URL` | obrigatória | Endereço público, ex.: `https://relay.osvacode.tech`. |
-| `SUBSCRIPTION_PRICE` | `20` | Reais por mês, só para assinaturas novas. |
-| `MAX_COMPUTERS` | `3` | Computadores por assinatura. |
+| `SITE_URL` | obrigatória | Site com a página `/relay/`: `https://osvacode.tech`. Só ele pode chamar a API pelo navegador. |
+| `SUBSCRIPTION_PRICE` | `20` | Reais por mês, só para assinaturas novas. Mude também no site. |
+| `MAX_COMPUTERS` | `3` | Computadores conectados ao mesmo tempo com o mesmo código. Mude também no site. |
 | `GRACE_DAYS` | `3` | Dias de folga na renovação, enquanto o Mercado Pago tenta cobrar. |
-| `FREE_HOSTS` | vazio | IDs liberados sem pagar, separados por vírgula (o seu, por exemplo). |
+| `FREE_CODES` | vazio | Códigos liberados sem pagar, separados por vírgula. Crie um `OSVA-…` longo e aleatório para você. |
 
 ### Como funciona
 
-1. No app, em Acesso remoto → Acesso por código, a pessoa informa o e-mail da conta dela no
-   Mercado Pago e clica em **Assinar**. O cartão é digitado na página do Mercado Pago.
+1. Em `osvacode.tech/relay`, a pessoa informa o e-mail e recebe o código, que só funciona depois
+   do pagamento. O cartão é digitado na página do Mercado Pago.
 2. O Mercado Pago avisa o relay em `/mp/webhook`. O relay confere a assinatura do aviso e relê
    o estado na API: o conteúdo do aviso, sozinho, não libera nada.
 3. Só **cobrança aprovada** libera, por um mês a partir do vencimento dela. A primeira pode
    levar até uma hora. Estorno ou contestação corta o acesso na hora.
-4. Cancelar no app para as cobranças; o acesso continua até o fim do mês pago.
-5. A chave `OSVA-…`, que aparece depois do pagamento, libera os outros computadores da pessoa.
+4. Para cancelar, a página pede o código e o e-mail. O código funciona até o fim do mês pago, e
+   assinar de novo mantém o mesmo código.
+5. Quem perder o código encontra na descrição da assinatura, na conta do Mercado Pago.
+
+O código vai só no computador que será acessado. Quem acessa (`/connect`) não precisa dele.
 
 ### Ligar
 
@@ -167,17 +173,19 @@ roda de graça por engano.
    BILLING=1
    MP_ACCESS_TOKEN=
    MP_WEBHOOK_SECRET=
-   PUBLIC_URL=https://relay.osvacode.tech
-   FREE_HOSTS=
+   SITE_URL=https://osvacode.tech
+   FREE_CODES=
    ```
 
 4. No serviço systemd, em `[Service]`, acrescente `EnvironmentFile=/etc/osvacode-relay.env` e rode
    `sudo systemctl daemon-reload && sudo systemctl restart osvacode-relay`.
 5. `curl http://127.0.0.1:8787/health` deve mostrar `"billing":true`.
 
-Faça uma assinatura completa com as credenciais e o comprador **de teste** antes de usar as de
-produção. Publique também a versão do app com a tela de assinatura: as anteriores só mostram um
-aviso para atualizar.
+Publique a página do site antes. Faça uma assinatura completa com as credenciais e o comprador
+**de teste** antes de usar as de produção.
+
+As versões do app a partir da 0.12 aceitam o endereço com código. A 0.14 também volta sozinha
+quando uma assinatura vencida é paga; nas anteriores, é preciso desligar e ligar o relay.
 
 Testes (Mercado Pago simulado): `npm install && npm test`.
 
@@ -200,8 +208,8 @@ e gere novas versões do app e do mobile.
 
 ## Backup
 
-Com o relay pago, faça backup de `data/subscriptions.json`: ele liga cada assinatura aos
-computadores dela, e sem ele quem pagou fica sem acesso.
+Com o relay pago, faça backup de `data/subscriptions.json`: é onde estão os códigos,
+e sem ele quem pagou fica sem acesso.
 
 O outro é o `data/hosts.json`. Se for perdido, o próximo registro de cada computador
 recria a entrada (os códigos continuam os mesmos).

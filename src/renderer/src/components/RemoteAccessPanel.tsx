@@ -24,7 +24,6 @@ import {
 } from '../../../shared/remote'
 import { formatAccessCode, formatHostId } from '../../../shared/remoteCrypto'
 import type { BackgroundState } from '../../../shared/types'
-import { RelaySubscriptionBox } from './RelaySubscriptionBox'
 
 function Switch({
   on,
@@ -85,8 +84,7 @@ const RELAY_STATUS_TEXT: Record<RemoteRelayState['status'], string> = {
   off: 'Desligado',
   connecting: 'Conectando ao relay…',
   online: 'Conectado ao relay: dá para acessar este computador pelo código.',
-  error: 'Erro no relay',
-  unpaid: 'Falta a assinatura do relay para usar o acesso por código.'
+  error: 'Erro no relay'
 }
 
 /** Acesso por código: endereço fixo no relay + ID deste computador + token. */
@@ -135,7 +133,7 @@ function RelayCard({
     void run(() => window.api.remoteRegenerateToken())
   }
 
-  const statusClass = relay.status === 'online' ? 'ok' : relay.status === 'error' || relay.status === 'unpaid' ? 'err' : ''
+  const statusClass = relay.status === 'online' ? 'ok' : relay.status === 'error' ? 'err' : ''
 
   return (
     <div className="card">
@@ -146,7 +144,8 @@ function RelayCard({
           </strong>
           <span className="help">
             Endereço fixo pelo seu servidor relay: quem tem o código conecta de qualquer lugar, sem QR e sem túnel.
-            Enquanto estiver ligado, o monitor fica sempre ligado.
+            Enquanto estiver ligado, o monitor fica sempre ligado. No relay.osvacode.tech, ponha o código da sua
+            assinatura no fim do endereço; no seu próprio relay, não precisa.
           </span>
         </div>
         <Switch
@@ -189,8 +188,6 @@ function RelayCard({
         </span>
       )}
       {!relay.enabled && relay.error && <span className="status err">● {relay.error}</span>}
-
-      <RelaySubscriptionBox relay={relay} />
 
       {hasCode && (
         <div className="remote-code-box">

@@ -253,7 +253,7 @@ function RelayField({ saved }: { saved: string }): JSX.Element {
           Salvar relay
         </button>
       )}
-      <p className="rc-dim">Usado só pelo código de acesso; vazio usa o relay padrão (relay.osvacode.tech). O link de pareamento funciona sem ele.</p>
+      <p className="rc-dim">Usado só pelo código de acesso; vazio usa o relay padrão (relay.osvacode.tech). Aqui não precisa do código da assinatura. O link de pareamento funciona sem este campo.</p>
     </form>
   )
 }

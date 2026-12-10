@@ -45,6 +45,9 @@ export const REMOTE_TUNNEL_BYPASS_HEADER = 'bypass-tunnel-reminder'
 // sentidos. O aperto de mão e a criptografia continuam os mesmos de ponta a ponta:
 // o relay nunca vê o token nem as chaves.
 //
+// O relay.osvacode.tech é pago: o código da assinatura, feita no site, vai no fim do endereço
+// do computador (relay.osvacode.tech/OSVA-…). Relay próprio não usa código.
+//
 // Pareamento por código: o quadro 'pair' leva offerId = REMOTE_TOKEN_OFFER_ID e a caixa é
 // cifrada com a chave derivada do token (remoteCrypto.tokenKey). O token tem 80 bits:
 // não dá para adivinhar nem testando offline, e o host trava depois de muitas tentativas.
@@ -61,7 +64,7 @@ export const RELAY_PROTOCOL_VERSION = 1
 
 /** Host → relay, sempre o primeiro quadro de cada conexão. */
 export type RelayHostFrame =
-  /** `billing`: este app sabe mostrar o erro 'payment' (relay pago). */
+  /** `billing`: este app conhece o erro 'payment' (relay só para assinantes). */
   | { t: 'register'; v: number; id: string; secret: string; billing?: boolean }
   | { t: 'accept'; v: number; id: string; secret: string; conn: string }
 
@@ -74,38 +77,8 @@ export type RelayServerFrame =
 
 export type RelayErrorCode = 'id-taken' | 'invalid' | 'version' | 'unknown-conn' | 'replaced' | 'payment'
 
-/** Situação da ligação deste computador com o relay. 'unpaid' = falta assinatura em dia. */
-export type RemoteRelayStatus = 'off' | 'connecting' | 'online' | 'error' | 'unpaid'
-
-/** Pedidos da assinatura do relay (POST /subscription/<action>, relay/billing.js). */
-export type RelaySubscriptionRequest =
-  | { action: 'status' | 'unlink' | 'cancel' }
-  /** Cria (ou reaproveita) a cobrança e abre a página do Mercado Pago no navegador. */
-  | { action: 'checkout'; email: string }
-  /** Usa neste computador a assinatura feita em outro. */
-  | { action: 'link'; key: string }
-
-/** Assinatura do relay vista por este computador. */
-export type RelaySubscription =
-  /** Relay próprio, sem cobrança. */
-  | { billing: false }
-  | {
-      billing: true
-      /** Reais por mês. */
-      price: number
-      /** Liberado pelo dono do relay, sem pagar. */
-      free: boolean
-      active: boolean
-      status: 'none' | 'pending' | 'authorized' | 'paused' | 'cancelled'
-      paidUntil: number | null
-      /** A última cobrança foi recusada. */
-      paymentFailed: boolean
-      /** Chave para liberar outros computadores; só com a assinatura em dia. */
-      key: string | null
-      computers: number
-      maxComputers: number
-      checkoutUrl: string | null
-    }
+/** Situação da ligação deste computador com o relay. */
+export type RemoteRelayStatus = 'off' | 'connecting' | 'online' | 'error'
 
 export interface RemoteRelayState {
   /** Acesso por código ligado. */

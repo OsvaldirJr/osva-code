@@ -9,7 +9,8 @@
 //   os quadros nos dois sentidos.
 // - Tudo o que passa depois disso é cifrado de ponta a ponta pelo OsvaCode (NaCl): o relay
 //   não vê o token de acesso, as chaves nem as conversas. Ver src/shared/remote.ts.
-// - Com BILLING=1, só entra computador com assinatura paga em dia. Ver billing.js.
+// - Com BILLING=1, só entra computador com o código de uma assinatura paga no endereço:
+//   /<código>/host. Quem acessa (/connect) não precisa de código. Ver billing.js.
 //
 // Configuração por variáveis de ambiente (veja o README.md desta pasta).
 
@@ -41,7 +42,7 @@ const MAX_BUFFERED_FRAMES = 64
 const CONNECT_PER_MINUTE = 30
 const REGISTER_PER_MINUTE = 20
 
-const UNPAID_MESSAGE = 'A assinatura do relay deste computador não está em dia. Veja em Configurações → Acesso remoto, no computador.'
+const UNPAID_MESSAGE = 'A assinatura do relay deste computador não está em dia. O dono precisa regularizar a assinatura.'
 const OFFLINE_MESSAGE = 'O computador está desligado, sem internet ou com o OsvaCode fechado.'
 
 // ---------------------------------------------------------------------------
@@ -89,20 +90,13 @@ function sameHash(a, b) {
   return left.length === right.length && timingSafeEqual(left, right)
 }
 
-/** @param {string} id @param {string} hash */
-function claimId(id, hash) {
-  const now = Date.now()
-  registry.set(id, { hash, createdAt: registry.get(id)?.createdAt ?? now, lastSeenAt: now })
-  saveRegistrySoon()
-}
-
 // ---------------------------------------------------------------------------
 // Estado em memória
 // ---------------------------------------------------------------------------
 
 /**
  * @typedef {{ client: WebSocket, buffer: Array<{ data: import('ws').RawData, isBinary: boolean }>, timer: NodeJS.Timeout, address: string }} PendingClient
- * @typedef {{ control: WebSocket, pending: Map<string, PendingClient>, clients: Set<WebSocket> }} OnlineHost
+ * @typedef {{ control: WebSocket, pending: Map<string, PendingClient>, clients: Set<WebSocket>, code: string }} OnlineHost
  */
 
 /** @type {Map<string, OnlineHost>} */
@@ -186,8 +180,8 @@ function validHostFrame(frame) {
 // /host: conexão de controle do computador
 // ---------------------------------------------------------------------------
 
-/** @param {WebSocket} ws @param {string} address */
-async function handleHost(ws, address) {
+/** @param {WebSocket} ws @param {string} address @param {string} code código da assinatura, do endereço */
+async function handleHost(ws, address, code) {
   if (rateLimited(`register:${address}`, REGISTER_PER_MINUTE)) {
     sendJson(ws, { t: 'error', code: 'invalid', message: 'Tentativas demais. Espere um minuto.' })
     return closeWith(ws, 4429, 'rate')
@@ -207,13 +201,18 @@ async function handleHost(ws, address) {
     sendJson(ws, { t: 'error', code: 'id-taken', message: 'Este ID já pertence a outro computador neste relay.' })
     return closeWith(ws, 4409, 'id-taken')
   }
-  if (!billing.allowed(frame.id, hash)) {
+  // o próprio computador reconectando não conta duas vezes no limite
+  const reconnecting = online.get(frame.id)?.code === billing.plainCode(code) && billing.allowed(code)
+  const refusal = reconnecting ? null : billing.refusal(code)
+  if (refusal) {
     // Apps antigos não conhecem 'payment' e tentariam para sempre sem explicar; 'version' eles mostram.
-    if (/** @type {any} */ (frame).billing === true) sendJson(ws, { t: 'error', code: 'payment', message: 'Este relay é só para assinantes.' })
-    else sendJson(ws, { t: 'error', code: 'version', message: `Este relay agora é pago (R$ ${billing.price} por mês). Atualize o OsvaCode para assinar.` })
+    sendJson(ws, { t: 'error', code: /** @type {any} */ (frame).billing === true ? 'payment' : 'version', message: refusal })
     return closeWith(ws, 4402, 'payment')
   }
-  claimId(frame.id, hash)
+  const now = Date.now()
+  registry.set(frame.id, { hash, createdAt: known?.createdAt ?? now, lastSeenAt: now })
+  saveRegistrySoon()
+  unpaidHosts.delete(frame.id)
 
   const previous = online.get(frame.id)
   if (previous) {
@@ -222,7 +221,7 @@ async function handleHost(ws, address) {
     closeWith(previous.control, 4001, 'replaced')
   }
   /** @type {OnlineHost} */
-  const entry = { control: ws, pending: previous?.pending ?? new Map(), clients: previous?.clients ?? new Set() }
+  const entry = { control: ws, pending: previous?.pending ?? new Map(), clients: previous?.clients ?? new Set(), code: billing.plainCode(code) }
   online.set(frame.id, entry)
   sendJson(ws, { t: 'registered', id: frame.id })
   log('host online', frame.id, address)
@@ -261,9 +260,7 @@ function handleConnect(client, id, address) {
   }
   const host = /^[1-9]\d{8}$/.test(id) ? online.get(id) : undefined
   if (!host) {
-    const registration = registry.get(id)
-    const unpaid = registration && !billing.allowed(id, registration.hash)
-    sendJson(client, { t: 'denied', reason: 'offline', message: unpaid ? UNPAID_MESSAGE : OFFLINE_MESSAGE })
+    sendJson(client, { t: 'denied', reason: 'offline', message: unpaidHosts.has(id) ? UNPAID_MESSAGE : OFFLINE_MESSAGE })
     return closeWith(client, 4404, 'offline')
   }
   if (host.clients.size + host.pending.size >= MAX_CLIENTS_PER_HOST) {
@@ -358,13 +355,16 @@ function log(...args) {
   console.log(new Date().toISOString(), ...args)
 }
 
+/** Computadores derrubados por falta de pagamento, para explicar a quem tenta acessar. @type {Set<string>} */
+const unpaidHosts = new Set()
+
 /** Derruba quem ficou sem assinatura em dia, com os acessos abertos. */
 function dropUnpaid() {
   for (const [id, host] of online) {
-    const registration = registry.get(id)
-    if (!registration || billing.allowed(id, registration.hash)) continue
+    if (billing.allowed(host.code)) continue
+    unpaidHosts.add(id)
     log('sem assinatura', id)
-    sendJson(host.control, { t: 'error', code: 'payment', message: 'A assinatura do relay venceu.' })
+    sendJson(host.control, { t: 'error', code: 'payment', message: billing.refusal(host.code) ?? '' })
     closeWith(host.control, 4402, 'payment')
     for (const client of host.clients) closeWith(client, 4402, 'payment')
   }
@@ -377,12 +377,7 @@ const billing = createBilling({
   dataDir: DATA_DIR,
   log,
   rateLimited,
-  identify: (id, secret) => {
-    const hash = hashSecret(secret)
-    const known = registry.get(id)
-    return known && !sameHash(known.hash, hash) ? null : { hash }
-  },
-  claim: claimId,
+  computersOnline: (code) => [...online.values()].filter((host) => host.code === code).length,
   onChange: dropUnpaid
 })
 
@@ -414,7 +409,8 @@ const alive = new WeakMap()
 server.on('upgrade', (request, socket, head) => {
   const url = new URL(request.url ?? '/', 'http://relay')
   const address = clientAddress(request)
-  if (!['/host', '/accept', '/connect'].includes(url.pathname)) {
+  const [, code = '', route] = /^(?:\/([0-9A-Za-z-]{1,64}))?\/(host|accept|connect)$/.exec(url.pathname) ?? []
+  if (!route) {
     socket.destroy()
     return
   }
@@ -422,8 +418,8 @@ server.on('upgrade', (request, socket, head) => {
     alive.set(ws, true)
     ws.on('pong', () => alive.set(ws, true))
     ws.on('error', () => ws.terminate())
-    if (url.pathname === '/host') void handleHost(ws, address)
-    else if (url.pathname === '/accept') void handleAccept(ws)
+    if (route === 'host') void handleHost(ws, address, code)
+    else if (route === 'accept') void handleAccept(ws)
     else handleConnect(ws, url.searchParams.get('id') ?? '', address)
   })
 })

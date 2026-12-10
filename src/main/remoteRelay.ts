@@ -16,7 +16,7 @@ import {
 
 const BACKOFF_MS = [1_000, 2_000, 5_000, 10_000, 30_000, 60_000]
 const OPEN_TIMEOUT_MS = 15_000
-/** Sem assinatura: confere de novo de vez em quando (o pagamento pode ter acabado de entrar). */
+/** Assinatura do relay vencida: confere de novo, para voltar sozinho depois do pagamento. */
 const UNPAID_RETRY_MS = 60_000
 /** Sem resposta ao ping por este tempo = conexão morta (rede caiu sem avisar). */
 const STALE_AFTER_MS = 75_000
@@ -118,7 +118,7 @@ export class RelayLink {
     if (this.stopped) return
     this.clearTimers()
     discard(this.control)
-    // conferindo a assinatura de novo: a tela não fica piscando entre os dois estados
+    // conferindo a assinatura de novo: o aviso continua na tela
     if (!this.unpaid) this.options.onStatus('connecting', null)
     let ws: WebSocket
     try {
@@ -129,8 +129,8 @@ export class RelayLink {
     }
     this.control = ws
     let registered = false
-    let paymentRequired = false
     let fatal: string | null = null
+    let unpaid: string | null = null
 
     ws.on('open', () => {
       const frame: RelayHostFrame = {
@@ -159,7 +159,7 @@ export class RelayLink {
           this.accept(frame.conn, frame.address)
           return
         case 'error':
-          if (frame.code === 'payment') paymentRequired = true
+          if (frame.code === 'payment') unpaid = frame.message
           // ID de outro computador ou versão diferente: tentar de novo não resolve
           if (frame.code === 'id-taken' || frame.code === 'version') fatal = frame.message
           return
@@ -176,10 +176,10 @@ export class RelayLink {
         this.options.onStatus('error', fatal)
         return
       }
-      this.unpaid = paymentRequired
-      if (paymentRequired) {
+      this.unpaid = unpaid !== null
+      if (unpaid !== null) {
         this.clearTimers()
-        this.options.onStatus('unpaid', null)
+        this.options.onStatus('error', unpaid)
         this.retryTimer = setTimeout(() => this.connect(), UNPAID_RETRY_MS)
         return
       }

@@ -1,8 +1,8 @@
 // @ts-check
 // Assinatura do relay pelo Mercado Pago (assinatura sem plano, meio de pagamento pendente).
 //
-// - Quem assina é o computador (ID + segredo, a mesma identidade do /host); a chave da
-//   assinatura libera outros computadores da mesma pessoa, até MAX_COMPUTERS.
+// - Quem assina é a pessoa, no site (SITE_URL/relay/). Ela recebe um código e usa no fim do
+//   endereço do relay: relay.osvacode.tech/OSVA-XXXXX-XXXXX-XXXXX-XXXXX.
 // - O cartão é digitado na página do Mercado Pago (init_point). Nada dele passa por aqui.
 // - Só PAGAMENTO APROVADO libera: cada cobrança aprovada vale um mês a partir do vencimento
 //   dela. Assinatura autorizada mas ainda não cobrada não libera.
@@ -19,7 +19,7 @@ const MAX_BODY = 8 * 1024
 /** Consulta do app não relê o Mercado Pago mais que isto. */
 const STATUS_SYNC_MS = 15_000
 const PENDING_REUSE_MS = 7 * DAY_MS
-const KEY_ALPHABET = '0123456789ABCDEFGHJKMNPQRSTVWXYZ'
+const CODE_ALPHABET = '0123456789ABCDEFGHJKMNPQRSTVWXYZ'
 const EMAIL_RE = /^[^\s@]{1,64}@[^\s@]{1,190}\.[^\s@]{2,}$/
 const REVOKED_STATUSES = new Set(['refunded', 'charged_back', 'cancelled', 'canceled'])
 
@@ -27,15 +27,13 @@ const REVOKED_STATUSES = new Set(['refunded', 'charged_back', 'cancelled', 'canc
  * @typedef {'pending' | 'authorized' | 'paused' | 'cancelled'} SubscriptionStatus
  * @typedef {{ status: string, dueAt: number }} Invoice
  * @typedef {{
- *   id: string, mpId: string, key: string, email: string, amount: number, checkoutUrl: string,
+ *   id: string, mpId: string, code: string, email: string, amount: number, checkoutUrl: string,
  *   status: SubscriptionStatus, createdAt: number, syncedAt: number,
- *   hosts: Array<{ id: string, hash: string }>,
  *   invoices: Record<string, Invoice>, revoked: string[]
  * }} Subscription
- * @typedef {{ id: string, hash: string }} Host
  */
 
-/** Erro com mensagem para mostrar à pessoa no app. */
+/** Erro com mensagem para mostrar à pessoa no site. */
 class UserError extends Error {
   /** @param {number} status @param {string} message */
   constructor(status, message) {
@@ -81,9 +79,14 @@ export function validSignature(signature, requestId, dataId, secret) {
   return received.length === expected.length && timingSafeEqual(received, expected)
 }
 
-function newKey() {
-  const chars = [...randomBytes(20)].map((byte) => KEY_ALPHABET[byte % 32]).join('')
+function newCode() {
+  const chars = [...randomBytes(20)].map((byte) => CODE_ALPHABET[byte % 32]).join('')
   return `OSVA-${chars.match(/.{5}/g)?.join('-')}`
+}
+
+/** Código como a pessoa digitou → só letras e números, para comparar. @param {unknown} code */
+function plainCode(code) {
+  return String(code ?? '').toUpperCase().replace(/[^0-9A-Z]/g, '')
 }
 
 /** @param {unknown} status @returns {SubscriptionStatus} */
@@ -96,17 +99,17 @@ function normalizeStatus(status) {
 /** Lê a configuração. Com a cobrança ligada e algo faltando, lança: nunca roda de graça por engano. @param {NodeJS.ProcessEnv} env */
 function readConfig(env) {
   if (env.BILLING !== '1') return null
-  const missing = ['MP_ACCESS_TOKEN', 'MP_WEBHOOK_SECRET', 'PUBLIC_URL'].filter((name) => !env[name])
+  const missing = ['MP_ACCESS_TOKEN', 'MP_WEBHOOK_SECRET', 'SITE_URL'].filter((name) => !env[name])
   if (missing.length) throw new Error(`BILLING=1 precisa de: ${missing.join(', ')}`)
   const config = {
     accessToken: String(env.MP_ACCESS_TOKEN),
     webhookSecret: String(env.MP_WEBHOOK_SECRET),
-    publicUrl: String(env.PUBLIC_URL).replace(/\/+$/, ''),
+    siteUrl: String(env.SITE_URL).replace(/\/+$/, ''),
     apiUrl: (env.MP_API_URL || 'https://api.mercadopago.com').replace(/\/+$/, ''),
     price: Number(env.SUBSCRIPTION_PRICE || 20),
     graceMs: Number(env.GRACE_DAYS || 3) * DAY_MS,
     maxComputers: Number(env.MAX_COMPUTERS || 3),
-    freeHosts: new Set((env.FREE_HOSTS || '').split(',').map((id) => id.replace(/\D/g, '')).filter(Boolean))
+    freeCodes: new Set((env.FREE_CODES || '').split(',').map(plainCode).filter(Boolean))
   }
   if (!(config.price > 0) || !(config.graceMs >= 0) || !(config.maxComputers >= 1)) {
     throw new Error('SUBSCRIPTION_PRICE, GRACE_DAYS ou MAX_COMPUTERS inválido')
@@ -120,10 +123,9 @@ function readConfig(env) {
  *   dataDir: string,
  *   log: (...args: unknown[]) => void,
  *   rateLimited: (key: string, max: number) => boolean,
- *   identify: (id: string, secret: string) => { hash: string } | null,
- *   claim: (id: string, hash: string) => void,
+ *   computersOnline: (code: string) => number,
  *   onChange: () => void
- * }} deps identify: null quando o ID é de outro computador. onChange: alguém pode ter perdido o acesso.
+ * }} deps computersOnline: computadores conectados com o código. onChange: alguém pode ter perdido o acesso.
  */
 export function createBilling(deps) {
   const config = readConfig(deps.env)
@@ -132,7 +134,7 @@ export function createBilling(deps) {
   const subs = new Map()
   /** @type {Map<string, Promise<void>>} */
   const syncing = new Map()
-  /** Computadores com um pedido em andamento: dois cliques não criam duas assinaturas. @type {Set<string>} */
+  /** Códigos com um pedido em andamento: dois cliques não criam duas assinaturas. @type {Set<string>} */
   const busy = new Set()
 
   if (config) {
@@ -177,44 +179,47 @@ export function createBilling(deps) {
     return Date.now() < until + (sub.status === 'authorized' ? (config?.graceMs ?? 0) : 0)
   }
 
-  /** @param {Host} host */
-  function subsOf(host) {
-    return [...subs.values()]
-      .filter((sub) => sub.hosts.some((item) => item.id === host.id && item.hash === host.hash))
-      .sort((a, b) => b.createdAt - a.createdAt)
+  /** @param {unknown} code */
+  function find(code) {
+    const plain = plainCode(code)
+    return plain ? [...subs.values()].find((sub) => plainCode(sub.code) === plain) : undefined
   }
 
-  /** A assinatura que vale para este computador: ativa, senão em andamento, senão a mais nova. @param {Host} host */
-  function currentSub(host) {
-    const list = subsOf(host)
-    return list.find(isActive) ?? list.find((sub) => sub.status !== 'cancelled') ?? list[0] ?? null
+  /** O código vale agora? Sem cobrança ligada, qualquer um (ou nenhum) vale. @param {string} code */
+  function allowed(code) {
+    if (!config || config.freeCodes.has(plainCode(code))) return true
+    const sub = find(code)
+    return Boolean(sub && isActive(sub))
   }
 
-  /** @param {string} id @param {string} hash */
-  function allowed(id, hash) {
-    if (!config || config.freeHosts.has(id)) return true
-    return subsOf({ id, hash }).some(isActive)
+  /** Por que este código não entra; null = pode entrar. @param {string} code */
+  function refusal(code) {
+    if (allowed(code)) {
+      if (!config || deps.computersOnline(plainCode(code)) < config.maxComputers) return null
+      return `Este código já está em uso em ${config.maxComputers} computadores. Desligue o relay em um deles.`
+    }
+    const page = `${config?.siteUrl.replace(/^https?:\/\//, '')}/relay`
+    if (!code) return `Este relay é só para assinantes. Assine em ${page} e ponha o seu código no fim do endereço do relay.`
+    if (!find(code)) return `Código do relay não encontrado. Confira o endereço que aparece em ${page}.`
+    return `A assinatura deste código não está em dia. Veja em ${page}.`
   }
 
-  /** @param {Host} host */
-  function view(host) {
-    const sub = currentSub(host)
+  /** @param {Subscription} sub */
+  function view(sub) {
     const lastDue = (/** @type {string} */ status) =>
-      Math.max(0, ...Object.values(sub?.invoices ?? {}).filter((item) => item.status === status).map((item) => item.dueAt))
+      Math.max(0, ...Object.values(sub.invoices).filter((item) => item.status === status).map((item) => item.dueAt))
     return {
       billing: true,
-      price: config?.price ?? 0,
-      free: Boolean(config?.freeHosts.has(host.id)),
-      active: allowed(host.id, host.hash),
-      status: sub?.status ?? 'none',
-      paidUntil: (sub && paidUntil(sub)) || null,
+      code: sub.code,
+      price: sub.amount,
+      active: isActive(sub),
+      status: sub.status,
+      paidUntil: paidUntil(sub) || null,
       // recusada e depois aprovada na nova tentativa tem o mesmo vencimento: não conta
       paymentFailed: lastDue('rejected') > lastDue('approved'),
-      // a chave só aparece quando serve para algo: assinatura que já foi paga
-      key: sub && isActive(sub) ? sub.key : null,
-      computers: sub?.hosts.length ?? 0,
+      computersOnline: deps.computersOnline(plainCode(sub.code)),
       maxComputers: config?.maxComputers ?? 0,
-      checkoutUrl: sub?.status === 'pending' ? sub.checkoutUrl : null
+      checkoutUrl: sub.status === 'pending' ? sub.checkoutUrl : null
     }
   }
 
@@ -297,116 +302,66 @@ export function createBilling(deps) {
   }
 
   // -------------------------------------------------------------------------
-  // Pedidos do app
+  // Pedidos do site
   // -------------------------------------------------------------------------
 
-  /** Sem e-mail, só reabre um pagamento que já está esperando. @param {Host} host @param {string} email */
-  async function checkout(host, email) {
+  /**
+   * Cria a cobrança. Com código, é a mesma pessoa voltando: reabre o pagamento que está
+   * esperando ou assina de novo sem trocar o código que já está nos computadores dela.
+   * @param {Subscription | undefined} sub @param {string} email
+   */
+  async function checkout(sub, email) {
     if (!config) throw new Error('cobrança desligada')
-    const invalidEmail = () => new UserError(400, 'Informe um e-mail válido.')
-    if (email && !EMAIL_RE.test(email)) throw invalidEmail()
-    for (const sub of subsOf(host)) {
-      if (sub.status === 'cancelled') continue
+    if (!EMAIL_RE.test(email)) throw new UserError(400, 'Informe um e-mail válido.')
+    if (sub) {
       // o link pode ter sido pago agora mesmo: relê antes de criar outra cobrança
-      await sync(sub)
+      if (sub.status !== 'cancelled') await sync(sub)
+      if (isActive(sub)) throw new UserError(409, 'Esta assinatura já está paga.')
+      if (sub.status === 'authorized' || sub.status === 'paused') {
+        throw new UserError(409, 'Já existe uma assinatura em andamento. Espere a cobrança ou cancele antes de assinar de novo.')
+      }
+      if (sub.status === 'pending') {
+        const fresh = Date.now() - sub.createdAt < PENDING_REUSE_MS
+        if (fresh && sub.email === email && sub.amount === config.price) return sub
+        // o link antigo é cancelado, senão daria para pagar os dois
+        await cancelAtMercadoPago(sub)
+      }
     }
-    if (allowed(host.id, host.hash)) throw new UserError(409, 'Este computador já tem acesso pago.')
-    const open = subsOf(host).filter((sub) => sub.status !== 'cancelled')
-    if (open.some((sub) => sub.status !== 'pending')) {
-      throw new UserError(409, 'Já existe uma assinatura em andamento. Espere a cobrança ou cancele antes de assinar de novo.')
-    }
-    const reusable = open.find(
-      (sub) => (!email || sub.email === email) && sub.amount === config.price && Date.now() - sub.createdAt < PENDING_REUSE_MS
-    )
-    if (reusable) return
-    if (!email) throw invalidEmail()
-    // links antigos são cancelados, senão daria para pagar os dois
-    for (const sub of open) await cancelAtMercadoPago(sub)
-
-    const id = randomUUID()
+    const id = sub?.id ?? randomUUID()
+    const code = sub?.code ?? newCode()
     const created = await mp('/preapproval', {
       method: 'POST',
       body: {
-        reason: 'OsvaCode Relay (mensal)',
+        // o código vai na descrição: quem perder acha na própria conta do Mercado Pago
+        reason: `OsvaCode Relay - ${code}`,
         external_reference: id,
         payer_email: email,
         auto_recurring: { frequency: 1, frequency_type: 'months', transaction_amount: config.price, currency_id: 'BRL' },
-        back_url: `${config.publicUrl}/assinatura`,
+        back_url: `${config.siteUrl}/relay/`,
         status: 'pending'
       }
     })
     if (!created?.id || typeof created.init_point !== 'string') throw new Error('resposta do Mercado Pago sem init_point')
-    deps.claim(host.id, host.hash)
-    subs.set(id, {
+    /** @type {Subscription} */
+    const next = {
       id,
       mpId: String(created.id),
-      key: newKey(),
+      code,
       email,
       amount: config.price,
       checkoutUrl: created.init_point,
       status: normalizeStatus(created.status),
       createdAt: Date.now(),
       syncedAt: Date.now(),
-      hosts: [host],
-      invoices: {},
-      revoked: []
-    })
+      invoices: sub?.invoices ?? {},
+      revoked: sub?.revoked ?? []
+    }
+    // mantém o mesmo objeto: uma leitura em andamento ainda aponta para ele
+    const saved = sub ? Object.assign(sub, next) : next
+    subs.set(id, saved)
     save()
-    deps.log('assinatura criada', id, host.id)
-  }
-
-  /** @param {Host} host @param {string} key */
-  function link(host, key) {
-    const clean = key.toUpperCase().replace(/[^0-9A-Z]/g, '')
-    const sub = [...subs.values()].find((item) => item.key.replaceAll('-', '') === clean)
-    if (!sub || !isActive(sub)) throw new UserError(404, 'Chave não encontrada ou assinatura sem pagamento em dia.')
-    if (subsOf(host).includes(sub)) return
-    if (subsOf(host).some((item) => item.status === 'authorized')) {
-      throw new UserError(409, 'Este computador já tem a própria assinatura.')
-    }
-    if (sub.hosts.length >= (config?.maxComputers ?? 1)) {
-      throw new UserError(409, `Esta assinatura já está em ${sub.hosts.length} computadores. Remova um deles antes.`)
-    }
-    deps.claim(host.id, host.hash)
-    sub.hosts.push(host)
-    save()
-  }
-
-  /** @param {Host} host */
-  function unlink(host) {
-    const sub = currentSub(host)
-    if (!sub) return
-    if (sub.hosts.length === 1) {
-      throw new UserError(409, 'Este é o único computador da assinatura. Para parar de pagar, cancele a assinatura.')
-    }
-    sub.hosts = sub.hosts.filter((item) => item.id !== host.id)
-    save()
-    deps.onChange()
-  }
-
-  /** @param {string} action @param {Host} host @param {Record<string, unknown>} body */
-  async function runAction(action, host, body) {
-    if (action === 'status') {
-      const sub = currentSub(host)
-      if (sub && sub.status !== 'cancelled' && !isActive(sub) && Date.now() - sub.syncedAt > STATUS_SYNC_MS) {
-        // sem o Mercado Pago agora, responde com o que já sabe
-        await sync(sub).catch((err) => deps.log('consulta falhou', sub.id, err.message))
-      }
-    } else if (action === 'checkout') {
-      await checkout(host, String(body.email ?? '').trim().toLowerCase())
-    } else if (action === 'link') {
-      link(host, String(body.key ?? ''))
-    } else if (action === 'unlink') {
-      unlink(host)
-    } else if (action === 'cancel') {
-      const sub = currentSub(host)
-      if (!sub || sub.status === 'cancelled') throw new UserError(404, 'Não há assinatura para cancelar.')
-      await cancelAtMercadoPago(sub)
-      deps.log('assinatura cancelada', sub.id, host.id)
-    } else {
-      throw new UserError(404, 'Pedido desconhecido.')
-    }
-    return view(host)
+    deps.log('assinatura criada', id)
+    return saved
   }
 
   /** @param {Record<string, unknown>} body @param {string} action @param {string} address */
@@ -414,19 +369,32 @@ export function createBilling(deps) {
     if (deps.rateLimited(`billing:${address}`, 60) || (action !== 'status' && deps.rateLimited(`billing-write:${address}`, 10))) {
       throw new UserError(429, 'Tentativas demais. Espere um minuto.')
     }
-    const id = String(body.id ?? '')
-    const secret = String(body.secret ?? '')
-    if (!/^[1-9]\d{8}$/.test(id) || secret.length < 32 || secret.length > 256) throw new UserError(400, 'Pedido inválido.')
-    const identity = deps.identify(id, secret)
-    if (!identity) throw new UserError(403, 'Este ID já pertence a outro computador neste relay.')
-    const host = { id, hash: identity.hash }
-    if (action === 'status') return runAction(action, host, body)
-    if (busy.has(id)) throw new UserError(409, 'Espere o pedido anterior terminar.')
-    busy.add(id)
+    const email = String(body.email ?? '').trim().toLowerCase()
+    const sub = find(body.code)
+    if (!sub && (body.code || action !== 'checkout')) throw new UserError(404, 'Código não encontrado.')
+    if (sub && action === 'status') {
+      if (sub.status !== 'cancelled' && !isActive(sub) && Date.now() - sub.syncedAt > STATUS_SYNC_MS) {
+        // sem o Mercado Pago agora, responde com o que já sabe
+        await sync(sub).catch((err) => deps.log('consulta falhou', sub.id, err.message))
+      }
+      return view(sub)
+    }
+    const lock = sub?.id ?? `email:${email}`
+    if (busy.has(lock)) throw new UserError(409, 'Espere o pedido anterior terminar.')
+    busy.add(lock)
     try {
-      return await runAction(action, host, body)
+      if (action === 'checkout') return view(await checkout(sub, email))
+      if (sub && action === 'cancel') {
+        // o código fica nos computadores; para cancelar, precisa também saber o e-mail
+        if (sub.email !== email) throw new UserError(403, 'O e-mail não é o desta assinatura.')
+        if (sub.status === 'cancelled') throw new UserError(409, 'Esta assinatura já foi cancelada.')
+        await cancelAtMercadoPago(sub)
+        deps.log('assinatura cancelada', sub.id)
+        return view(sub)
+      }
+      throw new UserError(404, 'Pedido desconhecido.')
     } finally {
-      busy.delete(id)
+      busy.delete(lock)
     }
   }
 
@@ -482,12 +450,19 @@ export function createBilling(deps) {
    * @param {URL} url @param {string} address
    */
   function handleHttp(request, response, url, address) {
-    if (config && url.pathname === '/assinatura') {
-      response.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'" })
-      response.end(RETURN_PAGE)
+    if (!url.pathname.startsWith('/subscription/') && !(config && url.pathname === '/mp/webhook')) return false
+    // só a página de assinatura do site pode chamar pelo navegador
+    const cors = {
+      'Access-Control-Allow-Origin': config?.siteUrl ?? '*',
+      'Access-Control-Allow-Headers': 'Content-Type',
+      'Access-Control-Max-Age': '600',
+      Vary: 'Origin'
+    }
+    if (request.method === 'OPTIONS') {
+      response.writeHead(204, cors)
+      response.end()
       return true
     }
-    if (!url.pathname.startsWith('/subscription/') && !(config && url.pathname === '/mp/webhook')) return false
     respond(request, url, address)
       .catch((err) => {
         if (err instanceof UserError) return { status: err.status, body: { error: err.message } }
@@ -495,7 +470,7 @@ export function createBilling(deps) {
         return { status: 502, body: { error: 'Não consegui falar com o Mercado Pago agora. Tente de novo em instantes.' } }
       })
       .then(({ status, body }) => {
-        response.writeHead(status, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' })
+        response.writeHead(status, { ...cors, 'Content-Type': 'application/json', 'Cache-Control': 'no-store' })
         response.end(JSON.stringify(body))
       })
     return true
@@ -505,7 +480,19 @@ export function createBilling(deps) {
   async function sweep() {
     for (const sub of subs.values()) {
       if (sub.status === 'cancelled' && !isActive(sub)) continue
-      if (sub.status === 'pending' && Date.now() - sub.createdAt > 30 * DAY_MS) continue
+      if (sub.status === 'pending' && Date.now() - sub.createdAt > PENDING_REUSE_MS) {
+        // ninguém pagou: cancela o link antes de esquecer, para não chegar pagamento sem dono
+        try {
+          await sync(sub)
+          if (sub.status !== 'pending') continue
+          await cancelAtMercadoPago(sub)
+          if (Object.keys(sub.invoices).length === 0) subs.delete(sub.id)
+          save()
+        } catch (err) {
+          deps.log('limpeza falhou', sub.id, err instanceof Error ? err.message : err)
+        }
+        continue
+      }
       const dueSoon = sub.status === 'authorized' && paidUntil(sub) < Date.now() + DAY_MS
       if (Date.now() - sub.syncedAt < (dueSoon ? 60 * 60_000 : DAY_MS)) continue
       await sync(sub).catch((err) => deps.log('conferência falhou', sub.id, err.message))
@@ -522,14 +509,5 @@ export function createBilling(deps) {
     }, 60_000).unref()
   }
 
-  return { enabled: Boolean(config), price: config?.price ?? 0, allowed, handleHttp }
+  return { enabled: Boolean(config), price: config?.price ?? 0, allowed, refusal, plainCode, handleHttp }
 }
-
-const RETURN_PAGE = `<!doctype html>
-<html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Assinatura do OsvaCode Relay</title>
-<style>body{margin:0;min-height:100vh;display:grid;place-items:center;background:#090b12;color:#e8eaf2;font:16px/1.5 system-ui,sans-serif}
-main{max-width:30rem;padding:2rem}h1{font-size:1.4rem}p{color:#a9afc3}</style></head>
-<body><main><h1>Pode voltar ao OsvaCode</h1>
-<p>O acesso é liberado sozinho assim que o Mercado Pago aprovar a primeira cobrança. Isso costuma levar até uma hora.</p>
-</main></body></html>`

@@ -81,8 +81,7 @@ import { startTunnel, stopTunnel, tunnelUrl } from './tunnel'
 import { RemoteHost } from './remoteHost'
 import { RemoteClient } from './remoteClient'
 import { setKeepAwake } from './keepAwake'
-import { openCheckout } from './relaySubscription'
-import type { RelaySubscriptionRequest, RemoteClientRequest, RemoteSnapshot } from '../shared/remote'
+import type { RemoteClientRequest, RemoteSnapshot } from '../shared/remote'
 import {
   callMiniApp,
   cancelMiniAppImport,
@@ -392,7 +391,7 @@ function createRemoteHost(): RemoteHost {
     respondPermission: (permissionId, decision) => respondPermission(permissionId, decision),
     onState: (state) => {
       setKeepAwake('remote-tunnel', Boolean(state.tunnelUrl))
-      setKeepAwake('relay', state.relay.status !== 'off' && state.relay.status !== 'unpaid')
+      setKeepAwake('relay', state.relay.status !== 'off')
       sendToWindow('remote:state', state)
     },
     onPaired: (deviceName) => sendToWindow('remote:paired', deviceName)
@@ -1283,11 +1282,6 @@ function registerIpc(): void {
       ...(typeof input?.url === 'string' ? { url: input.url } : {})
     })
   )
-  ipcMain.handle('remote:relay-subscription', async (_event, request: RelaySubscriptionRequest) => {
-    const result = await remote().relaySubscription(request)
-    if (request.action === 'checkout' && result.billing && result.checkoutUrl) await openCheckout(result.checkoutUrl)
-    return result
-  })
   ipcMain.handle('remote:regenerate-token', () => remote().regenerateToken())
   ipcMain.on('remote:publish', (_event, snapshot: RemoteSnapshot) => remoteHost?.updateSnapshot(snapshot))
   ipcMain.on('remote:prompt-rejected', (_event, conversationId: string, message: string) =>
