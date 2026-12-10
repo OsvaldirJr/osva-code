@@ -56,6 +56,7 @@ Para testar no app: Plugins → Servidor de plugins → `http://127.0.0.1:8788`.
   "author": "Sua Org",
   "category": "Integrações",
   "homepage": "https://github.com/sua-org/github-issues-mcp",
+  "logo": "data:image/png;base64,iVBORw0KGgo…",
   "contact": "voce@exemplo.com",
   "mcp": { "command": "npx", "args": ["-y", "@sua-org/github-issues-mcp"] }
 }
@@ -66,6 +67,10 @@ da lista (`Desenvolvimento`, `Dados`, `Produtividade`, `Design`, `Integrações`
 comando sem espaços nem símbolos de shell; até 20 argumentos. Variáveis de ambiente
 (`env`) **não** são aceitas, para ninguém publicar segredos. O e-mail de contato só aparece
 para a moderação.
+
+`logo` é opcional: a imagem do aplicativo que o plugin conecta, embutida como data URI (PNG, JPG,
+WebP ou SVG, até 32 KB). O formulário converte o arquivo sozinho. Ela aparece no site e no app,
+sobre fundo branco. Uma versão nova enviada sem `logo` fica sem logo.
 
 ## Plugins do próprio OsvaCode
 

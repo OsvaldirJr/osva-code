@@ -38,6 +38,10 @@ code {
   font-size: 13px;
 }
 
+[hidden] {
+  display: none !important;
+}
+
 .wrap {
   width: min(1100px, 100% - 32px);
   margin: 0 auto;
@@ -235,6 +239,25 @@ nav a:not(.btn):hover {
   margin: 0;
   font-size: 17px;
 }
+/* O nome ocupa o meio: logo à esquerda, etiqueta à direita. */
+.card header h3 {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.card header:has(.plugin-logo) {
+  align-items: center;
+}
+/* Fundo branco: a maioria das logos é feita para fundo claro e sumiria no tema escuro. */
+.plugin-logo {
+  flex: none;
+  width: 40px;
+  height: 40px;
+  padding: 5px;
+  border-radius: 10px;
+  background: #fff;
+  object-fit: contain;
+}
 .card p {
   margin: 0;
 }
@@ -354,6 +377,19 @@ select:focus {
   outline: none;
   border-color: var(--accent);
   box-shadow: 0 0 0 3px rgba(124, 140, 255, 0.2);
+}
+.logo-field {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 10px;
+}
+.logo-field label {
+  flex: 1 1 240px;
+}
+.field-hint {
+  margin: -6px 0 0;
+  font-size: 12.5px;
 }
 details summary {
   cursor: pointer;

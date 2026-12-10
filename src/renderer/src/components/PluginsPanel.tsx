@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { Check, Download, Plug, RefreshCw, Search, Server, Trash2 } from 'lucide-react'
 import type { PluginItem, PluginsConfig } from '../../../shared/types'
+import { PluginLogo } from './PluginLogo'
 
 export function PluginsPanel({
   config,
@@ -195,6 +196,7 @@ export function PluginsPanel({
               const isInstalled = installedIds.has(plugin.id)
               return (
                 <li key={plugin.id} className="plugin-item">
+                  <PluginLogo logo={plugin.logo} />
                   <div className="auto-list-open">
                     <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
                       <strong>{plugin.name}</strong>
@@ -250,6 +252,8 @@ export function PluginsPanel({
                 >
                   <span />
                 </button>
+                {/* instalado antes de o plugin ter logo: usa a do catálogo */}
+                <PluginLogo logo={plugin.logo ?? catalog.find((item) => item.id === plugin.id)?.logo} />
                 <div className="auto-list-open">
                   <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
                     <strong>{plugin.name}</strong>

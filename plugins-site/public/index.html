@@ -92,6 +92,15 @@
             <input name="homepage" type="url" maxlength="300" placeholder="https://github.com/…" />
           </label>
         </div>
+        <div class="logo-field">
+          <label>Logo do aplicativo (opcional)
+            <input id="logo-input" type="file" accept="image/png,image/jpeg,image/webp,image/svg+xml" />
+          </label>
+          <img id="logo-preview" class="plugin-logo" alt="Prévia da logo" hidden />
+          <button type="button" id="logo-remove" class="btn ghost small" hidden>Remover</button>
+        </div>
+        <p class="muted field-hint">Use a logo do serviço que o plugin conecta: PNG, JPG, WebP ou SVG (até 32 KB).
+          Ela aparece sobre um fundo branco. Numa versão nova, envie a logo outra vez.</p>
         <div class="row">
           <label>Comando
             <input name="command" required maxlength="100" placeholder="npx" />
@@ -142,6 +151,7 @@
   <template id="card-template">
     <article class="card">
       <header>
+        <img class="plugin-logo card-logo" alt="" />
         <h3 class="card-name"></h3>
         <span class="tag card-category"></span>
       </header>

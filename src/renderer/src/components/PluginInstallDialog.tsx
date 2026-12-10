@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { Plug } from 'lucide-react'
 import type { PluginItem, PluginInstallRequest, PluginsConfig } from '../../../shared/types'
+import { PluginLogo } from './PluginLogo'
 
 interface PluginInstallDialogProps {
   /** null enquanto as configurações não carregaram: o pedido espera. */
@@ -128,6 +129,7 @@ export function PluginInstallDialog({ config, onSave, onOpenPlugins }: PluginIns
           <Plug size={16} /> {current ? (sameVersion ? 'Plugin já instalado' : 'Atualizar plugin?') : 'Instalar plugin?'}
         </h3>
         <div className="plugin-install-head">
+          <PluginLogo logo={plugin.logo} />
           <strong>{plugin.name}</strong>
           <span className="plugin-badge">v{plugin.version}</span>
           {current && !sameVersion && <span className="plugin-badge">instalada: v{current.version}</span>}
