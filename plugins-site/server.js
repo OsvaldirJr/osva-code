@@ -18,7 +18,8 @@ const ADMIN_TOKEN = process.env.ADMIN_TOKEN || ''
 const TRUST_PROXY = process.env.TRUST_PROXY !== '0'
 const STORE_FILE = join(DATA_DIR, 'store.json')
 
-const MAX_BODY = 16 * 1024
+const MAX_BODY = 64 * 1024 // cabe a logo em base64
+const MAX_LOGO = 44_000 // caracteres da data URI: cerca de 32 KB de imagem. O app usa o mesmo limite.
 const SUBMIT_LIMIT = 5 // envios por IP
 const SUBMIT_WINDOW_MS = 60 * 60 * 1000 // por hora
 
@@ -63,6 +64,7 @@ function saveStore() {
 const ID_RE = /^[a-z0-9](?:[a-z0-9-]{1,38}[a-z0-9])?$/
 const VERSION_RE = /^\d{1,4}\.\d{1,4}\.\d{1,4}(?:-[0-9A-Za-z.-]{1,20})?$/
 const COMMAND_RE = /^[A-Za-z0-9._@:/\\-]{1,100}$/
+const LOGO_RE = /^data:image\/(?:png|jpeg|webp|svg\+xml);base64,[A-Za-z0-9+/]+={0,2}$/
 const EMAIL_RE = /^[^\s@]{1,64}@[^\s@]{1,190}\.[^\s@]{2,}$/
 
 function text(value, max) {
@@ -104,6 +106,11 @@ function validateSubmission(body) {
   const homepage = httpsUrl(body.homepage)
   if (homepage === null) return { error: 'A página do projeto precisa ser um endereço https://.' }
 
+  // A logo vai embutida (data URI): ninguém baixa imagem de servidor de terceiros.
+  const logo = typeof body.logo === 'string' ? body.logo.trim() : ''
+  if (logo.length > MAX_LOGO) return { error: 'A logo deve ter no máximo 32 KB.' }
+  if (logo && !LOGO_RE.test(logo)) return { error: 'A logo deve ser uma imagem PNG, JPG, WebP ou SVG.' }
+
   const mcpRaw = body.mcp && typeof body.mcp === 'object' ? body.mcp : null
   const command = text(mcpRaw?.command, 100)
   if (!COMMAND_RE.test(command)) {
@@ -130,6 +137,7 @@ function validateSubmission(body) {
     author,
     category,
     ...(homepage ? { homepage } : {}),
+    ...(logo ? { logo } : {}),
     mcp: { command, args }
   }
   return { plugin, contact: contactRaw || undefined }
@@ -233,6 +241,7 @@ function manifest(plugin) {
     version: plugin.version,
     author: plugin.author,
     category: plugin.category,
+    ...(plugin.logo ? { logo: plugin.logo } : {}),
     mcp: { command: plugin.mcp.command, args: plugin.mcp.args }
   }
 }
@@ -281,6 +290,22 @@ function serveStatic(res, pathname) {
   } catch {
     send(res, 404, { error: 'Arquivo não encontrado.' })
   }
+  return true
+}
+
+// Pacotes dos plugins do próprio OsvaCode (npm pack), que o npx baixa pela URL.
+// Cada versão tem o seu arquivo e nunca muda, por isso o cache longo.
+const PACKAGE_RE = /^\/pacotes\/([a-z0-9][a-z0-9-]*-\d+\.\d+\.\d+\.tgz)$/
+
+function servePackage(res, pathname) {
+  const match = PACKAGE_RE.exec(pathname)
+  if (!match) return false
+  const file = join(ROOT, 'public', 'pacotes', match[1])
+  if (!existsSync(file)) return false
+  send(res, 200, readFileSync(file), {
+    'Content-Type': 'application/gzip',
+    'Cache-Control': 'public, max-age=31536000, immutable'
+  })
   return true
 }
 
@@ -432,7 +457,7 @@ async function handle(req, res) {
     })
   }
 
-  if (method === 'GET' && serveStatic(res, path)) return
+  if (method === 'GET' && (serveStatic(res, path) || servePackage(res, path))) return
   return send(res, 404, { error: 'Não encontrado.' })
 }
 

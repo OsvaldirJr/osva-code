@@ -6450,6 +6450,30 @@ body.docs-resizing {
   background: var(--accent-soft);
 }
 
+.plugin-logo {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: 36px;
+  height: 36px;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  background: var(--bg-input);
+  color: var(--text-dim);
+}
+
+/* fundo branco: a maioria das logos é feita para fundo claro e sumiria no tema escuro */
+.plugin-logo.has-image {
+  background: #fff;
+}
+
+.plugin-logo img {
+  width: 26px;
+  height: 26px;
+  object-fit: contain;
+}
+
 .plugin-author {
   font-size: 11.5px !important;
 }

@@ -35,6 +35,7 @@ Para testar no app: Plugins → Servidor de plugins → `http://127.0.0.1:8788`.
 | GET | `/` | Catálogo, como instalar e formulário de envio. |
 | GET | `/plugins` (ou `/plugins.json`) | Catálogo aprovado no formato do app (CORS aberto). |
 | GET | `/plugins/<id>.json` | Baixa o manifesto de um plugin (conta download). |
+| GET | `/pacotes/<nome>-<versão>.tgz` | Pacote npm de um plugin do próprio OsvaCode, usado pelo `npx`. |
 | GET | `/api/catalog` | Catálogo com downloads e datas, para a página. |
 | POST | `/api/submissions` | Novo envio (fica pendente). Limite de 5 por IP por hora. |
 | GET | `/admin` | Página de moderação. |
@@ -55,6 +56,7 @@ Para testar no app: Plugins → Servidor de plugins → `http://127.0.0.1:8788`.
   "author": "Sua Org",
   "category": "Integrações",
   "homepage": "https://github.com/sua-org/github-issues-mcp",
+  "logo": "data:image/png;base64,iVBORw0KGgo…",
   "contact": "voce@exemplo.com",
   "mcp": { "command": "npx", "args": ["-y", "@sua-org/github-issues-mcp"] }
 }
@@ -65,6 +67,22 @@ da lista (`Desenvolvimento`, `Dados`, `Produtividade`, `Design`, `Integrações`
 comando sem espaços nem símbolos de shell; até 20 argumentos. Variáveis de ambiente
 (`env`) **não** são aceitas, para ninguém publicar segredos. O e-mail de contato só aparece
 para a moderação.
+
+`logo` é opcional: a imagem do aplicativo que o plugin conecta, embutida como data URI (PNG, JPG,
+WebP ou SVG, até 32 KB). O formulário converte o arquivo sozinho. Ela aparece no site e no app,
+sobre fundo branco. Uma versão nova enviada sem `logo` fica sem logo.
+
+## Plugins do próprio OsvaCode
+
+O código fica em `plugins/<id>/` e o pacote pronto em `public/pacotes/`, servido pelo site: o
+`npx` baixa pela URL, sem precisar do npm. Para uma versão nova (ex.: GitHub):
+
+1. Suba a versão em `plugins/github/package.json` e em `plugin.json` (`version` e a URL do
+   `.tgz`). Nunca troque um `.tgz` já publicado: o `npx` e o navegador guardam cada URL em cache.
+2. `cd plugins/github && npm pack --pack-destination ../../public/pacotes`
+3. Copie o `.tgz` para `/opt/osvacode-plugins/public/pacotes/` (não precisa reiniciar).
+4. Envie o `plugin.json` com a `editKey` (na VPS, em `/root/osvacode-plugin-github.chave`) e
+   aprove em `/admin`.
 
 ## Instalação na VPS (igual ao relay)
 

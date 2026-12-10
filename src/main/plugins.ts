@@ -7,6 +7,10 @@ function normalizeServerUrl(raw?: string): string {
   return url.replace(/\/+$/, '')
 }
 
+/** Só imagem embutida: uma URL faria o app acessar servidores de terceiros. Mesmas regras do site de plugins. */
+const LOGO_RE = /^data:image\/(?:png|jpeg|webp|svg\+xml);base64,[A-Za-z0-9+/]+={0,2}$/
+const MAX_LOGO = 44_000
+
 export function normalizePlugin(entry: unknown): PluginItem | null {
   if (!entry || typeof entry !== 'object') return null
   const obj = entry as Record<string, unknown>
@@ -17,6 +21,8 @@ export function normalizePlugin(entry: unknown): PluginItem | null {
   const version = typeof obj.version === 'string' && obj.version.trim() ? obj.version.trim() : '1.0.0'
   const author = typeof obj.author === 'string' && obj.author.trim() ? obj.author.trim() : undefined
   const category = typeof obj.category === 'string' && obj.category.trim() ? obj.category.trim() : undefined
+  const rawLogo = typeof obj.logo === 'string' ? obj.logo.trim() : ''
+  const logo = rawLogo.length <= MAX_LOGO && LOGO_RE.test(rawLogo) ? rawLogo : undefined
 
   let mcp: PluginItem['mcp']
   if (obj.mcp && typeof obj.mcp === 'object') {
@@ -37,6 +43,7 @@ export function normalizePlugin(entry: unknown): PluginItem | null {
     version,
     ...(author ? { author } : {}),
     ...(category ? { category } : {}),
+    ...(logo ? { logo } : {}),
     ...(mcp ? { mcp } : {})
   }
 }

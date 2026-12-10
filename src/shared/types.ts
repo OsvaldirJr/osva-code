@@ -333,6 +333,8 @@ export interface PluginItem {
   version: string
   author?: string
   category?: string
+  /** Logo do aplicativo que o plugin conecta, embutida como data URI. */
+  logo?: string
   /** Comando opcional de servidor MCP fornecido pelo plugin. */
   mcp?: {
     command: string
