@@ -2,17 +2,20 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { Alert, KeyboardAvoidingView, Platform, Pressable, StyleSheet, Text, TextInput, View } from 'react-native'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { Button } from '../components/Button'
+import { SendArrowIcon } from '../components/Icons'
 import { ScreenHeader } from '../components/ScreenHeader'
 import { useRemote, useRemoteStore } from '../connection/RemoteContext'
 import { shortPath } from '../format'
+import { useBottomPadding } from '../hooks/useBottomPadding'
 import { KeyBar, type KeyBarAction } from '../terminal/KeyBar'
 import { TerminalView, type TerminalHandle } from '../terminal/TerminalView'
-import { colors, mono } from '../theme'
+import { colors, mono, radius } from '../theme'
 
 /** Um terminal do computador espelhado no celular. */
 export function TerminalScreen({ sessionId, onBack }: { sessionId: string; onBack: () => void }) {
   const store = useRemoteStore()
   const insets = useSafeAreaInsets()
+  const bottomPad = useBottomPadding(12, 8)
   const { terminals, connection } = useRemote()
   const info = terminals.find((t) => t.sessionId === sessionId) ?? null
   const online = connection === 'online'
@@ -112,17 +115,21 @@ export function TerminalScreen({ sessionId, onBack }: { sessionId: string; onBac
 
   const title = info ? info.command || info.target : 'Terminal'
   const subtitle = info ? `${shortPath(info.cwd)} · ${info.owner}` : undefined
+  const canSend = online && !ended
 
   return (
-    <KeyboardAvoidingView style={styles.flex} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+    <KeyboardAvoidingView
+      style={styles.flex}
+      behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+      keyboardVerticalOffset={Platform.OS === 'ios' ? insets.top : 0}
+    >
       <ScreenHeader
         title={title}
         subtitle={subtitle}
         onBack={detach}
         right={
           <View style={styles.headerActions}>
-            <Button small variant="secondary" label="Desanexar" onPress={detach} />
-            <Button small variant="danger" label="Encerrar" onPress={close} disabled={!online || ended} />
+            <Button small variant="danger" label="Encerrar" onPress={close} disabled={!canSend} />
           </View>
         }
       />
@@ -136,12 +143,12 @@ export function TerminalScreen({ sessionId, onBack }: { sessionId: string; onBac
         </View>
       ) : null}
       <TerminalView ref={terminal} onInput={sendInput} onResize={onResize} />
-      <KeyBar onKey={onKey} disabled={!online || ended} />
-      <View style={[styles.inputRow, { paddingBottom: Math.max(insets.bottom, 6) }]}>
+      <KeyBar onKey={onKey} disabled={!canSend} />
+      <View style={[styles.inputRow, { paddingBottom: bottomPad }]}>
         <TextInput
           value={line}
           onChangeText={setLine}
-          placeholder="Digite um comando"
+          placeholder="Digite um comando…"
           placeholderTextColor={colors.muted}
           autoCapitalize="none"
           autoCorrect={false}
@@ -152,7 +159,15 @@ export function TerminalScreen({ sessionId, onBack }: { sessionId: string; onBac
           editable={!ended}
           style={styles.input}
         />
-        <Button label="Enviar" onPress={sendLine} disabled={!online || ended} small style={styles.send} />
+        <Pressable
+          onPress={sendLine}
+          disabled={!canSend}
+          accessibilityRole="button"
+          accessibilityLabel="Enviar comando"
+          style={({ pressed }) => [styles.sendBtn, !canSend && styles.sendDisabled, pressed && canSend && styles.sendPressed]}
+        >
+          <SendArrowIcon size={17} color={canSend ? colors.accentText : colors.muted} />
+        </Pressable>
       </View>
     </KeyboardAvoidingView>
   )
@@ -161,27 +176,44 @@ export function TerminalScreen({ sessionId, onBack }: { sessionId: string; onBac
 const styles = StyleSheet.create({
   flex: { flex: 1, backgroundColor: colors.bg },
   headerActions: { flexDirection: 'row', gap: 6 },
-  banner: { backgroundColor: colors.panelAlt, paddingHorizontal: 12, paddingVertical: 6 },
-  bannerText: { color: colors.warning, fontSize: 12 },
+  banner: {
+    backgroundColor: colors.warningSoft,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: colors.warningBorder,
+    paddingHorizontal: 14,
+    paddingVertical: 7
+  },
+  bannerText: { color: colors.warning, fontSize: 12, fontWeight: '500' },
   inputRow: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
-    paddingHorizontal: 8,
-    paddingTop: 6,
-    backgroundColor: colors.panel
+    paddingHorizontal: 10,
+    paddingTop: 8,
+    backgroundColor: colors.surface,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderTopColor: colors.border
   },
   input: {
     flex: 1,
     height: 40,
     color: colors.text,
     backgroundColor: colors.bg,
-    borderRadius: 8,
+    borderRadius: radius.pill,
     borderWidth: StyleSheet.hairlineWidth,
-    borderColor: colors.border,
-    paddingHorizontal: 10,
+    borderColor: colors.borderStrong,
+    paddingHorizontal: 14,
     fontFamily: mono,
-    fontSize: 14
+    fontSize: 13.5
   },
-  send: { minWidth: 72, minHeight: 40 }
+  sendBtn: {
+    width: 38,
+    height: 38,
+    borderRadius: 19,
+    backgroundColor: colors.accentDeep,
+    alignItems: 'center',
+    justifyContent: 'center'
+  },
+  sendPressed: { opacity: 0.8 },
+  sendDisabled: { backgroundColor: colors.surfaceAlt, opacity: 0.6 }
 })

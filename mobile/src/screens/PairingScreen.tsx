@@ -5,7 +5,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { decodePairingLink } from '../../../src/shared/remoteCrypto'
 import { useRemote, useRemoteStore } from '../connection/RemoteContext'
 import { Button } from '../components/Button'
-import { colors } from '../theme'
+import { colors, radius } from '../theme'
 
 /** Lê o QR (ou o link colado) e inicia o pareamento. */
 export function PairingScreen() {
@@ -71,21 +71,32 @@ export function PairingScreen() {
       <View style={[styles.center, { paddingTop: insets.top }]}>
         <ActivityIndicator color={colors.accent} size="large" />
         <Text style={styles.connectingTitle}>Conectando a {pairingHost}…</Text>
-        <Text style={styles.muted}>Deixe o OsvaCode aberto no computador.</Text>
+        <Text style={styles.mutedCenter}>Deixe o OsvaCode aberto no computador.</Text>
         <Button label="Cancelar" variant="secondary" onPress={() => store.cancelPairing()} style={styles.cancel} />
       </View>
     )
   }
 
   return (
-    <KeyboardAvoidingView style={styles.flex} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+    <KeyboardAvoidingView style={styles.flex} behavior={Platform.OS === 'ios' ? 'padding' : 'height'}>
       <ScrollView
         style={styles.flex}
-        contentContainerStyle={[styles.content, { paddingTop: insets.top + 16, paddingBottom: insets.bottom + 24 }]}
+        contentContainerStyle={[
+          styles.content,
+          { paddingTop: insets.top + 20, paddingBottom: Math.max(insets.bottom, 16) + 28 }
+        ]}
         keyboardShouldPersistTaps="handled"
+        showsVerticalScrollIndicator={false}
       >
-        <Text style={styles.title}>Parear com o computador</Text>
-        <Text style={styles.muted}>No OsvaCode do computador, abra Configurações → Acesso remoto → Parear e aponte a câmera para o QR. Com o acesso por código ligado, basta digitar o código lá de baixo.</Text>
+        <View style={styles.hero}>
+          <View style={styles.brandBadge}>
+            <View style={styles.brandInner} />
+          </View>
+          <Text style={styles.title}>Parear com o computador</Text>
+          <Text style={styles.muted}>
+            No OsvaCode do computador, abra Configurações → Acesso remoto → Parear e aponte a câmera para o QR, ou informe o código abaixo.
+          </Text>
+        </View>
 
         {error ? (
           <View style={styles.error}>
@@ -97,7 +108,12 @@ export function PairingScreen() {
           {!permission ? (
             <ActivityIndicator color={colors.accent} />
           ) : permission.granted ? (
-            <CameraView style={StyleSheet.absoluteFill} facing="back" barcodeScannerSettings={{ barcodeTypes: ['qr'] }} onBarcodeScanned={onScan} />
+            <CameraView
+              style={StyleSheet.absoluteFill}
+              facing="back"
+              barcodeScannerSettings={{ barcodeTypes: ['qr'] }}
+              onBarcodeScanned={onScan}
+            />
           ) : (
             <View style={styles.permission}>
               <Text style={styles.permissionText}>Precisamos da câmera para ler o QR.</Text>
@@ -111,38 +127,42 @@ export function PairingScreen() {
           {permission?.granted ? <View pointerEvents="none" style={styles.frame} /> : null}
         </View>
 
-        <Text style={styles.label}>Ou digite o código de acesso / cole o link</Text>
-        <TextInput
-          value={link}
-          onChangeText={setLink}
-          placeholder="482 915 337 · K7MQ-3XZP-9TRA-B2WD"
-          placeholderTextColor={colors.muted}
-          autoCapitalize="characters"
-          autoCorrect={false}
-          style={styles.input}
-          returnKeyType="go"
-          onSubmitEditing={() => {
-            if (link.trim()) submit(link)
-          }}
-        />
-        <Button label="Conectar" onPress={() => submit(link)} disabled={!link.trim()} />
+        <View style={styles.card}>
+          <Text style={styles.label}>Código de acesso ou link</Text>
+          <TextInput
+            value={link}
+            onChangeText={setLink}
+            placeholder="482 915 337 · K7MQ-3XZP-9TRA-B2WD"
+            placeholderTextColor={colors.muted}
+            autoCapitalize="characters"
+            autoCorrect={false}
+            style={styles.input}
+            returnKeyType="go"
+            onSubmitEditing={() => {
+              if (link.trim()) submit(link)
+            }}
+          />
+          <Button label="Conectar" onPress={() => submit(link)} disabled={!link.trim()} />
+        </View>
 
-        <Text style={styles.label}>Servidor relay (para o código de acesso)</Text>
-        <TextInput
-          value={relayText}
-          onChangeText={setRelayDraft}
-          placeholder="relay.osvacode.tech (padrão)"
-          placeholderTextColor={colors.muted}
-          autoCapitalize="none"
-          autoCorrect={false}
-          keyboardType="url"
-          style={styles.input}
-          returnKeyType="done"
-          onSubmitEditing={saveRelay}
-        />
-        {relayDraft !== null && relayDraft.trim() !== relayUrl ? (
-          <Button label="Salvar relay" variant="secondary" onPress={saveRelay} />
-        ) : null}
+        <View style={styles.card}>
+          <Text style={styles.label}>Servidor relay (para o código de acesso)</Text>
+          <TextInput
+            value={relayText}
+            onChangeText={setRelayDraft}
+            placeholder="relay.osvacode.tech (padrão)"
+            placeholderTextColor={colors.muted}
+            autoCapitalize="none"
+            autoCorrect={false}
+            keyboardType="url"
+            style={styles.input}
+            returnKeyType="done"
+            onSubmitEditing={saveRelay}
+          />
+          {relayDraft !== null && relayDraft.trim() !== relayUrl ? (
+            <Button label="Salvar relay" variant="secondary" onPress={saveRelay} />
+          ) : null}
+        </View>
       </ScrollView>
     </KeyboardAvoidingView>
   )
@@ -150,36 +170,70 @@ export function PairingScreen() {
 
 const styles = StyleSheet.create({
   flex: { flex: 1, backgroundColor: colors.bg },
-  content: { paddingHorizontal: 20, gap: 14 },
+  content: { paddingHorizontal: 18, gap: 16 },
+  hero: { gap: 8 },
+  brandBadge: {
+    width: 42,
+    height: 42,
+    borderRadius: 14,
+    backgroundColor: colors.accentSoft,
+    borderWidth: 1,
+    borderColor: colors.accentBorder,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: 4
+  },
+  brandInner: {
+    width: 15,
+    height: 15,
+    borderRadius: 4,
+    backgroundColor: colors.accentDeep,
+    transform: [{ rotate: '45deg' }]
+  },
   center: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 12, backgroundColor: colors.bg, padding: 24 },
-  title: { color: colors.text, fontSize: 24, fontWeight: '700' },
-  muted: { color: colors.muted, fontSize: 14, lineHeight: 20, textAlign: 'left' },
+  title: { color: colors.text, fontSize: 24, fontWeight: '700', letterSpacing: -0.3 },
+  muted: { color: colors.muted, fontSize: 14, lineHeight: 20 },
+  mutedCenter: { color: colors.muted, fontSize: 14, lineHeight: 20, textAlign: 'center' },
   connectingTitle: { color: colors.text, fontSize: 18, fontWeight: '600', textAlign: 'center' },
   cancel: { marginTop: 12, minWidth: 160 },
-  error: { backgroundColor: '#1c1013', borderColor: 'rgba(248,113,113,0.5)', borderWidth: 1, borderRadius: 10, padding: 12 },
-  errorText: { color: colors.danger, fontSize: 14 },
+  error: {
+    backgroundColor: colors.dangerSoft,
+    borderColor: colors.dangerBorder,
+    borderWidth: 1,
+    borderRadius: radius.md,
+    padding: 12
+  },
+  errorText: { color: colors.danger, fontSize: 13.5, lineHeight: 19 },
   cameraBox: {
     aspectRatio: 1,
     width: '100%',
-    borderRadius: 16,
+    borderRadius: radius.xl,
     overflow: 'hidden',
-    backgroundColor: colors.panel,
+    backgroundColor: colors.surface,
     alignItems: 'center',
     justifyContent: 'center',
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: colors.border
+    borderWidth: 1,
+    borderColor: colors.borderStrong
   },
-  frame: { position: 'absolute', width: '62%', height: '62%', borderWidth: 2, borderColor: colors.accent, borderRadius: 14 },
+  frame: { position: 'absolute', width: '62%', height: '62%', borderWidth: 2, borderColor: colors.accent, borderRadius: 18 },
   permission: { alignItems: 'center', gap: 12, padding: 20 },
   permissionText: { color: colors.text, fontSize: 15, textAlign: 'center' },
-  label: { color: colors.muted, fontSize: 13, marginTop: 6 },
-  input: {
-    backgroundColor: colors.panel,
-    color: colors.text,
-    borderRadius: 10,
+  card: {
+    backgroundColor: colors.surface,
+    borderRadius: radius.lg,
     borderWidth: StyleSheet.hairlineWidth,
     borderColor: colors.border,
-    paddingHorizontal: 12,
+    padding: 14,
+    gap: 10
+  },
+  label: { color: colors.textSoft, fontSize: 13, fontWeight: '600' },
+  input: {
+    backgroundColor: colors.bg,
+    color: colors.text,
+    borderRadius: radius.md,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: colors.borderStrong,
+    paddingHorizontal: 14,
     paddingVertical: 12,
     fontSize: 14
   }
