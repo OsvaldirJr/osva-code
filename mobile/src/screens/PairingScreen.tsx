@@ -4,6 +4,7 @@ import { CameraView, useCameraPermissions, type BarcodeScanningResult } from 'ex
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { decodePairingLink } from '../../../src/shared/remoteCrypto'
 import { useRemote, useRemoteStore } from '../connection/RemoteContext'
+import { BrandLogo } from '../components/BrandLogo'
 import { Button } from '../components/Button'
 import { colors, radius } from '../theme'
 
@@ -89,9 +90,7 @@ export function PairingScreen() {
         showsVerticalScrollIndicator={false}
       >
         <View style={styles.hero}>
-          <View style={styles.brandBadge}>
-            <View style={styles.brandInner} />
-          </View>
+          <BrandLogo size={48} />
           <Text style={styles.title}>Parear com o computador</Text>
           <Text style={styles.muted}>
             No OsvaCode do computador, abra Configurações → Acesso remoto → Parear e aponte a câmera para o QR, ou informe o código abaixo.
@@ -172,24 +171,6 @@ const styles = StyleSheet.create({
   flex: { flex: 1, backgroundColor: colors.bg },
   content: { paddingHorizontal: 18, gap: 16 },
   hero: { gap: 8 },
-  brandBadge: {
-    width: 42,
-    height: 42,
-    borderRadius: 14,
-    backgroundColor: colors.accentSoft,
-    borderWidth: 1,
-    borderColor: colors.accentBorder,
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginBottom: 4
-  },
-  brandInner: {
-    width: 15,
-    height: 15,
-    borderRadius: 4,
-    backgroundColor: colors.accentDeep,
-    transform: [{ rotate: '45deg' }]
-  },
   center: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 12, backgroundColor: colors.bg, padding: 24 },
   title: { color: colors.text, fontSize: 24, fontWeight: '700', letterSpacing: -0.3 },
   muted: { color: colors.muted, fontSize: 14, lineHeight: 20 },

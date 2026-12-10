@@ -3,6 +3,7 @@ import { useRemote, useRemoteStore } from '../connection/RemoteContext'
 import type { ConnectionState } from '../connection/RemoteConnection'
 import { shortPath } from '../format'
 import { colors, mono, radius } from '../theme'
+import { BrandLogo } from './BrandLogo'
 
 const LABELS: Record<ConnectionState, string> = {
   idle: 'Desconectado',
@@ -40,9 +41,7 @@ export function StatusHeader() {
       accessibilityHint={canRetry ? 'Toque para tentar de novo' : undefined}
     >
       <View style={styles.row}>
-        <View style={styles.brandBadge}>
-          <View style={styles.brandInner} />
-        </View>
+        <BrandLogo size={38} />
         <View style={styles.titleCol}>
           <Text style={styles.name} numberOfLines={1}>
             {name}
@@ -78,23 +77,6 @@ const styles = StyleSheet.create({
     borderBottomColor: colors.border
   },
   row: { flexDirection: 'row', alignItems: 'center', gap: 11 },
-  brandBadge: {
-    width: 34,
-    height: 34,
-    borderRadius: 11,
-    backgroundColor: colors.accentSoft,
-    borderWidth: 1,
-    borderColor: colors.accentBorder,
-    alignItems: 'center',
-    justifyContent: 'center'
-  },
-  brandInner: {
-    width: 12,
-    height: 12,
-    borderRadius: 4,
-    backgroundColor: colors.accentDeep,
-    transform: [{ rotate: '45deg' }]
-  },
   titleCol: { flex: 1, gap: 1 },
   name: { color: colors.text, fontSize: 16, fontWeight: '700', letterSpacing: -0.2 },
   cwd: { color: colors.muted, fontSize: 11.5, fontFamily: mono },
