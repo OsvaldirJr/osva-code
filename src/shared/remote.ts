@@ -61,7 +61,8 @@ export const RELAY_PROTOCOL_VERSION = 1
 
 /** Host → relay, sempre o primeiro quadro de cada conexão. */
 export type RelayHostFrame =
-  | { t: 'register'; v: number; id: string; secret: string }
+  /** `billing`: este app sabe mostrar o erro 'payment' (relay pago). */
+  | { t: 'register'; v: number; id: string; secret: string; billing?: boolean }
   | { t: 'accept'; v: number; id: string; secret: string; conn: string }
 
 /** Relay → host. */
@@ -71,10 +72,40 @@ export type RelayServerFrame =
   | { t: 'ready' }
   | { t: 'error'; code: RelayErrorCode; message: string }
 
-export type RelayErrorCode = 'id-taken' | 'invalid' | 'version' | 'unknown-conn' | 'replaced'
+export type RelayErrorCode = 'id-taken' | 'invalid' | 'version' | 'unknown-conn' | 'replaced' | 'payment'
 
-/** Situação da ligação deste computador com o relay. */
-export type RemoteRelayStatus = 'off' | 'connecting' | 'online' | 'error'
+/** Situação da ligação deste computador com o relay. 'unpaid' = falta assinatura em dia. */
+export type RemoteRelayStatus = 'off' | 'connecting' | 'online' | 'error' | 'unpaid'
+
+/** Pedidos da assinatura do relay (POST /subscription/<action>, relay/billing.js). */
+export type RelaySubscriptionRequest =
+  | { action: 'status' | 'unlink' | 'cancel' }
+  /** Cria (ou reaproveita) a cobrança e abre a página do Mercado Pago no navegador. */
+  | { action: 'checkout'; email: string }
+  /** Usa neste computador a assinatura feita em outro. */
+  | { action: 'link'; key: string }
+
+/** Assinatura do relay vista por este computador. */
+export type RelaySubscription =
+  /** Relay próprio, sem cobrança. */
+  | { billing: false }
+  | {
+      billing: true
+      /** Reais por mês. */
+      price: number
+      /** Liberado pelo dono do relay, sem pagar. */
+      free: boolean
+      active: boolean
+      status: 'none' | 'pending' | 'authorized' | 'paused' | 'cancelled'
+      paidUntil: number | null
+      /** A última cobrança foi recusada. */
+      paymentFailed: boolean
+      /** Chave para liberar outros computadores; só com a assinatura em dia. */
+      key: string | null
+      computers: number
+      maxComputers: number
+      checkoutUrl: string | null
+    }
 
 export interface RemoteRelayState {
   /** Acesso por código ligado. */

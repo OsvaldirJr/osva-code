@@ -16,6 +16,8 @@ import {
 
 const BACKOFF_MS = [1_000, 2_000, 5_000, 10_000, 30_000, 60_000]
 const OPEN_TIMEOUT_MS = 15_000
+/** Sem assinatura: confere de novo de vez em quando (o pagamento pode ter acabado de entrar). */
+const UNPAID_RETRY_MS = 60_000
 /** Sem resposta ao ping por este tempo = conexão morta (rede caiu sem avisar). */
 const STALE_AFTER_MS = 75_000
 const PING_INTERVAL_MS = 25_000
@@ -31,7 +33,7 @@ export interface RelayLinkOptions {
 
 const noop = (): void => {}
 
-const ERROR_CODES: readonly RelayErrorCode[] = ['id-taken', 'invalid', 'version', 'unknown-conn', 'replaced']
+const ERROR_CODES: readonly RelayErrorCode[] = ['id-taken', 'invalid', 'version', 'unknown-conn', 'replaced', 'payment']
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null
@@ -80,6 +82,7 @@ export class RelayLink {
   private control: WebSocket | null = null
   private stopped = false
   private attempt = 0
+  private unpaid = false
   private retryTimer: ReturnType<typeof setTimeout> | null = null
   private pingTimer: ReturnType<typeof setInterval> | null = null
   private lastPong = 0
@@ -90,6 +93,7 @@ export class RelayLink {
   start(): void {
     this.stopped = false
     this.attempt = 0
+    this.unpaid = false
     this.connect()
   }
 
@@ -114,7 +118,8 @@ export class RelayLink {
     if (this.stopped) return
     this.clearTimers()
     discard(this.control)
-    this.options.onStatus('connecting', null)
+    // conferindo a assinatura de novo: a tela não fica piscando entre os dois estados
+    if (!this.unpaid) this.options.onStatus('connecting', null)
     let ws: WebSocket
     try {
       ws = new WebSocket(`${this.options.url}${RELAY_PATH_HOST}`, { handshakeTimeout: OPEN_TIMEOUT_MS })
@@ -124,6 +129,7 @@ export class RelayLink {
     }
     this.control = ws
     let registered = false
+    let paymentRequired = false
     let fatal: string | null = null
 
     ws.on('open', () => {
@@ -131,7 +137,8 @@ export class RelayLink {
         t: 'register',
         v: RELAY_PROTOCOL_VERSION,
         id: this.options.hostId,
-        secret: this.options.secret
+        secret: this.options.secret,
+        billing: true
       }
       ws.send(JSON.stringify(frame))
     })
@@ -142,6 +149,7 @@ export class RelayLink {
       switch (frame.t) {
         case 'registered':
           registered = true
+          this.unpaid = false
           this.attempt = 0
           this.lastPong = Date.now()
           this.startPing(ws)
@@ -151,6 +159,7 @@ export class RelayLink {
           this.accept(frame.conn, frame.address)
           return
         case 'error':
+          if (frame.code === 'payment') paymentRequired = true
           // ID de outro computador ou versão diferente: tentar de novo não resolve
           if (frame.code === 'id-taken' || frame.code === 'version') fatal = frame.message
           return
@@ -165,6 +174,13 @@ export class RelayLink {
       if (fatal) {
         this.clearTimers()
         this.options.onStatus('error', fatal)
+        return
+      }
+      this.unpaid = paymentRequired
+      if (paymentRequired) {
+        this.clearTimers()
+        this.options.onStatus('unpaid', null)
+        this.retryTimer = setTimeout(() => this.connect(), UNPAID_RETRY_MS)
         return
       }
       this.retry(registered ? 'Conexão com o relay caiu. Reconectando…' : 'Não consegui falar com o relay.', registered)

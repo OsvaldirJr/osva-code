@@ -1,6 +1,6 @@
 {
   "name": "osvacode-relay",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "private": true,
   "description": "Relay do OsvaCode: endereço fixo para acessar o computador por código (ID + token)",
   "type": "module",
@@ -9,7 +9,8 @@
     "node": ">=18"
   },
   "scripts": {
-    "start": "node server.js"
+    "start": "node server.js",
+    "test": "node --test"
   },
   "dependencies": {
     "ws": "^8.18.0"

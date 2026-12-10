@@ -9,6 +9,7 @@
 //   os quadros nos dois sentidos.
 // - Tudo o que passa depois disso é cifrado de ponta a ponta pelo OsvaCode (NaCl): o relay
 //   não vê o token de acesso, as chaves nem as conversas. Ver src/shared/remote.ts.
+// - Com BILLING=1, só entra computador com assinatura paga em dia. Ver billing.js.
 //
 // Configuração por variáveis de ambiente (veja o README.md desta pasta).
 
@@ -18,6 +19,7 @@ import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from '
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { WebSocketServer, WebSocket } from 'ws'
+import { createBilling } from './billing.js'
 
 const PORT = Number(process.env.PORT || 8787)
 /** Por padrão só escuta localmente: o Caddy/Nginx na frente cuida do HTTPS. */
@@ -39,6 +41,7 @@ const MAX_BUFFERED_FRAMES = 64
 const CONNECT_PER_MINUTE = 30
 const REGISTER_PER_MINUTE = 20
 
+const UNPAID_MESSAGE = 'A assinatura do relay deste computador não está em dia. Veja em Configurações → Acesso remoto, no computador.'
 const OFFLINE_MESSAGE = 'O computador está desligado, sem internet ou com o OsvaCode fechado.'
 
 // ---------------------------------------------------------------------------
@@ -84,6 +87,13 @@ function sameHash(a, b) {
   const left = Buffer.from(a, 'hex')
   const right = Buffer.from(b, 'hex')
   return left.length === right.length && timingSafeEqual(left, right)
+}
+
+/** @param {string} id @param {string} hash */
+function claimId(id, hash) {
+  const now = Date.now()
+  registry.set(id, { hash, createdAt: registry.get(id)?.createdAt ?? now, lastSeenAt: now })
+  saveRegistrySoon()
 }
 
 // ---------------------------------------------------------------------------
@@ -197,9 +207,13 @@ async function handleHost(ws, address) {
     sendJson(ws, { t: 'error', code: 'id-taken', message: 'Este ID já pertence a outro computador neste relay.' })
     return closeWith(ws, 4409, 'id-taken')
   }
-  const now = Date.now()
-  registry.set(frame.id, { hash, createdAt: known?.createdAt ?? now, lastSeenAt: now })
-  saveRegistrySoon()
+  if (!billing.allowed(frame.id, hash)) {
+    // Apps antigos não conhecem 'payment' e tentariam para sempre sem explicar; 'version' eles mostram.
+    if (/** @type {any} */ (frame).billing === true) sendJson(ws, { t: 'error', code: 'payment', message: 'Este relay é só para assinantes.' })
+    else sendJson(ws, { t: 'error', code: 'version', message: `Este relay agora é pago (R$ ${billing.price} por mês). Atualize o OsvaCode para assinar.` })
+    return closeWith(ws, 4402, 'payment')
+  }
+  claimId(frame.id, hash)
 
   const previous = online.get(frame.id)
   if (previous) {
@@ -247,7 +261,9 @@ function handleConnect(client, id, address) {
   }
   const host = /^[1-9]\d{8}$/.test(id) ? online.get(id) : undefined
   if (!host) {
-    sendJson(client, { t: 'denied', reason: 'offline', message: OFFLINE_MESSAGE })
+    const registration = registry.get(id)
+    const unpaid = registration && !billing.allowed(id, registration.hash)
+    sendJson(client, { t: 'denied', reason: 'offline', message: unpaid ? UNPAID_MESSAGE : OFFLINE_MESSAGE })
     return closeWith(client, 4404, 'offline')
   }
   if (host.clients.size + host.pending.size >= MAX_CLIENTS_PER_HOST) {
@@ -342,16 +358,44 @@ function log(...args) {
   console.log(new Date().toISOString(), ...args)
 }
 
+/** Derruba quem ficou sem assinatura em dia, com os acessos abertos. */
+function dropUnpaid() {
+  for (const [id, host] of online) {
+    const registration = registry.get(id)
+    if (!registration || billing.allowed(id, registration.hash)) continue
+    log('sem assinatura', id)
+    sendJson(host.control, { t: 'error', code: 'payment', message: 'A assinatura do relay venceu.' })
+    closeWith(host.control, 4402, 'payment')
+    for (const client of host.clients) closeWith(client, 4402, 'payment')
+  }
+}
+
 loadRegistry()
+
+const billing = createBilling({
+  env: process.env,
+  dataDir: DATA_DIR,
+  log,
+  rateLimited,
+  identify: (id, secret) => {
+    const hash = hashSecret(secret)
+    const known = registry.get(id)
+    return known && !sameHash(known.hash, hash) ? null : { hash }
+  },
+  claim: claimId,
+  onChange: dropUnpaid
+})
 
 /** Ícone do OsvaCode na aba do navegador. Sem o arquivo, o relay funciona igual (404 no ícone). */
 const faviconFile = join(dirname(fileURLToPath(import.meta.url)), 'favicon.ico')
 const favicon = existsSync(faviconFile) ? readFileSync(faviconFile) : null
 
 const server = createServer((request, response) => {
+  const url = new URL(request.url ?? '/', 'http://relay')
+  if (billing.handleHttp(request, response, url, clientAddress(request))) return
   if (request.url === '/health') {
     response.writeHead(200, { 'Content-Type': 'application/json' })
-    response.end(JSON.stringify({ ok: true, hostsOnline: online.size, registered: registry.size }))
+    response.end(JSON.stringify({ ok: true, hostsOnline: online.size, registered: registry.size, billing: billing.enabled }))
     return
   }
   if (request.url === '/favicon.ico') {
@@ -396,7 +440,9 @@ setInterval(() => {
   }
 }, HEARTBEAT_MS).unref()
 
-server.listen(PORT, HOST, () => log(`relay ouvindo em ${HOST}:${PORT} (dados em ${DATA_DIR})`))
+server.listen(PORT, HOST, () =>
+  log(`relay ouvindo em ${HOST}:${PORT} (dados em ${DATA_DIR}, ${billing.enabled ? `assinatura de R$ ${billing.price}/mês` : 'sem cobrança'})`)
+)
 
 for (const signal of ['SIGINT', 'SIGTERM']) {
   process.on(signal, () => {

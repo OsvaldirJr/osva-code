@@ -54,6 +54,8 @@ import type {
   MiniAppSummary
 } from './miniApps'
 import type {
+  RelaySubscription,
+  RelaySubscriptionRequest,
   RemoteClientEvent,
   RemoteClientRequest,
   RemoteClientState,
@@ -280,6 +282,8 @@ export interface OsvaCodeApi {
   remoteSetTunnel: (on: boolean) => Promise<RemoteHostState>
   /** Liga/desliga o acesso por código pelo relay e troca o endereço dele. */
   remoteConfigureRelay: (input: { enabled?: boolean; url?: string }) => Promise<RemoteHostState>
+  /** Assinatura do relay pago: consultar, assinar (abre o navegador), usar chave, sair ou cancelar. */
+  remoteRelaySubscription: (request: RelaySubscriptionRequest) => Promise<RelaySubscription>
   /** Gera outro token de acesso; o antigo para de valer (quem já pareou continua). */
   remoteRegenerateToken: () => Promise<RemoteHostState>
   onRemoteState: (callback: (state: RemoteHostState) => void) => () => void
