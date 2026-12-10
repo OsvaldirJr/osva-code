@@ -1,6 +1,7 @@
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js'
 import type { McpServerConfig, McpServerStatus, McpToolInfo } from '../shared/types'
+import { resolveShellPath } from './terminal'
 
 interface ConnectedServer {
   config: McpServerConfig
@@ -19,6 +20,17 @@ export interface NamespacedTool {
   serverId: string
   serverName: string
   tool: McpToolInfo & { inputSchema?: Record<string, unknown> }
+}
+
+/**
+ * Ambiente dos servidores: aberto pelo Finder, o app não herda o PATH do terminal
+ * e não acharia o npx instalado pelo nvm ou Homebrew.
+ */
+function serverEnv(extra?: Record<string, string>): Record<string, string> {
+  const env = { ...(process.env as Record<string, string>) }
+  // No Windows a variável pode vir como "Path": remove para não duplicar.
+  for (const key of Object.keys(env)) if (key.toUpperCase() === 'PATH') delete env[key]
+  return { ...env, PATH: resolveShellPath(), ...extra }
 }
 
 const WORKSPACE_ID = '__workspace'
@@ -60,7 +72,7 @@ async function startWorkspace(folder: string): Promise<WorkspaceServer> {
   const transport = new StdioClientTransport({
     command: 'npx',
     args: ['-y', '@modelcontextprotocol/server-filesystem', folder],
-    env: process.env as Record<string, string>
+    env: serverEnv()
   })
   const client = new Client({ name: 'osvacode-workspace', version: '0.1.0' })
   await client.connect(transport)
@@ -104,7 +116,7 @@ export class McpManager {
         const transport = new StdioClientTransport({
           command: cfg.command,
           args: cfg.args,
-          env: { ...(process.env as Record<string, string>), ...cfg.env }
+          env: serverEnv(cfg.env)
         })
         const client = new Client({ name: 'osvacode', version: '0.1.0' })
         await client.connect(transport)

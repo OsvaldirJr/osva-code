@@ -284,6 +284,22 @@ function serveStatic(res, pathname) {
   return true
 }
 
+// Pacotes dos plugins do próprio OsvaCode (npm pack), que o npx baixa pela URL.
+// Cada versão tem o seu arquivo e nunca muda, por isso o cache longo.
+const PACKAGE_RE = /^\/pacotes\/([a-z0-9][a-z0-9-]*-\d+\.\d+\.\d+\.tgz)$/
+
+function servePackage(res, pathname) {
+  const match = PACKAGE_RE.exec(pathname)
+  if (!match) return false
+  const file = join(ROOT, 'public', 'pacotes', match[1])
+  if (!existsSync(file)) return false
+  send(res, 200, readFileSync(file), {
+    'Content-Type': 'application/gzip',
+    'Cache-Control': 'public, max-age=31536000, immutable'
+  })
+  return true
+}
+
 // ---------------------------------------------------------------- rotas
 
 async function handle(req, res) {
@@ -432,7 +448,7 @@ async function handle(req, res) {
     })
   }
 
-  if (method === 'GET' && serveStatic(res, path)) return
+  if (method === 'GET' && (serveStatic(res, path) || servePackage(res, path))) return
   return send(res, 404, { error: 'Não encontrado.' })
 }
 
