@@ -238,9 +238,13 @@ export function normalizeRelayUrl(text: string): string | null {
   }
 }
 
-/** Endereço de acesso a um computador pelo relay. */
+/**
+ * Endereço de acesso a um computador pelo relay. Vai para os aparelhos pareados, que não
+ * precisam do código da assinatura: ele fica só neste computador.
+ */
 export function relayConnectUrl(relayUrl: string, hostId: string): string {
-  return `${relayUrl.replace(/\/+$/, '')}${RELAY_PATH_CONNECT}?id=${encodeURIComponent(hostId)}`
+  const base = relayUrl.replace(/\/+$/, '').replace(/\/OSVA-[0-9A-Z-]+$/i, '')
+  return `${base}${RELAY_PATH_CONNECT}?id=${encodeURIComponent(hostId)}`
 }
 
 /** Monta o pareamento por código: mesmo fluxo do QR, com a chave derivada do token. */

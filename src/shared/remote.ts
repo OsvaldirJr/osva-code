@@ -45,6 +45,9 @@ export const REMOTE_TUNNEL_BYPASS_HEADER = 'bypass-tunnel-reminder'
 // sentidos. O aperto de mão e a criptografia continuam os mesmos de ponta a ponta:
 // o relay nunca vê o token nem as chaves.
 //
+// O relay.osvacode.tech é pago: o código da assinatura, feita no site, vai no fim do endereço
+// do computador (relay.osvacode.tech/OSVA-…). Relay próprio não usa código.
+//
 // Pareamento por código: o quadro 'pair' leva offerId = REMOTE_TOKEN_OFFER_ID e a caixa é
 // cifrada com a chave derivada do token (remoteCrypto.tokenKey). O token tem 80 bits:
 // não dá para adivinhar nem testando offline, e o host trava depois de muitas tentativas.
@@ -61,7 +64,8 @@ export const RELAY_PROTOCOL_VERSION = 1
 
 /** Host → relay, sempre o primeiro quadro de cada conexão. */
 export type RelayHostFrame =
-  | { t: 'register'; v: number; id: string; secret: string }
+  /** `billing`: este app conhece o erro 'payment' (relay só para assinantes). */
+  | { t: 'register'; v: number; id: string; secret: string; billing?: boolean }
   | { t: 'accept'; v: number; id: string; secret: string; conn: string }
 
 /** Relay → host. */
@@ -71,7 +75,7 @@ export type RelayServerFrame =
   | { t: 'ready' }
   | { t: 'error'; code: RelayErrorCode; message: string }
 
-export type RelayErrorCode = 'id-taken' | 'invalid' | 'version' | 'unknown-conn' | 'replaced'
+export type RelayErrorCode = 'id-taken' | 'invalid' | 'version' | 'unknown-conn' | 'replaced' | 'payment'
 
 /** Situação da ligação deste computador com o relay. */
 export type RemoteRelayStatus = 'off' | 'connecting' | 'online' | 'error'
