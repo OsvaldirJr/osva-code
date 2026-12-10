@@ -2,7 +2,8 @@ import { Pressable, StyleSheet, Text, View } from 'react-native'
 import { useRemote, useRemoteStore } from '../connection/RemoteContext'
 import type { ConnectionState } from '../connection/RemoteConnection'
 import { shortPath } from '../format'
-import { colors, mono } from '../theme'
+import { colors, mono, radius } from '../theme'
+import { BrandLogo } from './BrandLogo'
 
 const LABELS: Record<ConnectionState, string> = {
   idle: 'Desconectado',
@@ -19,12 +20,19 @@ export function dotColor(state: ConnectionState): string {
   return colors.offline
 }
 
-/** Barra com o computador, o estado da conexão, a latência e a pasta atual. */
+function statusPillBg(state: ConnectionState): string {
+  if (state === 'online') return colors.onlineSoft
+  if (state === 'connecting' || state === 'paused') return colors.warningSoft
+  return colors.dangerSoft
+}
+
+/** Barra superior com o computador, status da conexão em pill e pasta ativa. */
 export function StatusHeader() {
   const store = useRemoteStore()
   const { host, status, connection, connectionDetail, latencyMs } = useRemote()
   const name = status?.hostName || host?.hostName || 'Computador'
   const canRetry = connection === 'offline'
+  const dot = dotColor(connection)
 
   return (
     <Pressable
@@ -33,24 +41,29 @@ export function StatusHeader() {
       accessibilityHint={canRetry ? 'Toque para tentar de novo' : undefined}
     >
       <View style={styles.row}>
-        <View style={[styles.dot, { backgroundColor: dotColor(connection) }]} />
-        <Text style={styles.name} numberOfLines={1}>
-          {name}
-        </Text>
-        <Text style={styles.state}>
-          {connection === 'online' && latencyMs !== null ? `${latencyMs} ms` : LABELS[connection]}
-        </Text>
+        <BrandLogo size={38} />
+        <View style={styles.titleCol}>
+          <Text style={styles.name} numberOfLines={1}>
+            {name}
+          </Text>
+          {connection !== 'online' && connectionDetail ? (
+            <Text style={styles.detail} numberOfLines={1}>
+              {connectionDetail}
+              {canRetry ? ' · Tentar' : ''}
+            </Text>
+          ) : status?.cwd ? (
+            <Text style={styles.cwd} numberOfLines={1} ellipsizeMode="head">
+              {shortPath(status.cwd)}
+            </Text>
+          ) : null}
+        </View>
+        <View style={[styles.statusPill, { backgroundColor: statusPillBg(connection) }]}>
+          <View style={[styles.dot, { backgroundColor: dot }]} />
+          <Text style={[styles.state, { color: dot }]}>
+            {connection === 'online' && latencyMs !== null ? `${latencyMs} ms` : LABELS[connection]}
+          </Text>
+        </View>
       </View>
-      {connection !== 'online' && connectionDetail ? (
-        <Text style={styles.detail} numberOfLines={2}>
-          {connectionDetail}
-          {canRetry ? ' Toque para tentar agora.' : ''}
-        </Text>
-      ) : status?.cwd ? (
-        <Text style={styles.cwd} numberOfLines={1} ellipsizeMode="head">
-          {shortPath(status.cwd)}
-        </Text>
-      ) : null}
     </Pressable>
   )
 }
@@ -58,15 +71,24 @@ export function StatusHeader() {
 const styles = StyleSheet.create({
   wrap: {
     paddingHorizontal: 16,
-    paddingVertical: 10,
-    backgroundColor: colors.panel,
+    paddingVertical: 11,
+    backgroundColor: colors.bg,
     borderBottomWidth: StyleSheet.hairlineWidth,
     borderBottomColor: colors.border
   },
-  row: { flexDirection: 'row', alignItems: 'center', gap: 8 },
-  dot: { width: 9, height: 9, borderRadius: 5 },
-  name: { flex: 1, color: colors.text, fontSize: 16, fontWeight: '600' },
-  state: { color: colors.muted, fontSize: 13, fontVariant: ['tabular-nums'] },
-  cwd: { marginTop: 3, color: colors.muted, fontSize: 12, fontFamily: mono },
-  detail: { marginTop: 3, color: colors.offline, fontSize: 12 }
+  row: { flexDirection: 'row', alignItems: 'center', gap: 11 },
+  titleCol: { flex: 1, gap: 1 },
+  name: { color: colors.text, fontSize: 16, fontWeight: '700', letterSpacing: -0.2 },
+  cwd: { color: colors.muted, fontSize: 11.5, fontFamily: mono },
+  detail: { color: colors.offline, fontSize: 11.5, fontWeight: '500' },
+  statusPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: radius.pill
+  },
+  dot: { width: 7, height: 7, borderRadius: 4 },
+  state: { fontSize: 11.5, fontWeight: '600', fontVariant: ['tabular-nums'] }
 })

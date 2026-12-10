@@ -43,20 +43,20 @@ export function KeyBar({ onKey, disabled }: { onKey: (action: KeyBarAction) => v
 }
 
 const styles = StyleSheet.create({
-  bar: { flexGrow: 0, backgroundColor: colors.panel, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.border },
-  content: { paddingHorizontal: 6, paddingVertical: 6, gap: 6 },
+  bar: { flexGrow: 0, backgroundColor: colors.surface, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.border },
+  content: { paddingHorizontal: 8, paddingVertical: 7, gap: 6 },
   key: {
     minWidth: 44,
-    height: 36,
-    paddingHorizontal: 10,
-    borderRadius: 8,
-    backgroundColor: colors.panelAlt,
+    height: 34,
+    paddingHorizontal: 11,
+    borderRadius: 9,
+    backgroundColor: colors.surfaceAlt,
     borderWidth: StyleSheet.hairlineWidth,
-    borderColor: colors.border,
+    borderColor: colors.borderStrong,
     alignItems: 'center',
     justifyContent: 'center'
   },
-  pressed: { backgroundColor: colors.border },
+  pressed: { backgroundColor: colors.surfaceElevated },
   disabled: { opacity: 0.4 },
   label: { color: colors.text, fontFamily: mono, fontSize: 13 }
 })
