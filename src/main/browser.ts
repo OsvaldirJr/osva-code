@@ -146,7 +146,8 @@ function pushState(): void {
 function normalizeHttp(input: string): string | null {
   const trimmed = input.trim()
   if (!trimmed) return null
-  const withScheme = /^[a-z][a-z0-9+.-]*:/i.test(trimmed) ? trimmed : `https://${trimmed}`
+  // "site.com:8080" não tem esquema: só conta como esquema quando vem com "//"
+  const withScheme = /^[a-z][a-z0-9+.-]*:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`
   try {
     const url = new URL(withScheme)
     if (url.protocol !== 'http:' && url.protocol !== 'https:') return null
@@ -177,4 +178,156 @@ function isAllowed(url: string): boolean {
   } catch {
     return false
   }
+}
+
+// ---------- Controle pelo agente (servidor MCP do navegador) ----------
+
+function liveContents(): Electron.WebContents {
+  const contents = view?.webContents
+  if (!contents || contents.isDestroyed() || !host || host.isDestroyed()) {
+    throw new Error('O navegador interno não está disponível: a janela do OsvaCode está fechada.')
+  }
+  return contents
+}
+
+/** Mostra a aba do navegador no painel (o agente está usando ele). */
+export function revealBrowser(): void {
+  if (!host || host.isDestroyed()) return
+  host.webContents.send('browser:reveal', browserState().url)
+}
+
+function wait(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms))
+}
+
+/** Espera a página parar de carregar (com limite). */
+async function settle(contents: Electron.WebContents, timeoutMs = 15_000): Promise<void> {
+  const started = Date.now()
+  while (contents.isLoading() && Date.now() - started < timeoutMs) await wait(100)
+}
+
+/** Abre um endereço (ou arquivo da pasta) e espera carregar. Aceita "localhost:3000" sem esquema. */
+export async function agentNavigate(input: string): Promise<BrowserState> {
+  const contents = liveContents()
+  const trimmed = input.trim()
+  // "localhost:3000" não tem esquema (o "localhost:" não é um): apps locais vão por http
+  const local = localAppUrl(/^[a-z][a-z0-9+.-]*:\/\//i.test(trimmed) ? trimmed : `http://${trimmed}`)
+  const url = local ?? normalizeHttp(trimmed)
+  if (!url) throw new Error(`Endereço inválido: ${input}`)
+  revealBrowser()
+  await contents.loadURL(url).catch(() => {})
+  await settle(contents)
+  pushState()
+  return browserState()
+}
+
+export async function agentHistory(command: 'back' | 'forward' | 'reload'): Promise<BrowserState> {
+  const contents = liveContents()
+  browserCommand(command)
+  await wait(150)
+  await settle(contents)
+  return browserState()
+}
+
+export async function agentEval(expression: string): Promise<unknown> {
+  const contents = liveContents()
+  if (!browserState().url) throw new Error('Nenhuma página aberta. Use osva_browser_navigate antes.')
+  return contents.executeJavaScript(expression, true)
+}
+
+export async function agentPageText(maxChars = 20_000): Promise<string> {
+  const text = (await agentEval(
+    `(document.querySelector('main, article, [role=main]')?.innerText || document.body?.innerText || '')`
+  )) as string
+  return text.length > maxChars ? `${text.slice(0, maxChars)}\n… (cortado em ${maxChars} caracteres)` : text
+}
+
+/** Lista os elementos clicáveis/digitáveis visíveis, com um seletor para usar em click/type. */
+export async function agentElements(): Promise<string> {
+  return (await agentEval(`(() => {
+    const out = []
+    const sel = 'a[href], button, input, textarea, select, [role=button], [role=link], [contenteditable=true], [onclick]'
+    for (const el of document.querySelectorAll(sel)) {
+      const r = el.getBoundingClientRect()
+      if (r.width < 1 || r.height < 1 || r.bottom < 0 || r.top > innerHeight) continue
+      if (!el.dataset.osvaRef) el.dataset.osvaRef = String((window.__osvaRefN = (window.__osvaRefN || 0) + 1))
+      const label = (el.getAttribute('aria-label') || el.innerText || el.value || el.placeholder || el.title || el.name || '').trim().replace(/\\s+/g, ' ').slice(0, 80)
+      const kind = el.tagName.toLowerCase() + (el.type ? '[' + el.type + ']' : '')
+      out.push('[data-osva-ref="' + el.dataset.osvaRef + '"]  ' + kind + '  ' + JSON.stringify(label))
+      if (out.length >= 150) break
+    }
+    return out.join('\\n') || 'Nenhum elemento interativo visível.'
+  })()`)) as string
+}
+
+export async function agentClick(selector: string): Promise<BrowserState> {
+  const contents = liveContents()
+  const result = (await agentEval(`(() => {
+    const el = document.querySelector(${JSON.stringify(selector)})
+    if (!el) return 'missing'
+    el.scrollIntoView({ block: 'center' })
+    el.focus?.()
+    el.click()
+    return 'ok'
+  })()`)) as string
+  if (result === 'missing') throw new Error(`Nenhum elemento encontrado para o seletor: ${selector}`)
+  await wait(200)
+  await settle(contents)
+  return browserState()
+}
+
+export async function agentType(selector: string, text: string, submit: boolean): Promise<BrowserState> {
+  const contents = liveContents()
+  const result = (await agentEval(`(() => {
+    const el = document.querySelector(${JSON.stringify(selector)})
+    if (!el) return 'missing'
+    el.scrollIntoView({ block: 'center' })
+    el.focus()
+    if ('value' in el) {
+      const proto = Object.getPrototypeOf(el)
+      const setter = Object.getOwnPropertyDescriptor(proto, 'value')?.set
+      setter ? setter.call(el, '') : (el.value = '')
+      el.dispatchEvent(new Event('input', { bubbles: true }))
+    } else if (el.isContentEditable) {
+      el.textContent = ''
+    }
+    return 'ok'
+  })()`)) as string
+  if (result === 'missing') throw new Error(`Nenhum elemento encontrado para o seletor: ${selector}`)
+  // digita como teclado de verdade: frameworks (React, Vue) percebem a mudança
+  await contents.insertText(text)
+  if (submit) {
+    contents.sendInputEvent({ type: 'keyDown', keyCode: 'Enter' })
+    contents.sendInputEvent({ type: 'char', keyCode: '\r' })
+    contents.sendInputEvent({ type: 'keyUp', keyCode: 'Enter' })
+    await wait(200)
+    await settle(contents)
+  }
+  return browserState()
+}
+
+export async function agentPressKey(key: string): Promise<BrowserState> {
+  const contents = liveContents()
+  contents.sendInputEvent({ type: 'keyDown', keyCode: key })
+  if (key.length === 1 || key === 'Enter') contents.sendInputEvent({ type: 'char', keyCode: key === 'Enter' ? '\r' : key })
+  contents.sendInputEvent({ type: 'keyUp', keyCode: key })
+  await wait(150)
+  return browserState()
+}
+
+/** Print da página em PNG (base64). O painel precisa estar visível para a página ser desenhada. */
+export async function agentScreenshot(): Promise<string> {
+  const contents = liveContents()
+  if (!browserState().url) throw new Error('Nenhuma página aberta. Use osva_browser_navigate antes.')
+  revealBrowser()
+  for (let attempt = 0; attempt < 10; attempt += 1) {
+    const image = await contents.capturePage()
+    if (!image.isEmpty()) {
+      const size = image.getSize()
+      const scaled = size.width > 1280 ? image.resize({ width: 1280 }) : image
+      return scaled.toPNG().toString('base64')
+    }
+    await wait(200)
+  }
+  throw new Error('Não deu para tirar o print: o painel do navegador está fechado ou pequeno demais.')
 }

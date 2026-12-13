@@ -9,6 +9,7 @@ import {
   revealLocalApp,
   setBrowserBounds
 } from './browser'
+import { BROWSER_MCP_NAME, ensureBrowserMcp, stopBrowserMcp } from './browserMcp'
 import {
   attachGamePreview,
   clearGameLogs,
@@ -374,6 +375,15 @@ function respondPermission(permissionId: string, decision: PermissionDecision, e
 }
 
 const localServerWatchers = new Map<string, LocalServerWatcher>()
+
+/** O que o Claude precisa saber para usar o navegador interno em vez do navegador do sistema. */
+const BROWSER_PROMPT =
+  'Navegador interno: o OsvaCode tem um navegador embutido, no painel ao lado do chat, que o usuário está vendo. ' +
+  `Ele é controlado pelas ferramentas do servidor MCP "${BROWSER_MCP_NAME}" ` +
+  '(osva_browser_navigate, osva_browser_get_text, osva_browser_elements, osva_browser_click, osva_browser_type, osva_browser_screenshot, osva_browser_eval…). ' +
+  'Para abrir, ver ou testar uma página — principalmente apps rodando no computador (localhost) — use essas ferramentas. ' +
+  'Não use `open`, `xdg-open`, `start` nem outro navegador ou automação (Chrome, Playwright) para isso, a menos que o usuário peça. ' +
+  'Quando um servidor de desenvolvimento anunciar o endereço (ex.: "Local: http://localhost:5173"), ele já abre sozinho nesse navegador.'
 
 /** Quando um servidor de dev anuncia o endereço no terminal, ele já abre no navegador interno. */
 function watchTerminalForLocalServer(event: TerminalEvent): void {
@@ -872,6 +882,9 @@ function registerIpc(): void {
         const cwd = cliCwd(folder)
         // o CLI trabalha em cwd: é essa a pasta que "Aceitar edições" libera
         requestModes.set(requestId, { channel: modeChannel, folder: cwd })
+        // todo CLI ganha o navegador interno como ferramenta (MCP local do app)
+        const browserMcp = !options?.compact ? await ensureBrowserMcp() : null
+        if (browserMcp) systemPrompt += `\n\n${BROWSER_PROMPT}`
         void runCliAgent({
           agent: cliAgent,
           config: withConversationProfile(settings.terminal, cliAgent, options?.cliProfileId),
@@ -887,7 +900,11 @@ function registerIpc(): void {
           compact: options?.compact,
           emit,
           requestPermission,
-          signal: controller.signal
+          signal: controller.signal,
+          browserMcp,
+          onLocalServer: (url) => {
+            revealLocalApp(url)
+          }
         }).finally(() => endChatRequest(requestId))
         return
       }
@@ -1500,6 +1517,8 @@ app.whenReady().then(async () => {
   // Aberto pelo login do sistema: a janela carrega (as conversas e o celular dependem dela), mas fica escondida.
   createWindow(!startedHidden())
   initUpdater((status) => mainWindow?.webContents.send('update:status', status))
+  // o navegador interno fica pronto para o Claude antes da primeira mensagem
+  void ensureBrowserMcp()
   if (handlesDeepLinks) {
     app.setAsDefaultProtocolClient(DEEP_LINK_SCHEME)
     appReady = true
@@ -1525,6 +1544,7 @@ app.on('before-quit', () => {
   remoteClient.shutdown()
   closeAllTerminals()
   closeAllCliAgents()
+  stopBrowserMcp()
   flushMiniAppStores()
   void mcp.closeAll()
   // Depois de gravar tudo: troca os binários ao fechar se houver update baixado.
