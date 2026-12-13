@@ -1,9 +1,10 @@
 import { Children, createContext, isValidElement, memo, useContext, useEffect, useRef, useState, type ReactNode } from 'react'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
-import { AppWindow, Check, ChevronRight, Copy, FileCode2, Lightbulb, Pencil, RotateCcw, Split } from 'lucide-react'
+import { AppWindow, Check, ChevronRight, Copy, CornerDownRight, FileCode2, Lightbulb, Pencil, Reply, RotateCcw, Split } from 'lucide-react'
 import type { UiMessage } from '../App'
 import { artifactFromMessage, type ArtifactDraft } from '../artifacts'
+import { splitQuote } from '../replySuggestions'
 
 type ChatBubble = Extract<UiMessage, { kind: 'user' | 'assistant' }>
 
@@ -59,6 +60,7 @@ function MessageViewBase({
   collapseCode,
   onSimplify,
   onOpenArtifact,
+  onReply,
   ...userActions
 }: {
   message: ChatBubble
@@ -66,17 +68,33 @@ function MessageViewBase({
   collapseCode?: boolean
   onSimplify: (messageId: string, content: string) => void
   onOpenArtifact: (artifact: ArtifactDraft) => void
+  /** Responder a esta resposta (ou ao trecho selecionado nela). */
+  onReply?: (messageId: string, excerpt: string) => void
 } & UserActions): JSX.Element {
   const [assistantCopied, copyAssistant] = useCopyFeedback()
+  const bubbleRef = useRef<HTMLDivElement>(null)
 
   if (message.kind === 'user') return <UserMessage message={message} {...userActions} />
 
   const showSimplified = message.simplified !== undefined
   const artifact = artifactFromMessage(message.id, message.content)
 
+  /** Usa o trecho selecionado dentro desta resposta; sem seleção, a resposta toda. */
+  const reply = (): void => {
+    if (!onReply) return
+    const selection = window.getSelection()
+    const bubble = bubbleRef.current
+    let excerpt = ''
+    if (selection && !selection.isCollapsed && bubble && selection.rangeCount > 0) {
+      const range = selection.getRangeAt(0)
+      if (bubble.contains(range.commonAncestorContainer)) excerpt = selection.toString().trim()
+    }
+    onReply(message.id, excerpt || message.content)
+  }
+
   return (
-    <div className="row assistant">
-      <div className="bubble assistant-bubble">
+    <div className="row assistant" data-message-id={message.id}>
+      <div className="bubble assistant-bubble" ref={bubbleRef}>
         <MarkdownText text={message.content} collapseCode={collapseCode} writing={message.streaming} />
         {message.streaming && <span className="cursor" aria-hidden="true" />}
 
@@ -101,6 +119,18 @@ function MessageViewBase({
               {assistantCopied ? <Check size={13} /> : <Copy size={13} />}
               {assistantCopied ? 'Copiado' : 'Copiar'}
             </button>
+            {onReply && (
+              <button
+                type="button"
+                className="msg-action-btn"
+                // mantém a seleção de texto viva até o clique
+                onMouseDown={(event) => event.preventDefault()}
+                onClick={reply}
+                title="Responder a esta resposta. Selecione um trecho antes para citar só ele."
+              >
+                <Reply size={13} /> Responder
+              </button>
+            )}
             {artifact && (
               <button
                 type="button"
@@ -137,7 +167,8 @@ function UserMessage({
 }: { message: Extract<ChatBubble, { kind: 'user' }> } & UserActions): JSX.Element {
   const [copied, copy] = useCopyFeedback()
   const [draft, setDraft] = useState<string | null>(null)
-  const { spoken, markers, attached } = splitUserContent(message.content)
+  const { spoken: rawSpoken, markers, attached } = splitUserContent(message.content)
+  const { quote, rest: spoken } = splitQuote(rawSpoken)
   const editing = draft !== null
 
   const saveEdit = (): void => {
@@ -145,7 +176,8 @@ function UserMessage({
     const text = draft.trim()
     if (!text && markers.length === 0 && !attached) return
     setDraft(null)
-    const head = [text, ...markers].filter(Boolean).join('\n')
+    const quoted = quote ? `${quote.split('\n').map((line) => `> ${line}`).join('\n')}\n\n${text}` : text
+    const head = [quoted, ...markers].filter(Boolean).join('\n')
     onEdit(message.id, attached ? `${head}\n\n${attached}` : head)
   }
 
@@ -191,7 +223,15 @@ function UserMessage({
             </div>
           </div>
         ) : (
-          spoken
+          <>
+            {quote && (
+              <div className="user-quote" title={quote}>
+                <CornerDownRight size={12} />
+                <span>{quote}</span>
+              </div>
+            )}
+            {spoken}
+          </>
         )}
         {attached && (
           <details className="user-attachment">
