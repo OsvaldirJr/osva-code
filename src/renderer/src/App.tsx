@@ -1850,6 +1850,15 @@ export default function App(): JSX.Element {
   }, [])
 
   useEffect(() => {
+    // Um app local (localhost) abriu no navegador interno: mostra a aba dele no painel.
+    if (typeof window.api.onBrowserReveal !== 'function') return
+    return window.api.onBrowserReveal(() => {
+      setWorkbenchOpen(true)
+      setWorkbenchTab('browser')
+    })
+  }, [])
+
+  useEffect(() => {
     void window.api
       .terminalList()
       .then((list) => setRunningTerminals(list.filter((s) => s.running).map((s) => s.sessionId)))

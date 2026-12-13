@@ -2,6 +2,7 @@ import { WebContentsView, shell, type BrowserWindow, type Rectangle } from 'elec
 import { isAbsolute, relative, resolve } from 'path'
 import { fileURLToPath } from 'url'
 import type { BrowserState } from '../shared/types'
+import { localAppUrl } from '../shared/localUrls'
 
 let host: BrowserWindow | null = null
 let view: WebContentsView | null = null
@@ -116,6 +117,20 @@ export function browserCommand(command: 'back' | 'forward' | 'reload' | 'stop'):
   else if (command === 'reload') contents.reload()
   else if (command === 'stop') contents.stop()
   return browserState()
+}
+
+/**
+ * Abre um app local (localhost) no navegador interno e pede à janela para mostrar a aba do navegador.
+ * Devolve false se o endereço não for local: aí quem chamou decide (em geral, o navegador do sistema).
+ */
+export function revealLocalApp(input: string): boolean {
+  const url = localAppUrl(input)
+  if (!url || !view || !host || host.isDestroyed()) return false
+  const contents = view.webContents
+  if (contents.getURL() !== url) void contents.loadURL(url).catch(() => {})
+  host.webContents.send('browser:reveal', url)
+  pushState()
+  return true
 }
 
 export function browserOpenExternal(): void {

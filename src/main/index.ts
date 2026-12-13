@@ -6,6 +6,7 @@ import {
   browserOpenExternal,
   browserOpenFile,
   browserState,
+  revealLocalApp,
   setBrowserBounds
 } from './browser'
 import {
@@ -133,9 +134,11 @@ import { ARTIFACT_INSTRUCTIONS } from '../shared/artifactPrompt'
 import type {
   CliAgentId,
   CliAuthAction,
+  TerminalEvent,
   TerminalTarget,
   AutomationHookEvent
 } from '../shared/types'
+import { LocalServerWatcher } from '../shared/localUrls'
 import type {
   AppSettings,
   BackgroundState,
@@ -370,6 +373,24 @@ function respondPermission(permissionId: string, decision: PermissionDecision, e
   pendingPermissions.get(permissionId)?.(decision, edited)
 }
 
+const localServerWatchers = new Map<string, LocalServerWatcher>()
+
+/** Quando um servidor de dev anuncia o endereço no terminal, ele já abre no navegador interno. */
+function watchTerminalForLocalServer(event: TerminalEvent): void {
+  if (event.type === 'exit') {
+    localServerWatchers.delete(event.sessionId)
+    return
+  }
+  if (event.type !== 'data') return
+  let watcher = localServerWatchers.get(event.sessionId)
+  if (!watcher) {
+    watcher = new LocalServerWatcher()
+    localServerWatchers.set(event.sessionId, watcher)
+  }
+  const urls = watcher.push(event.data)
+  if (urls.length > 0) revealLocalApp(urls[0])
+}
+
 function sendToWindow(channel: string, payload: unknown): void {
   if (!mainWindow || mainWindow.isDestroyed() || mainWindow.webContents.isDestroyed()) return
   mainWindow.webContents.send(channel, payload)
@@ -419,7 +440,8 @@ function createWindow(show = true): void {
   })
 
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {
-    shell.openExternal(url)
+    // Apps rodando no computador (localhost) abrem no navegador interno; o resto, no do sistema.
+    if (!revealLocalApp(url)) void shell.openExternal(url)
     return { action: 'deny' }
   })
 
@@ -1153,6 +1175,7 @@ function registerIpc(): void {
   setTerminalEventSink((event) => {
     remoteHost?.onTerminalEvent(event)
     sendToWindow('terminal:event', event)
+    watchTerminalForLocalServer(event)
   })
   ipcMain.handle('terminal:tools', () => detectTerminalTools())
   ipcMain.handle('cli:limits', (_event, fresh?: boolean) => readCliLimits(settings.terminal, fresh === true))

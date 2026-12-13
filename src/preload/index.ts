@@ -123,6 +123,11 @@ const api: OsvaCodeApi = {
   setBrowserBounds: (bounds) => ipcRenderer.invoke('browser:bounds', bounds),
   getBrowserState: () => ipcRenderer.invoke('browser:state'),
   openBrowserExternal: () => ipcRenderer.invoke('browser:external'),
+  onBrowserReveal: (callback) => {
+    const listener = (_event: Electron.IpcRendererEvent, url: string): void => callback(url)
+    ipcRenderer.on('browser:reveal', listener)
+    return () => ipcRenderer.removeListener('browser:reveal', listener)
+  },
   onBrowserState: (callback) => {
     const listener = (_event: Electron.IpcRendererEvent, state: BrowserState): void => callback(state)
     ipcRenderer.on('browser:state', listener)
