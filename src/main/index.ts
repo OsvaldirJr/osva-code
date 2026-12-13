@@ -7,8 +7,23 @@ import {
   browserOpenFile,
   browserState,
   revealLocalApp,
+  revealWebUrl,
+  popupLinkMenu,
   setBrowserBounds
 } from './browser'
+import { handleModelRequest, MODELS_SCHEME } from './models'
+import {
+  closeAllMedia,
+  closeMedia,
+  extractPcm,
+  handleMediaRequest,
+  isTrimmedMedia,
+  MEDIA_SCHEME,
+  openMedia,
+  previewMedia,
+  trimMedia
+} from './media'
+import { AUDIO_EXTENSIONS, mediaKindOf, VIDEO_EXTENSIONS } from '../shared/media'
 import { BROWSER_MCP_NAME, ensureBrowserMcp, stopBrowserMcp } from './browserMcp'
 import {
   attachGamePreview,
@@ -24,7 +39,7 @@ import {
 import { mobileDevicesPromptBlock, scanMobileDevices, startMobileDevice } from './devices'
 import type { MobilePlatform } from '../shared/devices'
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'fs'
-import { join } from 'path'
+import { basename, join } from 'path'
 import { randomUUID } from 'crypto'
 import { DEFAULT_OPENWEBUI_URL, loadSettings, saveSettings } from './config'
 import { listSubagents } from './subagents'
@@ -102,6 +117,7 @@ import {
 import { MINI_APP_EXTENSION, MINI_APP_SCHEME, type MiniAppCallMethod, type MiniAppPermission } from '../shared/miniApps'
 import {
   createWorkspaceWorktree,
+  listOsvaWorktrees,
   currentGitBranch,
   workspaceGitStatus,
   listWorkspaceFiles,
@@ -133,6 +149,7 @@ import { AUTOMATION_HOOK_PORT } from '../shared/types'
 import { designInstructions } from '../shared/design'
 import { ARTIFACT_INSTRUCTIONS } from '../shared/artifactPrompt'
 import type {
+  PickedAttachment,
   CliAgentId,
   CliAuthAction,
   TerminalEvent,
@@ -255,8 +272,15 @@ const remoteClient = new RemoteClient({
 })
 
 // Mini Apps rodam em osva-app://<id>/, uma origem própria fora do app.
+// transcrição local: o Whisper em WebAssembly usa várias threads (SharedArrayBuffer)
+app.commandLine.appendSwitch('enable-features', 'SharedArrayBuffer')
+
 protocol.registerSchemesAsPrivileged([
-  { scheme: MINI_APP_SCHEME, privileges: { standard: true, secure: true, supportFetchAPI: true } }
+  { scheme: MINI_APP_SCHEME, privileges: { standard: true, secure: true, supportFetchAPI: true } },
+  // áudio e vídeo do editor de mídia (só arquivos que o usuário escolheu), com Range para pular
+  { scheme: MEDIA_SCHEME, privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true, stream: true } },
+  // modelos do Whisper (transcrição local), guardados em ~/.osvacode/models
+  { scheme: MODELS_SCHEME, privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true, stream: true } }
 ])
 
 /** Normaliza a URL do servidor de login (aceita sem protocolo, remove barra final). */
@@ -590,6 +614,7 @@ function registerIpc(): void {
   ipcMain.handle('workspace:create-worktree', (_event, folder: string, slug: string) =>
     createWorkspaceWorktree(folder, slug)
   )
+  ipcMain.handle('workspace:list-worktrees', () => listOsvaWorktrees())
   ipcMain.handle('workspace:item-menu', (event, folder: string | null, path: string) =>
     popupItemMenu(BrowserWindow.fromWebContents(event.sender), folder, path)
   )
@@ -758,7 +783,7 @@ function registerIpc(): void {
   ipcMain.handle('miniapps:install', (_event, token: string, replace: boolean) => installMiniApp(token, replace))
   ipcMain.handle('miniapps:cancel-import', (_event, token: string) => cancelMiniAppImport(token))
 
-  ipcMain.handle('dialog:pickAttachment', async (_event, kind: 'image' | 'file' | 'folder') => {
+  ipcMain.handle('dialog:pickAttachment', async (_event, kind: 'image' | 'file' | 'folder' | 'media') => {
     if (!mainWindow) return null
     if (kind === 'folder') {
       const result = await dialog.showOpenDialog(mainWindow, {
@@ -770,23 +795,50 @@ function registerIpc(): void {
       return folder ? [readFolderAttachment(folder)] : null
     }
     const result = await dialog.showOpenDialog(mainWindow, {
-      title: kind === 'image' ? 'Adicionar imagem' : 'Adicionar arquivo',
+      title: kind === 'image' ? 'Adicionar imagem' : kind === 'media' ? 'Adicionar áudio ou vídeo' : 'Adicionar arquivo',
       buttonLabel: 'Adicionar',
-      properties: ['openFile', 'multiSelections'],
+      properties: kind === 'media' ? ['openFile'] : ['openFile', 'multiSelections'],
       filters:
         kind === 'image'
           ? [{ name: 'Imagens', extensions: ['png', 'jpg', 'jpeg', 'gif', 'webp', 'bmp', 'svg'] }]
-          : [{ name: 'Arquivos', extensions: ['*'] }]
+          : kind === 'media'
+            ? [{ name: 'Áudio e vídeo', extensions: [...VIDEO_EXTENSIONS, ...AUDIO_EXTENSIONS] }]
+            : [{ name: 'Arquivos', extensions: ['*'] }]
     })
     if (result.canceled || result.filePaths.length === 0) return null
-    const picked = result.filePaths.flatMap((filePath) => {
+    const picked: PickedAttachment[] = []
+    for (const filePath of result.filePaths) {
       if (kind === 'image') {
         const image = readImageAttachment(filePath)
-        return image ? [image] : []
+        if (image) picked.push(image)
+        continue
       }
-      return [readFileAttachment(filePath)]
-    })
+      // áudio e vídeo abrem o editor (recortar, transcrever, prints) em vez de virar texto
+      if (kind === 'media' || mediaKindOf(filePath)) {
+        try {
+          const media = await openMedia(filePath)
+          picked.push({ kind: 'media', name: media.name, media })
+        } catch (err) {
+          picked.push({
+            kind: 'file',
+            name: basename(filePath),
+            text: `--- Arquivo anexado: ${basename(filePath)} ---\n(não deu para abrir como áudio ou vídeo: ${err instanceof Error ? err.message : String(err)})`
+          })
+        }
+        continue
+      }
+      picked.push(readFileAttachment(filePath))
+    }
     return picked.length > 0 ? picked : null
+  })
+  ipcMain.handle('media:trim', (_event, id: string, start: number, end: number) => trimMedia(id, start, end))
+  ipcMain.handle('media:pcm', (_event, id: string, start: number, end: number) => extractPcm(id, start, end))
+  ipcMain.handle('media:close', (_event, id: string) => closeMedia(id))
+  ipcMain.handle('media:preview', (_event, id: string) => previewMedia(id))
+  // só reabre recortes que o próprio editor criou (o caminho veio do mediaTrim)
+  ipcMain.handle('media:open', (_event, path: string) => {
+    if (!isTrimmedMedia(path)) throw new Error('Esse arquivo não foi criado pelo editor de mídia.')
+    return openMedia(path)
   })
 
   ipcMain.handle(
@@ -1168,6 +1220,16 @@ function registerIpc(): void {
     setBrowserBounds(bounds)
   })
   ipcMain.handle('browser:state', () => browserState())
+  // links do chat: abrem no navegador interno; se ele não estiver pronto, no do sistema
+  ipcMain.handle('browser:open-link', (_event, url: string) => {
+    if (typeof url !== 'string' || !/^https?:\/\//i.test(url.trim())) return false
+    if (revealWebUrl(url)) return true
+    void shell.openExternal(url.trim())
+    return false
+  })
+  ipcMain.handle('browser:link-menu', (event, url: string) => {
+    if (typeof url === 'string') popupLinkMenu(BrowserWindow.fromWebContents(event.sender), url)
+  })
   ipcMain.handle('browser:external', () => {
     browserOpenExternal()
   })
@@ -1501,6 +1563,8 @@ app.whenReady().then(async () => {
   remoteHost = createRemoteHost()
   remoteClient.init()
   protocol.handle(MINI_APP_SCHEME, (request) => handleMiniAppRequest(request))
+  protocol.handle(MEDIA_SCHEME, (request) => handleMediaRequest(request))
+  protocol.handle(MODELS_SCHEME, (request) => handleModelRequest(request))
   registerIpc()
   try {
     hookPort = await startAutomationHooks(() => settings, deliverHook)
@@ -1538,6 +1602,7 @@ app.on('window-all-closed', () => {
 })
 
 app.on('before-quit', () => {
+  closeAllMedia()
   quitting = true
   stopTunnel()
   remoteHost?.shutdown()

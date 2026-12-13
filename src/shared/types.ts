@@ -723,6 +723,8 @@ export type PickedAttachment =
   | { kind: 'image'; name: string; dataUrl: string }
   | { kind: 'file'; name: string; text: string }
   | { kind: 'folder'; name: string; text: string }
+  /** Áudio ou vídeo: não vai direto para a conversa, abre o editor de mídia antes. */
+  | { kind: 'media'; name: string; media: import('./media').MediaInfo }
 
 /**
  * Comando de barra disponível no campo de mensagem.

@@ -39,6 +39,10 @@ files:
   - '!*.tsbuildinfo'
   - '!package-lock.json'
 
+# o ffmpeg do editor de mídia é um executável: precisa ficar fora do .asar para rodar
+asarUnpack:
+  - 'node_modules/ffmpeg-static/**'
+
 mac:
   # Apple Silicon (o Mac deste projeto). Para gerar também Intel, use [arm64, x64].
   # O .zip é o pacote que a atualização automática baixa (o app troca o

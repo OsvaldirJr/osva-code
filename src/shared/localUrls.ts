@@ -61,3 +61,22 @@ export class LocalServerWatcher {
     return out
   }
 }
+
+/**
+ * Primeiro link da web (http/https) citado numa resposta em markdown: link [texto](url) ou
+ * endereço solto. Ignora blocos e trechos de código e imagens.
+ */
+export function firstWebLink(markdown: string): string | null {
+  const text = markdown
+    .replace(/```[\s\S]*?(```|$)/g, ' ')
+    .replace(/`[^`\n]*`/g, ' ')
+    .replace(/!\[[^\]]*\]\([^)]*\)/g, ' ')
+  const markdownLink = /\[[^\]]*\]\((https?:\/\/[^\s)]+)\)/i
+  const candidates: { url: string; index: number }[] = []
+  const linked = markdownLink.exec(text)
+  if (linked) candidates.push({ url: linked[1], index: linked.index })
+  const bare = findUrls(text)[0]
+  if (bare) candidates.push(bare)
+  candidates.sort((a, b) => a.index - b.index)
+  return candidates[0]?.url ?? null
+}
