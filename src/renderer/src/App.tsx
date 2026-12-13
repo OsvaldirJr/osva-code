@@ -96,8 +96,12 @@ import {
 } from './artifacts'
 import type { CanvaDesign } from '../../shared/canva'
 import { clipExcerpt, quoteReply, replySuggestions } from './replySuggestions'
+import { firstWebLink } from '../../shared/localUrls'
+import type { MediaInfo } from '../../shared/media'
+import { MediaEditor, type MediaOutput } from './media/MediaEditor'
 import {
-  Plus, Settings, AlertTriangle, Folder, Image, FileText, Mic, Square, ArrowUp, ChevronDown, ChevronRight, X, NotebookPen, PanelLeft, Columns2, RefreshCw, Sparkles, TerminalSquare, Bot, Clock, UserRound, Reply
+  Plus, Settings, AlertTriangle, Folder, Image, FileText, Mic, Square, ArrowUp, ChevronDown, ChevronRight, X, NotebookPen, PanelLeft, Columns2, RefreshCw, Sparkles, TerminalSquare, Bot, Clock, UserRound, Reply,
+  Clapperboard
 } from 'lucide-react'
 
 export type UiMessage =
@@ -156,7 +160,7 @@ export type UiMessage =
       summary?: string
     }
 
-type DraftAttachment = PickedAttachment & { id: string }
+type DraftAttachment = Exclude<PickedAttachment, { kind: 'media' }> & { id: string }
 
 /** Finaliza qualquer estado de carregamento preso após cancelamento, erro ou recarregamento. */
 function settleIncompleteMessages(messages: UiMessage[], reason?: string): UiMessage[] {
@@ -1213,13 +1217,15 @@ const WORKTREES_SUFFIX = '-worktrees'
 
 /**
  * Nome curto da pasta: o último segmento do caminho.
- * Numa worktree criada pelo app (…/projeto-worktrees/abc123) mostra "projeto · abc123",
- * para o projeto continuar reconhecível.
+ * Numa worktree criada pelo app (~/.osvacode/worktrees/projeto-hash/abc123, ou as antigas
+ * …/projeto-worktrees/abc123) mostra "projeto · abc123", para o projeto continuar reconhecível.
  */
 export function folderLabel(path: string): string {
   const parts = pathParts(path)
   const last = parts.at(-1)
   if (!last) return path
+  const osva = osvaWorktree(path)
+  if (osva) return `${pathParts(osva.project).at(-1) ?? osva.project} · ${osva.name}`
   const parent = parts.at(-2)
   if (parent && parent.endsWith(WORKTREES_SUFFIX) && parent.length > WORKTREES_SUFFIX.length) {
     return `${parent.slice(0, -WORKTREES_SUFFIX.length)} · ${last}`
@@ -1234,7 +1240,7 @@ export function folderKey(path: string): string {
 
 /**
  * Formatos de worktree reconhecidos, com a pasta do projeto principal em [1] e o nome da worktree em [2]:
- * - do OsvaCode: …/projeto-worktrees/abc123 → …/projeto
+ * - do OsvaCode, as antigas (as novas ficam em ~/.osvacode, veja osvaWorktree): …/projeto-worktrees/abc123 → …/projeto
  * - do Claude Code e afins: …/projeto/.claude/worktrees/nome ou …/projeto/.worktrees/nome → …/projeto
  */
 const WORKTREE_PATTERNS: readonly RegExp[] = [
@@ -1242,6 +1248,27 @@ const WORKTREE_PATTERNS: readonly RegExp[] = [
   /^(.+?)[/\\]\.claude[/\\]worktrees[/\\]([^/\\]+)$/,
   /^(.+?)[/\\]\.worktrees[/\\]([^/\\]+)$/
 ]
+
+/** Worktrees criadas pelo app (~/.osvacode/worktrees/<projeto>-<hash>/<nome>) e o projeto de cada uma. */
+const knownWorktrees = new Map<string, string>()
+
+/** Anota de qual projeto é uma worktree do app (ao criar e ao abrir o app). */
+export function registerWorktree(path: string, project: string): void {
+  knownWorktrees.set(folderKey(path), folderKey(project))
+}
+
+const OSVA_WORKTREE = /^(.+?[/\\]\.osvacode[/\\]worktrees[/\\]([^/\\]+?)(?:-[0-9a-f]{6})?)[/\\]([^/\\]+)$/
+
+/**
+ * Worktree do app: o projeto vem do registro; sem ele (registro ainda não lido), as worktrees do
+ * mesmo projeto ficam juntas pela pasta do grupo, com o nome do projeto tirado dela.
+ */
+function osvaWorktree(path: string): WorktreeInfo | null {
+  const key = folderKey(path)
+  const match = OSVA_WORKTREE.exec(key)
+  if (!match) return null
+  return { project: knownWorktrees.get(key) ?? match[1].replace(/-[0-9a-f]{6}$/, ''), name: match[3] }
+}
 
 export interface WorktreeInfo {
   /** Pasta do projeto principal. */
@@ -1252,6 +1279,8 @@ export interface WorktreeInfo {
 
 /** Se a pasta é uma worktree conhecida, diz de qual projeto ela é. */
 export function worktreeInfo(path: string): WorktreeInfo | null {
+  const osva = osvaWorktree(path)
+  if (osva) return osva
   const key = folderKey(path)
   for (const pattern of WORKTREE_PATTERNS) {
     const match = pattern.exec(key)
@@ -1509,6 +1538,18 @@ export default function App(): JSX.Element {
   // undefined = ainda carregando a sessão; null = deslogado
   const [session, setSession] = useState<AuthSession | null | undefined>(undefined)
   const [conversations, setConversations] = useState<Conversation[]>([])
+  // worktrees do app em ~/.osvacode: o projeto de cada uma, para agrupar e nomear na lista
+  const [, setWorktreesRead] = useState(0)
+  useEffect(() => {
+    if (typeof window.api.listWorktrees !== 'function') return
+    void window.api
+      .listWorktrees()
+      .then((list) => {
+        for (const item of list) registerWorktree(item.path, item.project)
+        setWorktreesRead((value) => value + 1)
+      })
+      .catch(() => {})
+  }, [])
   const [activeId, setActiveId] = useState<string | null>(null)
   const [input, setInput] = useState('')
   /** Gerações em andamento: conversa (ou `design:<id>`) → requestId. Cada conversa roda sem esperar as outras. */
@@ -1596,6 +1637,7 @@ export default function App(): JSX.Element {
     return () => window.removeEventListener('mousedown', close)
   }, [usageOpen, addOpen])
   const [attachments, setAttachments] = useState<DraftAttachment[]>([])
+  const [mediaQueue, setMediaQueue] = useState<MediaInfo[]>([])
   const [isRecording, setIsRecording] = useState(false)
   const composerRef = useRef<HTMLTextAreaElement>(null)
   /** Trecho de uma resposta que a próxima mensagem cita ("Responder"). */
@@ -2579,12 +2621,29 @@ export default function App(): JSX.Element {
   }, [patchConversation, pushToOwui, endRun, clearAutoResume])
 
 
-  const addAttachment = useCallback(async (kind: 'image' | 'file' | 'folder') => {
+  const addAttachment = useCallback(async (kind: 'image' | 'file' | 'folder' | 'media') => {
     setAddOpen(false)
     const picked = await window.api.pickAttachment(kind)
     if (!picked?.length) return
     const next: DraftAttachment[] = []
+    const media: MediaInfo[] = []
     for (const item of picked) {
+      if (item.kind === 'media') {
+        // áudio e vídeo passam pelo editor (recortar, transcrever, prints) antes de anexar
+        media.push(item.media)
+      } else if (item.kind === 'image') {
+        next.push({ ...item, id: crypto.randomUUID(), dataUrl: await shrinkImage(item.dataUrl) })
+      } else {
+        next.push({ ...item, id: crypto.randomUUID() })
+      }
+    }
+    setAttachments((prev) => [...prev, ...next])
+    if (media.length > 0) setMediaQueue((queue) => [...queue, ...media])
+  }, [])
+
+  const attachFromMedia = useCallback(async (items: MediaOutput[]) => {
+    const next: DraftAttachment[] = []
+    for (const item of items) {
       if (item.kind === 'image') {
         next.push({ ...item, id: crypto.randomUUID(), dataUrl: await shrinkImage(item.dataUrl) })
       } else {
@@ -2592,6 +2651,21 @@ export default function App(): JSX.Element {
       }
     }
     setAttachments((prev) => [...prev, ...next])
+  }, [])
+
+  const closeMediaEditor = useCallback(() => {
+    setMediaQueue((queue) => {
+      if (queue[0]) void window.api.mediaClose(queue[0].id)
+      return queue.slice(1)
+    })
+    window.setTimeout(() => composerRef.current?.focus(), 0)
+  }, [])
+
+  const replaceMediaEditor = useCallback((media: MediaInfo) => {
+    setMediaQueue((queue) => {
+      if (queue[0]) void window.api.mediaClose(queue[0].id)
+      return [media, ...queue.slice(1)]
+    })
   }, [])
 
   const sendToTerminal = useCallback(
@@ -3165,6 +3239,7 @@ export default function App(): JSX.Element {
         }
         try {
           const created = await window.api.createWorktree(base, id.slice(0, 8))
+          if (created.project) registerWorktree(created.path, created.project)
           path = created.path
         } catch (err) {
           window.alert(err instanceof Error ? err.message : 'Não consegui criar a worktree.')
@@ -3825,6 +3900,24 @@ export default function App(): JSX.Element {
   const activeCompacting = activeId !== null && compactingIds.includes(activeId)
   const activeResuming = activeId !== null && resumingIds.includes(activeId)
   const lastMsg = messages[messages.length - 1]
+
+  // Resposta terminada na conversa da tela: o primeiro link da web citado abre no navegador interno.
+  const lastRunRef = useRef<{ id: string | null; busy: boolean }>({ id: null, busy: false })
+  useEffect(() => {
+    const previous = lastRunRef.current
+    lastRunRef.current = { id: activeId, busy }
+    if (!activeId || previous.id !== activeId || !previous.busy || busy) return
+    let start = messages.length
+    while (start > 0 && messages[start - 1].kind !== 'user') start -= 1
+    for (const message of messages.slice(start)) {
+      if (message.kind !== 'assistant') continue
+      const url = firstWebLink(message.content)
+      if (url) {
+        void window.api.openLink(url)
+        break
+      }
+    }
+  }, [busy, activeId, messages])
   const quickReplies = useMemo(
     () => (lastMsg && lastMsg.kind === 'assistant' && !lastMsg.streaming ? replySuggestions(lastMsg.content) : []),
     [lastMsg]
@@ -4714,6 +4807,9 @@ export default function App(): JSX.Element {
                   <button type="button" onClick={() => void addAttachment('folder')}>
                     <Folder size={15} /> Pasta
                   </button>
+                  <button type="button" onClick={() => void addAttachment('media')}>
+                    <Clapperboard size={15} /> Áudio ou vídeo
+                  </button>
                 </div>
               )}
             </div>
@@ -5187,6 +5283,15 @@ export default function App(): JSX.Element {
         />
       </footer>
 
+      {mediaQueue[0] && (
+        <MediaEditor
+          key={mediaQueue[0].id}
+          media={mediaQueue[0]}
+          onClose={closeMediaEditor}
+          onAttach={(items) => void attachFromMedia(items)}
+          onReplace={replaceMediaEditor}
+        />
+      )}
       {settingsOpen && settings && (
         <SettingsModal
           user={session.user}

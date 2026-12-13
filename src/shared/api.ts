@@ -91,7 +91,16 @@ export interface OsvaCodeApi {
   /** Lê um JSON de automatização escolhido pelo usuário. Null se cancelar. */
   openShareFile: () => Promise<string | null>
   /** Imagem, arquivo ou pasta para anexar na mensagem. Null se o usuário cancelar. */
-  pickAttachment: (kind: 'image' | 'file' | 'folder') => Promise<PickedAttachment[] | null>
+  pickAttachment: (kind: 'image' | 'file' | 'folder' | 'media') => Promise<PickedAttachment[] | null>
+  /** Recorta o trecho num arquivo novo (ao lado do original). */
+  mediaTrim: (id: string, start: number, end: number) => Promise<import('./media').MediaTrimResult>
+  /** Som do trecho em PCM float32 mono 16 kHz, para a transcrição. */
+  mediaPcm: (id: string, start: number, end: number) => Promise<Uint8Array>
+  mediaClose: (id: string) => Promise<void>
+  /** Abre outro arquivo de mídia no editor (ex.: o recorte recém-criado). */
+  mediaOpen: (path: string) => Promise<import('./media').MediaInfo>
+  /** Endereço de uma cópia tocável, para formatos que o player da tela não abre. */
+  mediaPreview: (id: string) => Promise<string>
   /** Salva a orquestração num .osvaflow escolhido pelo usuário. False se cancelar. */
   exportFlowFile: (fileName: string, content: string) => Promise<boolean>
   /** Abre um .osvaflow e devolve o texto. Null se o usuário cancelar. */
@@ -193,7 +202,10 @@ export interface OsvaCodeApi {
     mode: 'reveal' | 'folder'
   ) => Promise<{ ok: boolean; error?: string }>
   /** Cria uma worktree git ao lado do repositório para uma conversa isolada. */
-  createWorktree: (folder: string, slug: string) => Promise<{ path: string; branch: string }>
+  /** Cria a worktree em ~/.osvacode/worktrees; `project` é o repositório principal dela. */
+  createWorktree: (folder: string, slug: string) => Promise<{ path: string; branch: string; project: string }>
+  /** Worktrees que o app criou em ~/.osvacode/worktrees, com o projeto de cada uma. */
+  listWorktrees: () => Promise<{ path: string; project: string }[]>
   /** Branch git atual da pasta; null se não for um repositório. */
   gitBranch: (folder: string) => Promise<string | null>
   /** Arquivos novos/modificados segundo o git (caminho relativo à pasta); null fora de um repositório. */
@@ -214,6 +226,10 @@ export interface OsvaCodeApi {
   getBrowserState: () => Promise<BrowserState>
   /** Abre a URL atual no navegador do sistema. */
   openBrowserExternal: () => Promise<void>
+  /** Abre um link http(s) do chat no navegador interno (ou no do sistema, se ele não estiver pronto). */
+  openLink: (url: string) => Promise<boolean>
+  /** Menu do botão direito de um link: navegador interno, navegador do sistema, copiar. */
+  linkMenu: (url: string) => Promise<void>
   onBrowserState: (callback: (state: BrowserState) => void) => () => void
   /** Um app local (localhost) foi aberto no navegador interno: a janela deve mostrar essa aba. */
   onBrowserReveal: (callback: (url: string) => void) => () => void

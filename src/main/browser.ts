@@ -1,4 +1,4 @@
-import { WebContentsView, shell, type BrowserWindow, type Rectangle } from 'electron'
+import { Menu, WebContentsView, clipboard, shell, type BrowserWindow, type Rectangle } from 'electron'
 import { isAbsolute, relative, resolve } from 'path'
 import { fileURLToPath } from 'url'
 import type { BrowserState } from '../shared/types'
@@ -131,6 +131,34 @@ export function revealLocalApp(input: string): boolean {
   host.webContents.send('browser:reveal', url)
   pushState()
   return true
+}
+
+/**
+ * Abre um link http(s) qualquer (do chat, por exemplo) no navegador interno e mostra a aba dele.
+ * Devolve false se não for http(s) ou se o navegador não estiver pronto.
+ */
+export function revealWebUrl(input: string): boolean {
+  const local = localAppUrl(input)
+  if (local) return revealLocalApp(local)
+  const url = /^https?:\/\//i.test(input.trim()) ? normalizeHttp(input) : null
+  if (!url || !view || !host || host.isDestroyed()) return false
+  const contents = view.webContents
+  if (contents.getURL() !== url) void contents.loadURL(url).catch(() => {})
+  host.webContents.send('browser:reveal', url)
+  pushState()
+  return true
+}
+
+/** Menu do botão direito de um link: abrir aqui ou no navegador do sistema, copiar. */
+export function popupLinkMenu(window: BrowserWindow | null, input: string): void {
+  const url = /^https?:\/\//i.test(input.trim()) ? normalizeHttp(input) : null
+  if (!url) return
+  Menu.buildFromTemplate([
+    { label: 'Abrir no navegador interno', click: () => void revealWebUrl(url) },
+    { label: 'Abrir no navegador do sistema', click: () => void shell.openExternal(url) },
+    { type: 'separator' },
+    { label: 'Copiar link', click: () => clipboard.writeText(url) }
+  ]).popup(window ? { window } : undefined)
 }
 
 export function browserOpenExternal(): void {

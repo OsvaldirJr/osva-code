@@ -319,11 +319,27 @@ function MarkdownText({
               <table>{children}</table>
             </div>
           ),
-          a: ({ href, children }) => (
-            <a href={href} target="_blank" rel="noreferrer">
-              {children}
-            </a>
-          )
+          a: ({ href, children }) => {
+            const web = !!href && /^https?:\/\//i.test(href)
+            return (
+              <a
+                href={href}
+                target="_blank"
+                rel="noreferrer"
+                title={web ? `${href}\nClique: abre no navegador interno · Botão direito: mais opções` : undefined}
+                onClick={
+                  web
+                    ? (event) => {
+                        event.preventDefault()
+                        void window.api.openLink(href)
+                      }
+                    : undefined
+                }
+              >
+                {children}
+              </a>
+            )
+          }
         }}
       >
         {text}
