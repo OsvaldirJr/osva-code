@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Terminal } from '@xterm/xterm'
 import { FitAddon } from '@xterm/addon-fit'
+import { findUrls } from '../../../shared/localUrls'
 import '@xterm/xterm/css/xterm.css'
 import { CornerDownLeft, FolderOpen, MessageSquare, Play, RotateCw, Square, Trash2 } from 'lucide-react'
 import type {
@@ -145,6 +146,20 @@ export function IntegratedTerminal({
     })
     const fit = new FitAddon()
     term.loadAddon(fit)
+    // Links no terminal: localhost abre no navegador interno (via setWindowOpenHandler), o resto no do sistema.
+    term.registerLinkProvider({
+      provideLinks(y, callback) {
+        const line = term.buffer.active.getLine(y - 1)?.translateToString(true) ?? ''
+        const links = findUrls(line).map(({ url, index }) => ({
+          text: url,
+          range: { start: { x: index + 1, y }, end: { x: index + url.length, y } },
+          activate: () => {
+            window.open(url, '_blank')
+          }
+        }))
+        callback(links.length > 0 ? links : undefined)
+      }
+    })
     term.open(host)
     termRef.current = term
     fitRef.current = fit

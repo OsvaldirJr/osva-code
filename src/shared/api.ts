@@ -215,6 +215,8 @@ export interface OsvaCodeApi {
   /** Abre a URL atual no navegador do sistema. */
   openBrowserExternal: () => Promise<void>
   onBrowserState: (callback: (state: BrowserState) => void) => () => void
+  /** Um app local (localhost) foi aberto no navegador interno: a janela deve mostrar essa aba. */
+  onBrowserReveal: (callback: (url: string) => void) => () => void
   /** Emuladores Android e simuladores iOS da máquina; vazio se não houver SDK/Xcode. */
   scanMobileDevices: (folder: string | null) => Promise<import('./devices').MobileDeviceScan>
   /** Liga o dispositivo em processo solto (não trava nem prende o app ao fechar). */
