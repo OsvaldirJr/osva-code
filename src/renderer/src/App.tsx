@@ -1,6 +1,7 @@
 import {
   Fragment,
   useCallback,
+  useMemo,
   useEffect,
   useRef,
   useState,
@@ -94,8 +95,9 @@ import {
   type ArtifactSource
 } from './artifacts'
 import type { CanvaDesign } from '../../shared/canva'
+import { clipExcerpt, quoteReply, replySuggestions } from './replySuggestions'
 import {
-  Plus, Settings, AlertTriangle, Folder, Image, FileText, Mic, Square, ArrowUp, ChevronDown, ChevronRight, X, NotebookPen, PanelLeft, Columns2, RefreshCw, Sparkles, TerminalSquare, Bot, Clock
+  Plus, Settings, AlertTriangle, Folder, Image, FileText, Mic, Square, ArrowUp, ChevronDown, ChevronRight, X, NotebookPen, PanelLeft, Columns2, RefreshCw, Sparkles, TerminalSquare, Bot, Clock, UserRound, Reply
 } from 'lucide-react'
 
 export type UiMessage =
@@ -464,6 +466,52 @@ function UsageFooter({
   const [newProfileName, setNewProfileName] = useState('')
   const [profileBusy, setProfileBusy] = useState(false)
   const [, setTick] = useState(0)
+  const toggleCard = (id: string): void => {
+    setHoverId(null)
+    setCreatingAgent(null)
+    setOpenId((current) => (current === id ? null : id))
+  }
+  const closeCard = (): void => {
+    setOpenId(null)
+    setHoverId(null)
+    setCreatingAgent(null)
+  }
+
+  // conta ativa do CLI aberto: lida de novo a cada abertura (pode ter trocado o login)
+  const [accountText, setAccountText] = useState<Partial<Record<string, string>>>({})
+  const openInstalled = items.some((item) => item.id === openId && item.installed)
+  useEffect(() => {
+    if (!openId || openId === ALL_SESSIONS) return
+    const agent = openId as CliAgentId
+    if (!openInstalled) return
+    let cancelled = false
+    void window.api
+      .cliAuth(agent)
+      .then((status) => {
+        if (cancelled) return
+        const text =
+          status.loggedIn === false
+            ? 'Sem login'
+            : status.account || (status.loggedIn ? 'Conectado (conta não informada)' : 'Conta não informada')
+        setAccountText((current) => ({ ...current, [agent]: text }))
+      })
+      .catch(() => {
+        if (!cancelled) setAccountText((current) => ({ ...current, [agent]: 'Não deu para ler a conta' }))
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [openId, openInstalled, terminalConfig])
+
+  // o cartão fica aberto até clicar no X, no próprio item de novo ou apertar Esc
+  useEffect(() => {
+    if (!openId) return
+    const onKeyDown = (event: KeyboardEvent): void => {
+      if (event.key === 'Escape') closeCard()
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [openId])
 
   // mantém "atualizado há…" andando entre uma leitura e outra
   useEffect(() => {
@@ -525,14 +573,7 @@ function UsageFooter({
     (plan.problem === 'failed' ? ' · a última leitura falhou' : '')
 
   return (
-    <div
-      className="app-footer-usage"
-      onMouseLeave={() => {
-        if (creatingAgent) return
-        setOpenId(null)
-        setHoverId(null)
-      }}
-    >
+    <div className="app-footer-usage">
       {items.map((item) => {
         const plan = limits.find((entry) => entry.agent === item.id)
         const profiles = cliProfilesFor(item.id, terminalConfig)
@@ -561,10 +602,17 @@ function UsageFooter({
         return (
           <span
             key={item.id}
-            className={`app-footer-cli ${item.running ? 'on' : ''}`}
-            onMouseEnter={() => {
-              setOpenId(item.id)
-              setHoverId(null)
+            className={`app-footer-cli ${item.running ? 'on' : ''}${openId === item.id ? ' open' : ''}`}
+            role="button"
+            tabIndex={0}
+            aria-expanded={openId === item.id}
+            onClick={() => toggleCard(item.id)}
+            onKeyDown={(event) => {
+              if (event.target !== event.currentTarget) return
+              if (event.key === 'Enter' || event.key === ' ') {
+                event.preventDefault()
+                toggleCard(item.id)
+              }
             }}
           >
             <span className={`app-footer-cli-dot ${item.running ? 'on' : item.installed ? 'idle' : ''}`} />
@@ -581,7 +629,7 @@ function UsageFooter({
               <span className="app-footer-meta">{label}</span>
             )}
             {openId === item.id && (
-              <div className="usage-hover">
+              <div className="usage-hover" onClick={(event) => event.stopPropagation()} onKeyDown={(event) => event.stopPropagation()}>
                 <div className="usage-hover-card">
                   <div className="usage-hover-head">
                     <span>{item.label}</span>
@@ -589,6 +637,9 @@ function UsageFooter({
                       <RefreshCw size={13} className={refreshing ? 'spin' : undefined} />
                     </button>
                     <span className="usage-hover-col">Usado</span>
+                    <button type="button" className="usage-hover-close" aria-label="Fechar" title="Fechar" onClick={closeCard}>
+                      <X size={13} />
+                    </button>
                   </div>
                   <p className="usage-hover-updated">
                     {label.charAt(0).toUpperCase() + label.slice(1)}
@@ -635,6 +686,10 @@ function UsageFooter({
                           >
                             Gerenciar
                           </button>
+                        </div>
+                        <div className="usage-account usage-hover-account-email" title={accountText[item.id]}>
+                          <UserRound size={12} />
+                          <span className="usage-account-email">{accountText[item.id] ?? 'Verificando conta…'}</span>
                         </div>
                         <div className="usage-hover-account-chips">
                           <button
@@ -763,16 +818,23 @@ function UsageFooter({
         )
       })}
       <span
-        className="app-footer-cli"
-        onMouseEnter={() => {
-          setOpenId(ALL_SESSIONS)
-          setHoverId(null)
+        className={`app-footer-cli${open ? ' open' : ''}`}
+        role="button"
+        tabIndex={0}
+        aria-expanded={open}
+        onClick={() => toggleCard(ALL_SESSIONS)}
+        onKeyDown={(event) => {
+          if (event.target !== event.currentTarget) return
+          if (event.key === 'Enter' || event.key === ' ') {
+            event.preventDefault()
+            toggleCard(ALL_SESSIONS)
+          }
         }}
       >
         <span className="app-footer-model">Sessões</span>
         <span className="app-footer-meta">{sessions.length}</span>
       {open && (
-        <div className="usage-hover">
+        <div className="usage-hover" onClick={(event) => event.stopPropagation()} onKeyDown={(event) => event.stopPropagation()}>
           <div className="usage-hover-card">
             <div className="usage-hover-head">
               <span>Uso · todos os agentes</span>
@@ -780,6 +842,9 @@ function UsageFooter({
                 <RefreshCw size={13} className={refreshing ? 'spin' : undefined} />
               </button>
               <span className="usage-hover-col">Usado</span>
+              <button type="button" className="usage-hover-close" aria-label="Fechar" title="Fechar" onClick={closeCard}>
+                <X size={13} />
+              </button>
             </div>
             {limits
               .filter((plan) => plan.limits.length > 0)
@@ -958,12 +1023,22 @@ function UsageOrb({
   autoCompact,
   onCompact,
   onAutoCompact,
-  onToggle
+  onToggle,
+  agent,
+  profileId,
+  profileName,
+  appAccount
 }: {
   usage?: ConversationUsage
   /** Uso do plano do agente desta conversa; quando existe, é ele que enche a bolinha. */
   plan?: CliLimits
   open: boolean
+  /** Agente (CLI) desta conversa: a conta ativa é lida dele ao abrir a bolinha. */
+  agent: CliAgentId | null
+  profileId?: string | null
+  profileName?: string
+  /** Conta do app (fora dos CLIs), quando há login. */
+  appAccount?: string | null
   modelName: string
   modelId: string
   canCompact: boolean
@@ -987,6 +1062,33 @@ function UsageOrb({
     : usage?.contextTokens
       ? `Contexto: ${Math.round(ratio * 100)}%`
       : 'Uso do modelo'
+  const [account, setAccount] = useState<{ text: string; loading: boolean } | null>(null)
+  useEffect(() => {
+    if (!open) return
+    if (!agent) {
+      setAccount(appAccount ? { text: appAccount, loading: false } : null)
+      return
+    }
+    let cancelled = false
+    setAccount((prev) => ({ text: prev?.text ?? '', loading: true }))
+    void window.api
+      .cliAuth(agent, profileId)
+      .then((status) => {
+        if (cancelled) return
+        const text = !status.installed
+          ? 'CLI não encontrado'
+          : status.loggedIn === false
+            ? 'Sem login'
+            : status.account || (status.loggedIn ? 'Conectado (conta não informada)' : 'Conta não informada')
+        setAccount({ text, loading: false })
+      })
+      .catch(() => {
+        if (!cancelled) setAccount({ text: 'Não deu para ler a conta', loading: false })
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [open, agent, profileId, appAccount])
   return (
     <>
       <button type="button" className="composer-orb" title={orbTitle} onClick={onToggle}>
@@ -1009,6 +1111,15 @@ function UsageOrb({
             {modelName}
             {modelId ? ` · ${modelId}` : ''}
           </p>
+          {account && (
+            <div className="usage-account" title={account.text}>
+              <UserRound size={12} />
+              <span className="usage-account-email">
+                {account.loading && !account.text ? 'Verificando conta…' : account.text}
+              </span>
+              {agent && profileName ? <span className="usage-account-profile">{profileName}</span> : null}
+            </div>
+          )}
           {planLimits.length > 0 && (
             <div className="usage-plan">
               {planLimits.map((limit) => (
@@ -1487,6 +1598,8 @@ export default function App(): JSX.Element {
   const [attachments, setAttachments] = useState<DraftAttachment[]>([])
   const [isRecording, setIsRecording] = useState(false)
   const composerRef = useRef<HTMLTextAreaElement>(null)
+  /** Trecho de uma resposta que a próxima mensagem cita ("Responder"). */
+  const [replyTo, setReplyTo] = useState<{ conversationId: string; messageId: string; excerpt: string } | null>(null)
   const recognitionRef = useRef<any>(null)
 
   const [remoteChats, setRemoteChats] = useState<RemoteChatStub[]>([])
@@ -2636,7 +2749,8 @@ export default function App(): JSX.Element {
     // Toda conversa nova pede uma pasta; só as antigas de chat vivem sem ela.
     if (!active || !activeReady) return
 
-    let fullText = baseText
+    const reply = replyTo && replyTo.conversationId === active.id ? replyTo : null
+    let fullText = reply && baseText ? quoteReply(reply.excerpt, baseText) : baseText
     const images: { dataUrl: string }[] = []
     for (const item of attachments) {
       if (item.kind === 'image') {
@@ -2655,7 +2769,8 @@ export default function App(): JSX.Element {
     if (!sendToConversation(active.id, { text: fullText, images, titleSource, mode })) return
     setInput('')
     setAttachments([])
-  }, [input, busy, active, activeReady, attachments, mode, composerDestination, sendToTerminal, linkedArtifact, sendToConversation])
+    if (reply && baseText) setReplyTo(null)
+  }, [input, busy, active, activeReady, attachments, mode, composerDestination, sendToTerminal, linkedArtifact, sendToConversation, replyTo])
 
   /** Aprova o plano: a conversa passa ao modo de execução escolhido e o agente começa a executar. */
   const approvePlanIn = useCallback(
@@ -3710,6 +3825,21 @@ export default function App(): JSX.Element {
   const activeCompacting = activeId !== null && compactingIds.includes(activeId)
   const activeResuming = activeId !== null && resumingIds.includes(activeId)
   const lastMsg = messages[messages.length - 1]
+  const quickReplies = useMemo(
+    () => (lastMsg && lastMsg.kind === 'assistant' && !lastMsg.streaming ? replySuggestions(lastMsg.content) : []),
+    [lastMsg]
+  )
+  const activeReply = replyTo && replyTo.conversationId === activeId ? replyTo : null
+  const replyToMessage = useCallback(
+    (messageId: string, excerpt: string) => {
+      const conversationId = activeIdRef.current
+      if (!conversationId) return
+      setReplyTo({ conversationId, messageId, excerpt: clipExcerpt(excerpt) })
+      window.getSelection()?.removeAllRanges()
+      requestAnimationFrame(() => composerRef.current?.focus())
+    },
+    []
+  )
   const lastMsgSig = lastMsg
     ? lastMsg.kind === 'assistant'
       ? `${lastMsg.id}:${lastMsg.content.length}:${lastMsg.streaming}:${lastMsg.simplified?.length ?? 0}`
@@ -4362,6 +4492,7 @@ export default function App(): JSX.Element {
                             onFork={forkFrom}
                             onRerun={rerunFrom}
                             onEdit={editAndResend}
+                            onReply={replyToMessage}
                           />
                           {item.kind === 'assistant' &&
                             item.plan &&
@@ -4510,6 +4641,49 @@ export default function App(): JSX.Element {
             )
           })()}
 
+          {composerDestination === 'model' && activeReply && (
+            <div className="composer-reply">
+              <button
+                type="button"
+                className="composer-reply-quote"
+                title="Ir até a resposta citada"
+                onClick={() => {
+                  const target = document.querySelector(`[data-message-id="${CSS.escape(activeReply.messageId)}"]`)
+                  target?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+                  target?.classList.add('reply-flash')
+                  window.setTimeout(() => target?.classList.remove('reply-flash'), 1200)
+                }}
+              >
+                <Reply size={13} />
+                <span className="composer-reply-label">Respondendo a</span>
+                <span className="composer-reply-text">{activeReply.excerpt}</span>
+              </button>
+              <button type="button" className="composer-reply-close" title="Cancelar resposta" onClick={() => setReplyTo(null)}>
+                <X size={12} />
+              </button>
+            </div>
+          )}
+          {composerDestination === 'model' && !busy && !input && quickReplies.length > 0 && (
+            <div className="quick-replies" role="list" aria-label="Sugestões de resposta">
+              {quickReplies.map((suggestion, index) => (
+                <button
+                  key={suggestion}
+                  type="button"
+                  role="listitem"
+                  className="quick-reply"
+                  title="Preenche o campo com esta resposta"
+                  onClick={() => {
+                    setInput(suggestion)
+                    requestAnimationFrame(() => composerRef.current?.focus())
+                  }}
+                >
+                  {index === 0 && <kbd>Tab</kbd>}
+                  {suggestion}
+                </button>
+              ))}
+            </div>
+          )}
+
           <div className={`composer ${terminalModeActive ? 'terminal-target-active' : ''}`}>
             {slashOpen && (
               <SlashMenu
@@ -4554,7 +4728,9 @@ export default function App(): JSX.Element {
                   ? 'Crie uma conversa no menu para começar'
                   : terminalModeActive
                     ? 'Digite um comando para passar ao terminal integrado…'
-                    : messages.length > 0
+                    : !busy && quickReplies.length > 0
+                      ? `${quickReplies[0]}  ·  Tab para usar`
+                      : messages.length > 0
                       ? 'Envie uma continuação  ·  / para ações e skills'
                       : 'Envie uma mensagem  ·  / para ações e skills'
               }
@@ -4585,6 +4761,25 @@ export default function App(): JSX.Element {
                     setSlashDismissed(true)
                     return
                   }
+                }
+                if (
+                  e.key === 'Tab' &&
+                  !e.shiftKey &&
+                  !terminalModeActive &&
+                  !busy &&
+                  quickReplies.length > 0 &&
+                  (input === '' || quickReplies.includes(input))
+                ) {
+                  // Tab preenche com a sugestão; Tab de novo passa para a próxima
+                  e.preventDefault()
+                  const at = quickReplies.indexOf(input)
+                  setInput(quickReplies[(at + 1) % quickReplies.length])
+                  return
+                }
+                if (e.key === 'Escape' && activeReply && input === '') {
+                  e.preventDefault()
+                  setReplyTo(null)
+                  return
                 }
                 if (e.key === 'Tab' && e.shiftKey && activeKind === 'dev' && !terminalModeActive) {
                   // Shift+Tab alterna o modo de permissão, como nos CLIs
@@ -4753,6 +4948,26 @@ export default function App(): JSX.Element {
                       : (activeProvider?.model ?? '')
                 }
                 onToggle={() => setUsageOpen((open) => !open)}
+                agent={activeAgent}
+                profileId={
+                  activeAgent
+                    ? active?.cliProfileId !== undefined
+                      ? active.cliProfileId
+                      : activeCliProfile(activeAgent, settings?.terminal)?.id ?? null
+                    : undefined
+                }
+                profileName={
+                  activeAgent
+                    ? (() => {
+                        const id =
+                          active?.cliProfileId !== undefined
+                            ? active.cliProfileId
+                            : activeCliProfile(activeAgent, settings?.terminal)?.id ?? null
+                        return id ? cliProfilesFor(activeAgent, settings?.terminal).find((p) => p.id === id)?.name ?? 'Padrão' : 'Padrão'
+                      })()
+                    : undefined
+                }
+                appAccount={session && session.user.id !== 'local' ? session.user.email || session.user.name : null}
               />
             </div>
           </div>

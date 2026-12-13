@@ -236,6 +236,21 @@ body {
   cursor: pointer;
 }
 
+.usage-hover-close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  margin-left: 2px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-dim);
+  cursor: pointer;
+}
+
+.usage-hover-close:hover,
 .usage-hover-refresh:hover {
   background: var(--bg-hover);
   color: var(--text);
@@ -385,6 +400,20 @@ body {
   align-items: center;
   gap: 6px;
   min-width: 0;
+  cursor: pointer;
+}
+
+.app-footer-cli.open > .app-footer-model {
+  color: var(--text);
+}
+
+.app-footer-cli:focus-visible {
+  outline: 1px solid var(--border-strong);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+
+.app-footer-cli .usage-hover {
   cursor: default;
 }
 
@@ -3602,7 +3631,7 @@ button.add:disabled {
   position: absolute;
   right: 0;
   bottom: calc(100% + 10px);
-  width: 248px;
+  width: 288px;
   padding: 12px 14px;
   border-radius: 14px;
   background: var(--bg-popover);
@@ -10759,4 +10788,180 @@ button.danger.small {
   justify-content: center;
   gap: 8px;
   margin-top: 12px;
+}
+
+/* Conta ativa na bolinha de uso */
+.usage-account {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: -4px 0 10px;
+  padding: 6px 8px;
+  border-radius: 8px;
+  background: rgba(var(--overlay-rgb), 0.05);
+  color: var(--text);
+  font-size: 12px;
+  min-width: 0;
+}
+
+.usage-account svg {
+  flex: none;
+  color: var(--text-dim);
+}
+
+.usage-account-email {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  user-select: text;
+}
+
+.usage-account-profile {
+  flex: none;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: rgba(var(--overlay-rgb), 0.08);
+  color: var(--text-dim);
+  font-size: 11px;
+}
+
+/* Responder a uma resposta do modelo */
+.composer-reply {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 8px;
+  padding: 4px 4px 4px 10px;
+  border-left: 2px solid var(--accent-hi);
+  border-radius: 8px;
+  background: rgba(var(--accent-deep-rgb), 0.08);
+  min-width: 0;
+}
+
+.composer-reply-quote {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  padding: 2px 0;
+  border: 0;
+  background: transparent;
+  color: var(--text-soft);
+  font-size: 12.5px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.composer-reply-quote svg {
+  flex: none;
+  color: var(--accent-hi);
+}
+
+.composer-reply-label {
+  flex: none;
+  color: var(--text-dim);
+}
+
+.composer-reply-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text);
+}
+
+.composer-reply-close {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-dim);
+  cursor: pointer;
+}
+
+.composer-reply-close:hover {
+  background: var(--bg-hover);
+  color: var(--text);
+}
+
+.user-quote {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  margin-bottom: 6px;
+  padding: 4px 8px;
+  border-left: 2px solid rgba(var(--accent-hi-rgb), 0.6);
+  border-radius: 6px;
+  background: rgba(var(--overlay-rgb), 0.05);
+  color: var(--text-dim);
+  font-size: 12.5px;
+  line-height: 1.45;
+}
+
+.user-quote svg {
+  flex: none;
+  margin-top: 3px;
+}
+
+.user-quote span {
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  white-space: pre-wrap;
+}
+
+.row.assistant.reply-flash .assistant-bubble {
+  border-radius: 12px;
+  box-shadow: 0 0 0 2px rgba(var(--accent-hi-rgb), 0.45);
+  transition: box-shadow 0.3s ease;
+}
+
+/* Sugestões de resposta rápida (Tab preenche) */
+.quick-replies {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 8px;
+}
+
+.quick-reply {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 26px;
+  padding: 3px 11px;
+  border-radius: 999px;
+  border: 1px solid rgba(var(--accent-hi-rgb), 0.25);
+  background: rgba(var(--accent-deep-rgb), 0.08);
+  color: var(--text-soft);
+  font-size: 12.5px;
+  cursor: pointer;
+}
+
+.quick-reply:hover {
+  background: rgba(var(--accent-deep-rgb), 0.16);
+  color: var(--text);
+}
+
+.quick-reply kbd {
+  padding: 0 5px;
+  border-radius: 4px;
+  border: 1px solid rgba(var(--overlay-rgb), 0.18);
+  color: var(--text-dim);
+  font-family: inherit;
+  font-size: 10.5px;
+  line-height: 16px;
+}
+
+.usage-account.usage-hover-account-email {
+  margin: 6px 0 8px;
 }
