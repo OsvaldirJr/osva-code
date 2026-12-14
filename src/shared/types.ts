@@ -344,6 +344,8 @@ export interface PluginItem {
   version: string
   author?: string
   category?: string
+  /** Logo do aplicativo que o plugin conecta, embutida como data URI. */
+  logo?: string
   /**
    * Comando opcional de servidor MCP fornecido pelo plugin.
    * `builtin:<nome>` aponta para um servidor que vem junto com o app.
@@ -375,6 +377,14 @@ export interface PluginCatalogResult {
   plugins: PluginItem[]
 }
 
+/** Pedido de instalação vindo de um link osvacode://plugin/install (botão do site de plugins). */
+export type PluginInstallRequest =
+  | { ok: true; plugin: PluginItem; source: string }
+  | { ok: false; error: string; source: string }
+
+/** Situação de um arquivo em relação ao último commit (git) ou às alterações do agente. */
+export type WorkspaceFileStatus = 'added' | 'modified'
+
 export interface WorkspaceDocument {
   /** Caminho relativo à pasta de trabalho, com barras /. */
   path: string
@@ -393,6 +403,13 @@ export interface WorkspaceFileContent {
   dataUrl?: string
   truncated?: boolean
   message?: string
+}
+
+/** Iniciar com o sistema, escondido na bandeja (para receber pedidos do celular). */
+export interface BackgroundState {
+  /** Só no app instalado (Windows/macOS). */
+  available: boolean
+  openAtLogin: boolean
 }
 
 export interface AppSettings {
@@ -726,6 +743,8 @@ export type PickedAttachment =
   | { kind: 'image'; name: string; dataUrl: string }
   | { kind: 'file'; name: string; text: string }
   | { kind: 'folder'; name: string; text: string }
+  /** Áudio ou vídeo: não vai direto para a conversa, abre o editor de mídia antes. */
+  | { kind: 'media'; name: string; media: import('./media').MediaInfo }
 
 /**
  * Comando de barra disponível no campo de mensagem.

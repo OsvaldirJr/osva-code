@@ -1,41 +1,93 @@
 import { memo, useEffect, useState } from 'react'
-import { StyleSheet, Text, View } from 'react-native'
+import { ScrollView, StyleSheet, Text, View } from 'react-native'
 import type { RemoteMessage, RemotePermissionDecision } from '../../../src/shared/remote'
-import { colors, mono } from '../theme'
+import { colors, mono, radius } from '../theme'
 import { Button } from './Button'
+import { extractToolTarget, ToolActivityGroup, type MobileChatItem } from './ToolActivityGroup'
 
-type Segment = { code: boolean; text: string }
+type CodeSegment = { kind: 'code'; lang: string; text: string } | { kind: 'text'; text: string }
 
-/** Separa blocos ``` do texto comum (sem markdown completo). */
-function splitCode(content: string): Segment[] {
+/** Separa blocos ``` do texto comum preservando o nome da linguagem quando presente. */
+function splitCodeBlocks(content: string): CodeSegment[] {
   const parts = content.split('```')
   return parts
-    .map((part, index) => {
-      const code = index % 2 === 1
-      // A primeira linha do bloco costuma ser a linguagem (```ts).
-      const text = code ? part.replace(/^[\w+-]*\n/, '').replace(/\n$/, '') : part.trim()
-      return { code, text }
+    .map((part, index): CodeSegment => {
+      if (index % 2 === 1) {
+        const langMatch = /^([\w.+-]+)\n/.exec(part)
+        const lang = langMatch?.[1] ?? ''
+        const text = (langMatch ? part.slice(langMatch[0].length) : part.replace(/^\n/, '')).replace(/\n$/, '')
+        return { kind: 'code', lang, text }
+      }
+      return { kind: 'text', text: part.trim() }
     })
     .filter((segment) => segment.text.length > 0)
 }
 
+/** Renderiza negrito (**texto**) e código inline (`texto`) dentro de um parágrafo. */
+function InlineMarkdown({ text, color }: { text: string; color: string }) {
+  const tokens = text.split(/(\*\*[^*]+\*\*|`[^`]+`)/g)
+  return (
+    <Text style={[styles.text, { color }]} selectable>
+      {tokens.map((token, idx) => {
+        if (token.startsWith('**') && token.endsWith('**') && token.length > 4) {
+          return (
+            <Text key={idx} style={styles.bold}>
+              {token.slice(2, -2)}
+            </Text>
+          )
+        }
+        if (token.startsWith('`') && token.endsWith('`') && token.length > 2) {
+          return (
+            <Text key={idx} style={styles.inlineCode}>
+              {` ${token.slice(1, -1)} `}
+            </Text>
+          )
+        }
+        return token
+      })}
+    </Text>
+  )
+}
+
 function RichText({ content, color }: { content: string; color: string }) {
-  const segments = splitCode(content)
+  const segments = splitCodeBlocks(content)
   return (
     <View style={styles.rich}>
-      {segments.map((segment, index) =>
-        segment.code ? (
-          <View key={index} style={styles.code}>
-            <Text style={styles.codeText} selectable>
-              {segment.text}
-            </Text>
+      {segments.map((segment, index) => {
+        if (segment.kind === 'code') {
+          return (
+            <View key={index} style={styles.codeBlock}>
+              {segment.lang ? (
+                <View style={styles.codeHeader}>
+                  <Text style={styles.codeLang}>{segment.lang}</Text>
+                </View>
+              ) : null}
+              <ScrollView horizontal showsHorizontalScrollIndicator={false}>
+                <Text style={styles.codeText} selectable>
+                  {segment.text}
+                </Text>
+              </ScrollView>
+            </View>
+          )
+        }
+        const lines = segment.text.split('\n')
+        return (
+          <View key={index} style={styles.textBlock}>
+            {lines.map((line, lineIdx) => {
+              const heading = /^(#{1,3})\s+(.+)$/.exec(line)
+              if (heading) {
+                return (
+                  <Text key={lineIdx} style={[styles.heading, heading[1].length === 1 && styles.headingLg]} selectable>
+                    {heading[2]}
+                  </Text>
+                )
+              }
+              if (!line.trim()) return <View key={lineIdx} style={styles.blankLine} />
+              return <InlineMarkdown key={lineIdx} text={line} color={color} />
+            })}
           </View>
-        ) : (
-          <Text key={index} style={[styles.text, { color }]} selectable>
-            {segment.text}
-          </Text>
         )
-      )}
+      })}
     </View>
   )
 }
@@ -49,14 +101,6 @@ function Cursor() {
   return <Text style={[styles.cursor, { opacity: on ? 1 : 0 }]}>▍</Text>
 }
 
-const TOOL_STATUS: Record<Extract<RemoteMessage, { kind: 'tool' }>['status'], { label: string; color: string }> = {
-  awaiting: { label: 'Aguardando aprovação', color: colors.warning },
-  running: { label: 'Executando', color: colors.accent },
-  ok: { label: 'Concluída', color: colors.online },
-  error: { label: 'Erro', color: colors.danger },
-  denied: { label: 'Negada', color: colors.muted }
-}
-
 const AGENT_STATUS: Record<Extract<RemoteMessage, { kind: 'agent' }>['status'], { label: string; color: string }> = {
   running: { label: 'Trabalhando', color: colors.accent },
   ok: { label: 'Concluído', color: colors.online },
@@ -64,88 +108,122 @@ const AGENT_STATUS: Record<Extract<RemoteMessage, { kind: 'agent' }>['status'], 
 }
 
 interface Props {
-  message: RemoteMessage
+  item: MobileChatItem
   onPermission: (permissionId: string, decision: RemotePermissionDecision) => void
   disabled: boolean
 }
 
-export const MessageView = memo(function MessageView({ message, onPermission, disabled }: Props) {
-  switch (message.kind) {
+export const MessageView = memo(function MessageView({ item, onPermission, disabled }: Props) {
+  if (item.kind === 'tool-group') {
+    return <ToolActivityGroup tools={item.tools} />
+  }
+
+  switch (item.kind) {
     case 'user':
       return (
-        <View style={[styles.bubble, styles.user]}>
-          <RichText content={message.content} color={colors.text} />
-          {message.images > 0 ? (
-            <Text style={styles.meta}>{message.images === 1 ? '1 imagem' : `${message.images} imagens`}</Text>
-          ) : null}
+        <View style={styles.userRow}>
+          <View style={styles.userBubble}>
+            <RichText content={item.content} color={colors.text} />
+            {item.images > 0 ? (
+              <Text style={styles.imageMeta}>{item.images === 1 ? '1 imagem anexada' : `${item.images} imagens anexadas`}</Text>
+            ) : null}
+          </View>
         </View>
       )
+
     case 'assistant':
       return (
-        <View style={[styles.bubble, styles.assistant]}>
-          {message.content ? <RichText content={message.content} color={colors.text} /> : null}
-          {message.streaming ? <Cursor /> : null}
+        <View style={styles.assistantRow}>
+          {item.content ? <RichText content={item.content} color={colors.text} /> : null}
+          {item.streaming ? <Cursor /> : null}
         </View>
       )
+
     case 'tool': {
-      const status = TOOL_STATUS[message.status]
-      const { permissionId } = message
+      // Ferramentas normais são agrupadas no ToolActivityGroup; aqui entram pedidos de permissão (awaiting).
+      const target = extractToolTarget(item.explanation, item.toolName)
+      const { permissionId } = item
       return (
-        <View style={styles.card}>
-          <View style={styles.cardHeader}>
-            <Text style={styles.cardTitle} numberOfLines={1}>
-              {message.toolName}
-              {message.serverName ? <Text style={styles.meta}> · {message.serverName}</Text> : null}
-            </Text>
-            <Text style={[styles.status, { color: status.color }]}>{status.label}</Text>
+        <View style={styles.permCard}>
+          <View style={styles.permHeader}>
+            <View style={styles.permBadge}>
+              <View style={styles.permDot} />
+              <Text style={styles.permBadgeText}>Aprovação necessária</Text>
+            </View>
+            {item.serverName ? (
+              <Text style={styles.permServer} numberOfLines={1}>
+                {item.serverName}
+              </Text>
+            ) : null}
           </View>
-          {message.explanation ? <Text style={styles.cardBody}>{message.explanation}</Text> : null}
-          {message.summary ? (
-            <Text style={styles.summary} numberOfLines={8}>
-              {message.summary}
-            </Text>
+          <Text style={styles.permTitle} numberOfLines={2}>
+            {item.toolName}
+            {target ? <Text style={styles.permTarget}> · {target}</Text> : null}
+          </Text>
+          {item.explanation ? <Text style={styles.permBody}>{item.explanation}</Text> : null}
+          {item.summary ? (
+            <View style={styles.permPreview}>
+              <Text style={styles.permPreviewText} numberOfLines={8} selectable>
+                {item.summary}
+              </Text>
+            </View>
           ) : null}
-          {message.status === 'awaiting' && permissionId ? (
-            <View style={styles.actions}>
-              <Button small label="Permitir" onPress={() => onPermission(permissionId, 'allow')} disabled={disabled} style={styles.action} />
-              <Button small variant="secondary" label="Sempre" onPress={() => onPermission(permissionId, 'allow-always')} disabled={disabled} style={styles.action} />
-              <Button small variant="danger" label="Negar" onPress={() => onPermission(permissionId, 'deny')} disabled={disabled} style={styles.action} />
+          {item.status === 'awaiting' && permissionId ? (
+            <View style={styles.permActions}>
+              <Button small label="Permitir" onPress={() => onPermission(permissionId, 'allow')} disabled={disabled} style={styles.permAction} />
+              <Button
+                small
+                variant="secondary"
+                label="Sempre"
+                onPress={() => onPermission(permissionId, 'allow-always')}
+                disabled={disabled}
+                style={styles.permAction}
+              />
+              <Button
+                small
+                variant="danger"
+                label="Negar"
+                onPress={() => onPermission(permissionId, 'deny')}
+                disabled={disabled}
+                style={styles.permAction}
+              />
             </View>
           ) : null}
         </View>
       )
     }
+
     case 'error':
       return (
-        <View style={[styles.card, styles.errorCard]}>
-          <Text style={styles.errorText}>{message.content}</Text>
+        <View style={styles.errorCard}>
+          <Text style={styles.errorText}>{item.content}</Text>
         </View>
       )
+
     case 'compact':
       return (
-        <View style={styles.row}>
-          <Text style={styles.rowTitle}>Conversa resumida</Text>
-          {message.summary ? (
-            <Text style={styles.meta} numberOfLines={4}>
-              {message.summary}
-            </Text>
-          ) : null}
+        <View style={styles.dividerRow}>
+          <View style={styles.dividerLine} />
+          <Text style={styles.dividerLabel}>Conversa resumida</Text>
+          <View style={styles.dividerLine} />
         </View>
       )
+
     case 'agent': {
-      const status = AGENT_STATUS[message.status]
+      const status = AGENT_STATUS[item.status]
       return (
-        <View style={styles.row}>
-          <View style={styles.cardHeader}>
-            <Text style={styles.rowTitle} numberOfLines={1}>
-              {message.name}
-              {message.role ? <Text style={styles.meta}> · {message.role}</Text> : null}
+        <View style={styles.agentRow}>
+          <View style={styles.agentHeader}>
+            <View style={[styles.agentDot, { backgroundColor: status.color }]} />
+            <Text style={styles.agentTitle} numberOfLines={1}>
+              {item.name}
+              {item.role ? <Text style={styles.meta}> · {item.role}</Text> : null}
             </Text>
-            <Text style={[styles.status, { color: status.color }]}>{status.label}</Text>
+            <Text style={[styles.agentStatus, { color: status.color }]}>{status.label}</Text>
           </View>
-          {message.summary ? (
-            <Text style={styles.meta} numberOfLines={4}>
-              {message.summary}
+          {item.summary ? (
+            <Text style={styles.meta} numberOfLines={3}>
+              {item.summary}
             </Text>
           ) : null}
         </View>
@@ -155,39 +233,235 @@ export const MessageView = memo(function MessageView({ message, onPermission, di
 })
 
 const styles = StyleSheet.create({
-  bubble: { maxWidth: '88%', borderRadius: 14, paddingHorizontal: 12, paddingVertical: 9, marginVertical: 4 },
-  user: { alignSelf: 'flex-end', backgroundColor: colors.userBubble, borderBottomRightRadius: 4 },
-  assistant: {
-    alignSelf: 'flex-start',
-    backgroundColor: colors.panel,
-    borderBottomLeftRadius: 4,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: colors.border
+  userRow: {
+    alignItems: 'flex-end',
+    marginTop: 10,
+    marginBottom: 6
   },
-  rich: { gap: 6 },
-  text: { fontSize: 15, lineHeight: 21 },
-  code: { backgroundColor: '#05070b', borderRadius: 8, padding: 8, borderWidth: StyleSheet.hairlineWidth, borderColor: colors.border },
-  codeText: { fontFamily: mono, fontSize: 12, lineHeight: 17, color: colors.text },
-  cursor: { color: colors.accent, fontSize: 15 },
-  meta: { color: colors.muted, fontSize: 12, fontWeight: '400' },
-  card: {
-    backgroundColor: colors.panel,
-    borderRadius: 12,
+  userBubble: {
+    maxWidth: '86%',
+    backgroundColor: colors.userBubble,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: colors.userBubbleBorder,
+    borderRadius: 18,
+    borderBottomRightRadius: 5,
+    paddingHorizontal: 14,
+    paddingVertical: 10
+  },
+  imageMeta: {
+    color: colors.accent,
+    fontSize: 11.5,
+    marginTop: 6,
+    fontWeight: '500'
+  },
+  assistantRow: {
+    alignSelf: 'stretch',
+    paddingHorizontal: 2,
+    paddingVertical: 6
+  },
+  rich: {
+    gap: 8
+  },
+  textBlock: {
+    gap: 3
+  },
+  blankLine: {
+    height: 6
+  },
+  text: {
+    fontSize: 15,
+    lineHeight: 22.5
+  },
+  bold: {
+    fontWeight: '700',
+    color: colors.text
+  },
+  inlineCode: {
+    fontFamily: mono,
+    fontSize: 13,
+    color: colors.codeText,
+    backgroundColor: 'rgba(164, 179, 255, 0.12)'
+  },
+  heading: {
+    color: colors.text,
+    fontSize: 16,
+    fontWeight: '700',
+    marginTop: 4,
+    lineHeight: 22
+  },
+  headingLg: {
+    fontSize: 17.5
+  },
+  codeBlock: {
+    backgroundColor: colors.codeBg,
+    borderRadius: radius.md,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: colors.borderStrong,
+    overflow: 'hidden'
+  },
+  codeHeader: {
+    backgroundColor: 'rgba(17, 22, 38, 0.9)',
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: colors.border,
+    paddingHorizontal: 12,
+    paddingVertical: 5
+  },
+  codeLang: {
+    color: colors.muted,
+    fontFamily: mono,
+    fontSize: 11,
+    textTransform: 'lowercase'
+  },
+  codeText: {
+    fontFamily: mono,
+    fontSize: 12.5,
+    lineHeight: 18,
+    color: colors.codeText,
+    padding: 12
+  },
+  cursor: {
+    color: colors.accent,
+    fontSize: 15,
+    marginTop: 2
+  },
+  meta: {
+    color: colors.muted,
+    fontSize: 12.5,
+    lineHeight: 17
+  },
+  permCard: {
+    backgroundColor: colors.surface,
+    borderRadius: radius.lg,
+    borderWidth: 1,
+    borderColor: colors.warningBorder,
+    padding: 14,
+    marginVertical: 8,
+    gap: 8
+  },
+  permHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8
+  },
+  permBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    backgroundColor: colors.warningSoft,
+    paddingHorizontal: 9,
+    paddingVertical: 4,
+    borderRadius: radius.pill
+  },
+  permDot: {
+    width: 6,
+    height: 6,
+    borderRadius: 3,
+    backgroundColor: colors.warning
+  },
+  permBadgeText: {
+    color: colors.warning,
+    fontSize: 11.5,
+    fontWeight: '600'
+  },
+  permServer: {
+    color: colors.muted,
+    fontSize: 11.5,
+    fontFamily: mono
+  },
+  permTitle: {
+    color: colors.text,
+    fontFamily: mono,
+    fontSize: 13.5,
+    fontWeight: '600'
+  },
+  permTarget: {
+    color: colors.accent,
+    fontWeight: '400'
+  },
+  permBody: {
+    color: colors.textSoft,
+    fontSize: 13.5,
+    lineHeight: 19
+  },
+  permPreview: {
+    backgroundColor: colors.codeBg,
+    borderRadius: radius.sm,
     borderWidth: StyleSheet.hairlineWidth,
     borderColor: colors.border,
-    padding: 10,
-    marginVertical: 4,
-    gap: 6
+    padding: 10
   },
-  cardHeader: { flexDirection: 'row', alignItems: 'center', gap: 8 },
-  cardTitle: { flex: 1, color: colors.text, fontFamily: mono, fontSize: 13 },
-  status: { fontSize: 12, fontWeight: '600' },
-  cardBody: { color: colors.text, fontSize: 14, lineHeight: 19 },
-  summary: { color: colors.muted, fontFamily: mono, fontSize: 12, lineHeight: 16 },
-  actions: { flexDirection: 'row', gap: 8, marginTop: 4 },
-  action: { flex: 1 },
-  errorCard: { borderColor: 'rgba(248,113,113,0.5)', backgroundColor: '#1c1013' },
-  errorText: { color: colors.danger, fontSize: 14 },
-  row: { paddingHorizontal: 10, paddingVertical: 6, marginVertical: 2, gap: 3, borderLeftWidth: 2, borderLeftColor: colors.border },
-  rowTitle: { flex: 1, color: colors.text, fontSize: 13, fontWeight: '600' }
+  permPreviewText: {
+    color: colors.muted,
+    fontFamily: mono,
+    fontSize: 12,
+    lineHeight: 17
+  },
+  permActions: {
+    flexDirection: 'row',
+    gap: 8,
+    marginTop: 4
+  },
+  permAction: {
+    flex: 1
+  },
+  errorCard: {
+    backgroundColor: colors.dangerSoft,
+    borderColor: colors.dangerBorder,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderRadius: radius.md,
+    padding: 12,
+    marginVertical: 6
+  },
+  errorText: {
+    color: colors.danger,
+    fontSize: 13.5,
+    lineHeight: 19
+  },
+  dividerRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    marginVertical: 14
+  },
+  dividerLine: {
+    flex: 1,
+    height: StyleSheet.hairlineWidth,
+    backgroundColor: colors.borderStrong
+  },
+  dividerLabel: {
+    color: colors.muted,
+    fontSize: 11.5,
+    fontWeight: '500'
+  },
+  agentRow: {
+    backgroundColor: 'rgba(17, 22, 38, 0.72)',
+    borderRadius: radius.md,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: colors.border,
+    paddingHorizontal: 12,
+    paddingVertical: 9,
+    marginVertical: 4,
+    gap: 4
+  },
+  agentHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8
+  },
+  agentDot: {
+    width: 7,
+    height: 7,
+    borderRadius: 4
+  },
+  agentTitle: {
+    flex: 1,
+    color: colors.text,
+    fontSize: 13,
+    fontWeight: '600'
+  },
+  agentStatus: {
+    fontSize: 11.5,
+    fontWeight: '600'
+  }
 })

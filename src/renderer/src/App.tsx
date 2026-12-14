@@ -1,6 +1,7 @@
 import {
   Fragment,
   useCallback,
+  useMemo,
   useEffect,
   useRef,
   useState,
@@ -52,6 +53,7 @@ import { AgentCard } from './components/AgentCard'
 import { BrandIcon } from './components/BrandIcon'
 import { DeviceMenu } from './components/DeviceMenu'
 import { MessageView } from './components/MessageView'
+import { chatPathContextMenu } from './revealPath'
 import {
   ThinkingIndicator,
   ToolActivityGroup,
@@ -60,6 +62,7 @@ import {
   isWaitingForModel
 } from './components/ToolCallCard'
 import { AutoModeBadge, PermissionModeSelect, nextPermissionMode } from './components/PermissionModeSelect'
+import { GitBranchBadge } from './components/GitBranchBadge'
 import { PLAN_APPROVED_MESSAGE, PlanApproval } from './components/PlanApproval'
 import { ErrorBubble } from './components/ErrorBubble'
 import { SettingsModal, type SettingsTab } from './components/SettingsModal'
@@ -72,6 +75,7 @@ import { RemoteComputersPanel } from './components/RemoteComputersPanel'
 import { AutomationsPanel, HOOK_SOURCES, scheduleIsDue } from './components/AutomationsPanel'
 import { DesignPanel, type DesignDoc } from './components/DesignPanel'
 import { PluginsPanel } from './components/PluginsPanel'
+import { PluginInstallDialog } from './components/PluginInstallDialog'
 import { LoginScreen } from './components/LoginScreen'
 import { ProjectPanel } from './components/ProjectPanel'
 import { SlashMenu, filterSlashCommands, slashQuery } from './components/SlashMenu'
@@ -91,8 +95,13 @@ import {
   type ArtifactSource
 } from './artifacts'
 import type { CanvaDesign } from '../../shared/canva'
+import { clipExcerpt, quoteReply, replySuggestions } from './replySuggestions'
+import { firstWebLink } from '../../shared/localUrls'
+import type { MediaInfo } from '../../shared/media'
+import { MediaEditor, type MediaOutput } from './media/MediaEditor'
 import {
-  Plus, Settings, AlertTriangle, Folder, Image, FileText, Mic, Square, ArrowUp, ChevronDown, ChevronRight, X, NotebookPen, PanelLeft, Columns2, RefreshCw, Sparkles, TerminalSquare, Bot, Clock
+  Plus, Settings, AlertTriangle, Folder, Image, FileText, Mic, Square, ArrowUp, ChevronDown, ChevronRight, X, NotebookPen, PanelLeft, Columns2, RefreshCw, Sparkles, TerminalSquare, Bot, Clock, UserRound, Reply,
+  Clapperboard
 } from 'lucide-react'
 
 export type UiMessage =
@@ -151,7 +160,7 @@ export type UiMessage =
       summary?: string
     }
 
-type DraftAttachment = PickedAttachment & { id: string }
+type DraftAttachment = Exclude<PickedAttachment, { kind: 'media' }> & { id: string }
 
 /** Finaliza qualquer estado de carregamento preso após cancelamento, erro ou recarregamento. */
 function settleIncompleteMessages(messages: UiMessage[], reason?: string): UiMessage[] {
@@ -461,6 +470,52 @@ function UsageFooter({
   const [newProfileName, setNewProfileName] = useState('')
   const [profileBusy, setProfileBusy] = useState(false)
   const [, setTick] = useState(0)
+  const toggleCard = (id: string): void => {
+    setHoverId(null)
+    setCreatingAgent(null)
+    setOpenId((current) => (current === id ? null : id))
+  }
+  const closeCard = (): void => {
+    setOpenId(null)
+    setHoverId(null)
+    setCreatingAgent(null)
+  }
+
+  // conta ativa do CLI aberto: lida de novo a cada abertura (pode ter trocado o login)
+  const [accountText, setAccountText] = useState<Partial<Record<string, string>>>({})
+  const openInstalled = items.some((item) => item.id === openId && item.installed)
+  useEffect(() => {
+    if (!openId || openId === ALL_SESSIONS) return
+    const agent = openId as CliAgentId
+    if (!openInstalled) return
+    let cancelled = false
+    void window.api
+      .cliAuth(agent)
+      .then((status) => {
+        if (cancelled) return
+        const text =
+          status.loggedIn === false
+            ? 'Sem login'
+            : status.account || (status.loggedIn ? 'Conectado (conta não informada)' : 'Conta não informada')
+        setAccountText((current) => ({ ...current, [agent]: text }))
+      })
+      .catch(() => {
+        if (!cancelled) setAccountText((current) => ({ ...current, [agent]: 'Não deu para ler a conta' }))
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [openId, openInstalled, terminalConfig])
+
+  // o cartão fica aberto até clicar no X, no próprio item de novo ou apertar Esc
+  useEffect(() => {
+    if (!openId) return
+    const onKeyDown = (event: KeyboardEvent): void => {
+      if (event.key === 'Escape') closeCard()
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [openId])
 
   // mantém "atualizado há…" andando entre uma leitura e outra
   useEffect(() => {
@@ -522,14 +577,7 @@ function UsageFooter({
     (plan.problem === 'failed' ? ' · a última leitura falhou' : '')
 
   return (
-    <div
-      className="app-footer-usage"
-      onMouseLeave={() => {
-        if (creatingAgent) return
-        setOpenId(null)
-        setHoverId(null)
-      }}
-    >
+    <div className="app-footer-usage">
       {items.map((item) => {
         const plan = limits.find((entry) => entry.agent === item.id)
         const profiles = cliProfilesFor(item.id, terminalConfig)
@@ -558,10 +606,17 @@ function UsageFooter({
         return (
           <span
             key={item.id}
-            className={`app-footer-cli ${item.running ? 'on' : ''}`}
-            onMouseEnter={() => {
-              setOpenId(item.id)
-              setHoverId(null)
+            className={`app-footer-cli ${item.running ? 'on' : ''}${openId === item.id ? ' open' : ''}`}
+            role="button"
+            tabIndex={0}
+            aria-expanded={openId === item.id}
+            onClick={() => toggleCard(item.id)}
+            onKeyDown={(event) => {
+              if (event.target !== event.currentTarget) return
+              if (event.key === 'Enter' || event.key === ' ') {
+                event.preventDefault()
+                toggleCard(item.id)
+              }
             }}
           >
             <span className={`app-footer-cli-dot ${item.running ? 'on' : item.installed ? 'idle' : ''}`} />
@@ -578,7 +633,7 @@ function UsageFooter({
               <span className="app-footer-meta">{label}</span>
             )}
             {openId === item.id && (
-              <div className="usage-hover">
+              <div className="usage-hover" onClick={(event) => event.stopPropagation()} onKeyDown={(event) => event.stopPropagation()}>
                 <div className="usage-hover-card">
                   <div className="usage-hover-head">
                     <span>{item.label}</span>
@@ -586,6 +641,9 @@ function UsageFooter({
                       <RefreshCw size={13} className={refreshing ? 'spin' : undefined} />
                     </button>
                     <span className="usage-hover-col">Usado</span>
+                    <button type="button" className="usage-hover-close" aria-label="Fechar" title="Fechar" onClick={closeCard}>
+                      <X size={13} />
+                    </button>
                   </div>
                   <p className="usage-hover-updated">
                     {label.charAt(0).toUpperCase() + label.slice(1)}
@@ -632,6 +690,10 @@ function UsageFooter({
                           >
                             Gerenciar
                           </button>
+                        </div>
+                        <div className="usage-account usage-hover-account-email" title={accountText[item.id]}>
+                          <UserRound size={12} />
+                          <span className="usage-account-email">{accountText[item.id] ?? 'Verificando conta…'}</span>
                         </div>
                         <div className="usage-hover-account-chips">
                           <button
@@ -760,16 +822,23 @@ function UsageFooter({
         )
       })}
       <span
-        className="app-footer-cli"
-        onMouseEnter={() => {
-          setOpenId(ALL_SESSIONS)
-          setHoverId(null)
+        className={`app-footer-cli${open ? ' open' : ''}`}
+        role="button"
+        tabIndex={0}
+        aria-expanded={open}
+        onClick={() => toggleCard(ALL_SESSIONS)}
+        onKeyDown={(event) => {
+          if (event.target !== event.currentTarget) return
+          if (event.key === 'Enter' || event.key === ' ') {
+            event.preventDefault()
+            toggleCard(ALL_SESSIONS)
+          }
         }}
       >
         <span className="app-footer-model">Sessões</span>
         <span className="app-footer-meta">{sessions.length}</span>
       {open && (
-        <div className="usage-hover">
+        <div className="usage-hover" onClick={(event) => event.stopPropagation()} onKeyDown={(event) => event.stopPropagation()}>
           <div className="usage-hover-card">
             <div className="usage-hover-head">
               <span>Uso · todos os agentes</span>
@@ -777,6 +846,9 @@ function UsageFooter({
                 <RefreshCw size={13} className={refreshing ? 'spin' : undefined} />
               </button>
               <span className="usage-hover-col">Usado</span>
+              <button type="button" className="usage-hover-close" aria-label="Fechar" title="Fechar" onClick={closeCard}>
+                <X size={13} />
+              </button>
             </div>
             {limits
               .filter((plan) => plan.limits.length > 0)
@@ -955,12 +1027,22 @@ function UsageOrb({
   autoCompact,
   onCompact,
   onAutoCompact,
-  onToggle
+  onToggle,
+  agent,
+  profileId,
+  profileName,
+  appAccount
 }: {
   usage?: ConversationUsage
   /** Uso do plano do agente desta conversa; quando existe, é ele que enche a bolinha. */
   plan?: CliLimits
   open: boolean
+  /** Agente (CLI) desta conversa: a conta ativa é lida dele ao abrir a bolinha. */
+  agent: CliAgentId | null
+  profileId?: string | null
+  profileName?: string
+  /** Conta do app (fora dos CLIs), quando há login. */
+  appAccount?: string | null
   modelName: string
   modelId: string
   canCompact: boolean
@@ -984,6 +1066,33 @@ function UsageOrb({
     : usage?.contextTokens
       ? `Contexto: ${Math.round(ratio * 100)}%`
       : 'Uso do modelo'
+  const [account, setAccount] = useState<{ text: string; loading: boolean } | null>(null)
+  useEffect(() => {
+    if (!open) return
+    if (!agent) {
+      setAccount(appAccount ? { text: appAccount, loading: false } : null)
+      return
+    }
+    let cancelled = false
+    setAccount((prev) => ({ text: prev?.text ?? '', loading: true }))
+    void window.api
+      .cliAuth(agent, profileId)
+      .then((status) => {
+        if (cancelled) return
+        const text = !status.installed
+          ? 'CLI não encontrado'
+          : status.loggedIn === false
+            ? 'Sem login'
+            : status.account || (status.loggedIn ? 'Conectado (conta não informada)' : 'Conta não informada')
+        setAccount({ text, loading: false })
+      })
+      .catch(() => {
+        if (!cancelled) setAccount({ text: 'Não deu para ler a conta', loading: false })
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [open, agent, profileId, appAccount])
   return (
     <>
       <button type="button" className="composer-orb" title={orbTitle} onClick={onToggle}>
@@ -1006,6 +1115,15 @@ function UsageOrb({
             {modelName}
             {modelId ? ` · ${modelId}` : ''}
           </p>
+          {account && (
+            <div className="usage-account" title={account.text}>
+              <UserRound size={12} />
+              <span className="usage-account-email">
+                {account.loading && !account.text ? 'Verificando conta…' : account.text}
+              </span>
+              {agent && profileName ? <span className="usage-account-profile">{profileName}</span> : null}
+            </div>
+          )}
           {planLimits.length > 0 && (
             <div className="usage-plan">
               {planLimits.map((limit) => (
@@ -1099,13 +1217,15 @@ const WORKTREES_SUFFIX = '-worktrees'
 
 /**
  * Nome curto da pasta: o último segmento do caminho.
- * Numa worktree criada pelo app (…/projeto-worktrees/abc123) mostra "projeto · abc123",
- * para o projeto continuar reconhecível.
+ * Numa worktree criada pelo app (~/.osvacode/worktrees/projeto-hash/abc123, ou as antigas
+ * …/projeto-worktrees/abc123) mostra "projeto · abc123", para o projeto continuar reconhecível.
  */
 export function folderLabel(path: string): string {
   const parts = pathParts(path)
   const last = parts.at(-1)
   if (!last) return path
+  const osva = osvaWorktree(path)
+  if (osva) return `${pathParts(osva.project).at(-1) ?? osva.project} · ${osva.name}`
   const parent = parts.at(-2)
   if (parent && parent.endsWith(WORKTREES_SUFFIX) && parent.length > WORKTREES_SUFFIX.length) {
     return `${parent.slice(0, -WORKTREES_SUFFIX.length)} · ${last}`
@@ -1120,7 +1240,7 @@ export function folderKey(path: string): string {
 
 /**
  * Formatos de worktree reconhecidos, com a pasta do projeto principal em [1] e o nome da worktree em [2]:
- * - do OsvaCode: …/projeto-worktrees/abc123 → …/projeto
+ * - do OsvaCode, as antigas (as novas ficam em ~/.osvacode, veja osvaWorktree): …/projeto-worktrees/abc123 → …/projeto
  * - do Claude Code e afins: …/projeto/.claude/worktrees/nome ou …/projeto/.worktrees/nome → …/projeto
  */
 const WORKTREE_PATTERNS: readonly RegExp[] = [
@@ -1128,6 +1248,27 @@ const WORKTREE_PATTERNS: readonly RegExp[] = [
   /^(.+?)[/\\]\.claude[/\\]worktrees[/\\]([^/\\]+)$/,
   /^(.+?)[/\\]\.worktrees[/\\]([^/\\]+)$/
 ]
+
+/** Worktrees criadas pelo app (~/.osvacode/worktrees/<projeto>-<hash>/<nome>) e o projeto de cada uma. */
+const knownWorktrees = new Map<string, string>()
+
+/** Anota de qual projeto é uma worktree do app (ao criar e ao abrir o app). */
+export function registerWorktree(path: string, project: string): void {
+  knownWorktrees.set(folderKey(path), folderKey(project))
+}
+
+const OSVA_WORKTREE = /^(.+?[/\\]\.osvacode[/\\]worktrees[/\\]([^/\\]+?)(?:-[0-9a-f]{6})?)[/\\]([^/\\]+)$/
+
+/**
+ * Worktree do app: o projeto vem do registro; sem ele (registro ainda não lido), as worktrees do
+ * mesmo projeto ficam juntas pela pasta do grupo, com o nome do projeto tirado dela.
+ */
+function osvaWorktree(path: string): WorktreeInfo | null {
+  const key = folderKey(path)
+  const match = OSVA_WORKTREE.exec(key)
+  if (!match) return null
+  return { project: knownWorktrees.get(key) ?? match[1].replace(/-[0-9a-f]{6}$/, ''), name: match[3] }
+}
 
 export interface WorktreeInfo {
   /** Pasta do projeto principal. */
@@ -1138,6 +1279,8 @@ export interface WorktreeInfo {
 
 /** Se a pasta é uma worktree conhecida, diz de qual projeto ela é. */
 export function worktreeInfo(path: string): WorktreeInfo | null {
+  const osva = osvaWorktree(path)
+  if (osva) return osva
   const key = folderKey(path)
   for (const pattern of WORKTREE_PATTERNS) {
     const match = pattern.exec(key)
@@ -1395,6 +1538,18 @@ export default function App(): JSX.Element {
   // undefined = ainda carregando a sessão; null = deslogado
   const [session, setSession] = useState<AuthSession | null | undefined>(undefined)
   const [conversations, setConversations] = useState<Conversation[]>([])
+  // worktrees do app em ~/.osvacode: o projeto de cada uma, para agrupar e nomear na lista
+  const [, setWorktreesRead] = useState(0)
+  useEffect(() => {
+    if (typeof window.api.listWorktrees !== 'function') return
+    void window.api
+      .listWorktrees()
+      .then((list) => {
+        for (const item of list) registerWorktree(item.path, item.project)
+        setWorktreesRead((value) => value + 1)
+      })
+      .catch(() => {})
+  }, [])
   const [activeId, setActiveId] = useState<string | null>(null)
   const [input, setInput] = useState('')
   /** Gerações em andamento: conversa (ou `design:<id>`) → requestId. Cada conversa roda sem esperar as outras. */
@@ -1482,8 +1637,11 @@ export default function App(): JSX.Element {
     return () => window.removeEventListener('mousedown', close)
   }, [usageOpen, addOpen])
   const [attachments, setAttachments] = useState<DraftAttachment[]>([])
+  const [mediaQueue, setMediaQueue] = useState<MediaInfo[]>([])
   const [isRecording, setIsRecording] = useState(false)
   const composerRef = useRef<HTMLTextAreaElement>(null)
+  /** Trecho de uma resposta que a próxima mensagem cita ("Responder"). */
+  const [replyTo, setReplyTo] = useState<{ conversationId: string; messageId: string; excerpt: string } | null>(null)
   const recognitionRef = useRef<any>(null)
 
   const [remoteChats, setRemoteChats] = useState<RemoteChatStub[]>([])
@@ -1843,6 +2001,15 @@ export default function App(): JSX.Element {
     return window.api.onTunnel((url) => {
       setTunnelUrl(url)
       setTunnelBusy(false)
+    })
+  }, [])
+
+  useEffect(() => {
+    // Um app local (localhost) abriu no navegador interno: mostra a aba dele no painel.
+    if (typeof window.api.onBrowserReveal !== 'function') return
+    return window.api.onBrowserReveal(() => {
+      setWorkbenchOpen(true)
+      setWorkbenchTab('browser')
     })
   }, [])
 
@@ -2454,12 +2621,29 @@ export default function App(): JSX.Element {
   }, [patchConversation, pushToOwui, endRun, clearAutoResume])
 
 
-  const addAttachment = useCallback(async (kind: 'image' | 'file' | 'folder') => {
+  const addAttachment = useCallback(async (kind: 'image' | 'file' | 'folder' | 'media') => {
     setAddOpen(false)
     const picked = await window.api.pickAttachment(kind)
     if (!picked?.length) return
     const next: DraftAttachment[] = []
+    const media: MediaInfo[] = []
     for (const item of picked) {
+      if (item.kind === 'media') {
+        // áudio e vídeo passam pelo editor (recortar, transcrever, prints) antes de anexar
+        media.push(item.media)
+      } else if (item.kind === 'image') {
+        next.push({ ...item, id: crypto.randomUUID(), dataUrl: await shrinkImage(item.dataUrl) })
+      } else {
+        next.push({ ...item, id: crypto.randomUUID() })
+      }
+    }
+    setAttachments((prev) => [...prev, ...next])
+    if (media.length > 0) setMediaQueue((queue) => [...queue, ...media])
+  }, [])
+
+  const attachFromMedia = useCallback(async (items: MediaOutput[]) => {
+    const next: DraftAttachment[] = []
+    for (const item of items) {
       if (item.kind === 'image') {
         next.push({ ...item, id: crypto.randomUUID(), dataUrl: await shrinkImage(item.dataUrl) })
       } else {
@@ -2467,6 +2651,21 @@ export default function App(): JSX.Element {
       }
     }
     setAttachments((prev) => [...prev, ...next])
+  }, [])
+
+  const closeMediaEditor = useCallback(() => {
+    setMediaQueue((queue) => {
+      if (queue[0]) void window.api.mediaClose(queue[0].id)
+      return queue.slice(1)
+    })
+    window.setTimeout(() => composerRef.current?.focus(), 0)
+  }, [])
+
+  const replaceMediaEditor = useCallback((media: MediaInfo) => {
+    setMediaQueue((queue) => {
+      if (queue[0]) void window.api.mediaClose(queue[0].id)
+      return [media, ...queue.slice(1)]
+    })
   }, [])
 
   const sendToTerminal = useCallback(
@@ -2624,7 +2823,8 @@ export default function App(): JSX.Element {
     // Toda conversa nova pede uma pasta; só as antigas de chat vivem sem ela.
     if (!active || !activeReady) return
 
-    let fullText = baseText
+    const reply = replyTo && replyTo.conversationId === active.id ? replyTo : null
+    let fullText = reply && baseText ? quoteReply(reply.excerpt, baseText) : baseText
     const images: { dataUrl: string }[] = []
     for (const item of attachments) {
       if (item.kind === 'image') {
@@ -2643,7 +2843,8 @@ export default function App(): JSX.Element {
     if (!sendToConversation(active.id, { text: fullText, images, titleSource, mode })) return
     setInput('')
     setAttachments([])
-  }, [input, busy, active, activeReady, attachments, mode, composerDestination, sendToTerminal, linkedArtifact, sendToConversation])
+    if (reply && baseText) setReplyTo(null)
+  }, [input, busy, active, activeReady, attachments, mode, composerDestination, sendToTerminal, linkedArtifact, sendToConversation, replyTo])
 
   /** Aprova o plano: a conversa passa ao modo de execução escolhido e o agente começa a executar. */
   const approvePlanIn = useCallback(
@@ -2703,12 +2904,48 @@ export default function App(): JSX.Element {
   const stop = useCallback(() => stopConversation(activeIdRef.current), [stopConversation])
 
   // Acesso remoto: espelha as conversas no celular conectado e atende os pedidos dele.
+  /**
+   * Conversa nova pedida pelo celular: nasce numa aba (sem trocar a da tela), com o mesmo agente da
+   * conversa mais recente daquela pasta, e a primeira mensagem já sai junto.
+   */
+  const startRemoteConversation = useCallback(
+    (folder: string, text: string): string | null => {
+      const base = [...conversationsRef.current]
+        .filter((c) => c.folder === folder && !c.cliTarget)
+        .sort((a, b) => b.updatedAt - a.updatedAt)[0]
+      const id = crypto.randomUUID()
+      const created: Conversation = {
+        id,
+        title: NEW_CONVERSATION_TITLE,
+        autoTitle: true,
+        messages: [],
+        updatedAt: Date.now(),
+        kind: 'dev',
+        folder,
+        ...(base?.cliAgent ? { cliAgent: base.cliAgent } : {}),
+        ...(base?.cliModel ? { cliModel: base.cliModel } : {}),
+        ...(base?.cliEffort ? { cliEffort: base.cliEffort } : {}),
+        ...(base && base.cliProfileId !== undefined ? { cliProfileId: base.cliProfileId } : {}),
+        ...(base?.modelChoice ? { modelChoice: base.modelChoice } : {}),
+        ...(base?.permissionMode ? { permissionMode: base.permissionMode } : {})
+      }
+      const nextConversations = [created, ...conversationsRef.current]
+      conversationsRef.current = nextConversations
+      setConversations(nextConversations)
+      setOpenTabIds((prev) => (prev.includes(id) ? prev : [...prev, id]))
+      const sent = sendToConversation(id, { text, titleSource: text, mode: modeForRef.current(id) })
+      return sent ? id : null
+    },
+    [sendToConversation]
+  )
+
   useRemoteMirror({
     conversations,
     running,
     activeId,
     settings,
     sendToConversation,
+    startConversation: startRemoteConversation,
     stopConversation,
     modeFor: (conversationId) => modeForRef.current(conversationId)
   })
@@ -2719,17 +2956,36 @@ export default function App(): JSX.Element {
     }
   }, [])
 
-  /** Reenvia a conversa a partir da última mensagem do usuário, descartando erros. */
+  /**
+   * Reenvia a conversa a partir de uma mensagem do usuário (por padrão, a última),
+   * descartando o que veio depois. Com `content`, a mensagem é trocada pelo texto editado.
+   */
   const retryConversation = useCallback(
-    (conversationId: string) => {
+    (conversationId: string, from?: { messageId: string; content?: string }) => {
       const conversation = conversationsRef.current.find((c) => c.id === conversationId)
       if (!conversation || runningRef.current[conversationId]) return
       if (conversationKind(conversation) === 'dev' && !conversation.folder) return
       const lastUserIdx = conversation.messages.map((m) => m.kind).lastIndexOf('user')
-      if (lastUserIdx < 0) return
+      const userIdx = from
+        ? conversation.messages.findIndex((m) => m.id === from.messageId && m.kind === 'user')
+        : lastUserIdx
+      if (userIdx < 0) return
       clearAutoResume(conversationId)
+      if (conversationId === activeIdRef.current) stickToBottomRef.current = true
 
-      const updated: Conversation = { ...conversation, messages: conversation.messages.slice(0, lastUserIdx + 1) }
+      const target = conversation.messages[userIdx]
+      const edited = from?.content !== undefined && target.kind === 'user' && from.content !== target.content
+      const kept = conversation.messages.slice(0, userIdx + 1)
+      if (edited && target.kind === 'user') kept[userIdx] = { ...target, content: from.content ?? target.content }
+      // Voltar a um ponto anterior ou mudar o texto: a sessão do CLI já conhece outra
+      // história, então recomeça uma nova com o histórico que ficou.
+      const rewound = edited || userIdx !== lastUserIdx
+      const updated: Conversation = {
+        ...conversation,
+        messages: kept,
+        updatedAt: Date.now(),
+        ...(rewound ? { cliSessions: undefined } : {})
+      }
       const nextConversations = conversationsRef.current.map((c) => (c.id === conversationId ? updated : c))
       conversationsRef.current = nextConversations
       setConversations(nextConversations)
@@ -2770,6 +3026,50 @@ export default function App(): JSX.Element {
   const retry = useCallback(() => {
     if (activeIdRef.current) retryConversation(activeIdRef.current)
   }, [retryConversation])
+
+  const rerunFrom = useCallback(
+    (messageId: string) => {
+      if (activeIdRef.current) retryConversation(activeIdRef.current, { messageId })
+    },
+    [retryConversation]
+  )
+
+  const editAndResend = useCallback(
+    (messageId: string, content: string) => {
+      if (activeIdRef.current) retryConversation(activeIdRef.current, { messageId, content })
+    },
+    [retryConversation]
+  )
+
+  /** Copia a conversa até a resposta desta mensagem numa conversa nova, aberta numa aba. */
+  const forkFrom = useCallback((messageId: string) => {
+    const conversation = conversationsRef.current.find((c) => c.id === activeIdRef.current)
+    if (!conversation) return
+    const userIdx = conversation.messages.findIndex((m) => m.id === messageId)
+    if (userIdx < 0) return
+    const nextUserIdx = conversation.messages.findIndex((m, i) => i > userIdx && m.kind === 'user')
+    const end = nextUserIdx < 0 ? conversation.messages.length : nextUserIdx
+    const id = crypto.randomUUID()
+    const forked: Conversation = {
+      ...conversation,
+      id,
+      title: `${conversation.title} (fork)`,
+      autoTitle: false,
+      messages: settleIncompleteMessages(
+        conversation.messages.slice(0, end).map((m) => ({ ...m, id: crypto.randomUUID() })),
+        'Execução interrompida antes do fork.'
+      ),
+      updatedAt: Date.now(),
+      // a sessão do CLI pertence à conversa original; o fork começa uma nova com este histórico
+      cliSessions: undefined,
+      owuiId: undefined
+    }
+    const nextConversations = [forked, ...conversationsRef.current]
+    conversationsRef.current = nextConversations
+    setConversations(nextConversations)
+    setActiveId(id)
+    setOpenTabIds((prev) => (prev.includes(id) ? prev : [...prev, id]))
+  }, [])
 
   /** Resume o contexto da conversa: o Claude usa o /compact dele; os outros escrevem um resumo. */
   const compactConversation = useCallback(
@@ -2939,6 +3239,7 @@ export default function App(): JSX.Element {
         }
         try {
           const created = await window.api.createWorktree(base, id.slice(0, 8))
+          if (created.project) registerWorktree(created.path, created.project)
           path = created.path
         } catch (err) {
           window.alert(err instanceof Error ? err.message : 'Não consegui criar a worktree.')
@@ -3024,6 +3325,16 @@ export default function App(): JSX.Element {
     },
     [activeId]
   )
+
+  // Título escolhido pelo usuário: autoTitle false para a primeira mensagem não sobrescrever.
+  // updatedAt fica como está, senão renomear jogaria a conversa para o topo da lista.
+  const renameConversation = useCallback((id: string, title: string) => {
+    const next = title.trim().replace(/\s+/g, ' ').slice(0, 120)
+    if (!next) return
+    setConversations((prev) =>
+      prev.map((c) => (c.id === id && c.title !== next ? { ...c, title: next, autoTitle: false } : c))
+    )
+  }, [])
 
   const deleteConversation = useCallback(
     (id: string) => {
@@ -3589,6 +3900,39 @@ export default function App(): JSX.Element {
   const activeCompacting = activeId !== null && compactingIds.includes(activeId)
   const activeResuming = activeId !== null && resumingIds.includes(activeId)
   const lastMsg = messages[messages.length - 1]
+
+  // Resposta terminada na conversa da tela: o primeiro link da web citado abre no navegador interno.
+  const lastRunRef = useRef<{ id: string | null; busy: boolean }>({ id: null, busy: false })
+  useEffect(() => {
+    const previous = lastRunRef.current
+    lastRunRef.current = { id: activeId, busy }
+    if (!activeId || previous.id !== activeId || !previous.busy || busy) return
+    let start = messages.length
+    while (start > 0 && messages[start - 1].kind !== 'user') start -= 1
+    for (const message of messages.slice(start)) {
+      if (message.kind !== 'assistant') continue
+      const url = firstWebLink(message.content)
+      if (url) {
+        void window.api.openLink(url)
+        break
+      }
+    }
+  }, [busy, activeId, messages])
+  const quickReplies = useMemo(
+    () => (lastMsg && lastMsg.kind === 'assistant' && !lastMsg.streaming ? replySuggestions(lastMsg.content) : []),
+    [lastMsg]
+  )
+  const activeReply = replyTo && replyTo.conversationId === activeId ? replyTo : null
+  const replyToMessage = useCallback(
+    (messageId: string, excerpt: string) => {
+      const conversationId = activeIdRef.current
+      if (!conversationId) return
+      setReplyTo({ conversationId, messageId, excerpt: clipExcerpt(excerpt) })
+      window.getSelection()?.removeAllRanges()
+      requestAnimationFrame(() => composerRef.current?.focus())
+    },
+    []
+  )
   const lastMsgSig = lastMsg
     ? lastMsg.kind === 'assistant'
       ? `${lastMsg.id}:${lastMsg.content.length}:${lastMsg.streaming}:${lastMsg.simplified?.length ?? 0}`
@@ -3672,6 +4016,7 @@ export default function App(): JSX.Element {
             void startNewConversation()
           }}
           onDelete={deleteConversation}
+          onRename={renameConversation}
           onOpenSettings={() => setSettingsOpen(true)}
           section={section}
           onSectionChange={setSection}
@@ -4187,7 +4532,7 @@ export default function App(): JSX.Element {
             )
             const items = groupChatItems(messages)
             return (
-              <div className="chat-thread">
+              <div className="chat-thread" onContextMenu={(event) => chatPathContextMenu(event, active?.folder)}>
                 {items.map((item, index) => {
                   const prev = index > 0 ? items[index - 1] : null
                   const startsAssistantTurn =
@@ -4236,6 +4581,11 @@ export default function App(): JSX.Element {
                             collapseCode={activeKind === 'dev'}
                             onSimplify={simplify}
                             onOpenArtifact={openArtifact}
+                            busy={busy}
+                            onFork={forkFrom}
+                            onRerun={rerunFrom}
+                            onEdit={editAndResend}
+                            onReply={replyToMessage}
                           />
                           {item.kind === 'assistant' &&
                             item.plan &&
@@ -4384,6 +4734,49 @@ export default function App(): JSX.Element {
             )
           })()}
 
+          {composerDestination === 'model' && activeReply && (
+            <div className="composer-reply">
+              <button
+                type="button"
+                className="composer-reply-quote"
+                title="Ir até a resposta citada"
+                onClick={() => {
+                  const target = document.querySelector(`[data-message-id="${CSS.escape(activeReply.messageId)}"]`)
+                  target?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+                  target?.classList.add('reply-flash')
+                  window.setTimeout(() => target?.classList.remove('reply-flash'), 1200)
+                }}
+              >
+                <Reply size={13} />
+                <span className="composer-reply-label">Respondendo a</span>
+                <span className="composer-reply-text">{activeReply.excerpt}</span>
+              </button>
+              <button type="button" className="composer-reply-close" title="Cancelar resposta" onClick={() => setReplyTo(null)}>
+                <X size={12} />
+              </button>
+            </div>
+          )}
+          {composerDestination === 'model' && !busy && !input && quickReplies.length > 0 && (
+            <div className="quick-replies" role="list" aria-label="Sugestões de resposta">
+              {quickReplies.map((suggestion, index) => (
+                <button
+                  key={suggestion}
+                  type="button"
+                  role="listitem"
+                  className="quick-reply"
+                  title="Preenche o campo com esta resposta"
+                  onClick={() => {
+                    setInput(suggestion)
+                    requestAnimationFrame(() => composerRef.current?.focus())
+                  }}
+                >
+                  {index === 0 && <kbd>Tab</kbd>}
+                  {suggestion}
+                </button>
+              ))}
+            </div>
+          )}
+
           <div className={`composer ${terminalModeActive ? 'terminal-target-active' : ''}`}>
             {slashOpen && (
               <SlashMenu
@@ -4414,6 +4807,9 @@ export default function App(): JSX.Element {
                   <button type="button" onClick={() => void addAttachment('folder')}>
                     <Folder size={15} /> Pasta
                   </button>
+                  <button type="button" onClick={() => void addAttachment('media')}>
+                    <Clapperboard size={15} /> Áudio ou vídeo
+                  </button>
                 </div>
               )}
             </div>
@@ -4428,7 +4824,9 @@ export default function App(): JSX.Element {
                   ? 'Crie uma conversa no menu para começar'
                   : terminalModeActive
                     ? 'Digite um comando para passar ao terminal integrado…'
-                    : messages.length > 0
+                    : !busy && quickReplies.length > 0
+                      ? `${quickReplies[0]}  ·  Tab para usar`
+                      : messages.length > 0
                       ? 'Envie uma continuação  ·  / para ações e skills'
                       : 'Envie uma mensagem  ·  / para ações e skills'
               }
@@ -4459,6 +4857,25 @@ export default function App(): JSX.Element {
                     setSlashDismissed(true)
                     return
                   }
+                }
+                if (
+                  e.key === 'Tab' &&
+                  !e.shiftKey &&
+                  !terminalModeActive &&
+                  !busy &&
+                  quickReplies.length > 0 &&
+                  (input === '' || quickReplies.includes(input))
+                ) {
+                  // Tab preenche com a sugestão; Tab de novo passa para a próxima
+                  e.preventDefault()
+                  const at = quickReplies.indexOf(input)
+                  setInput(quickReplies[(at + 1) % quickReplies.length])
+                  return
+                }
+                if (e.key === 'Escape' && activeReply && input === '') {
+                  e.preventDefault()
+                  setReplyTo(null)
+                  return
                 }
                 if (e.key === 'Tab' && e.shiftKey && activeKind === 'dev' && !terminalModeActive) {
                   // Shift+Tab alterna o modo de permissão, como nos CLIs
@@ -4603,6 +5020,7 @@ export default function App(): JSX.Element {
                   <ChevronDown size={13} />
                 </button>
               )}
+              {activeKind === 'dev' && <GitBranchBadge folder={active?.folder} busy={busy} />}
               {activeKind === 'dev' && !terminalModeActive && <PermissionModeSelect mode={mode} onChange={setMode} />}
             </div>
             <div className="composer-usage" ref={usageRef}>
@@ -4626,6 +5044,26 @@ export default function App(): JSX.Element {
                       : (activeProvider?.model ?? '')
                 }
                 onToggle={() => setUsageOpen((open) => !open)}
+                agent={activeAgent}
+                profileId={
+                  activeAgent
+                    ? active?.cliProfileId !== undefined
+                      ? active.cliProfileId
+                      : activeCliProfile(activeAgent, settings?.terminal)?.id ?? null
+                    : undefined
+                }
+                profileName={
+                  activeAgent
+                    ? (() => {
+                        const id =
+                          active?.cliProfileId !== undefined
+                            ? active.cliProfileId
+                            : activeCliProfile(activeAgent, settings?.terminal)?.id ?? null
+                        return id ? cliProfilesFor(activeAgent, settings?.terminal).find((p) => p.id === id)?.name ?? 'Padrão' : 'Padrão'
+                      })()
+                    : undefined
+                }
+                appAccount={session && session.user.id !== 'local' ? session.user.email || session.user.name : null}
               />
             </div>
           </div>
@@ -4845,6 +5283,15 @@ export default function App(): JSX.Element {
         />
       </footer>
 
+      {mediaQueue[0] && (
+        <MediaEditor
+          key={mediaQueue[0].id}
+          media={mediaQueue[0]}
+          onClose={closeMediaEditor}
+          onAttach={(items) => void attachFromMedia(items)}
+          onReplace={replaceMediaEditor}
+        />
+      )}
       {settingsOpen && settings && (
         <SettingsModal
           user={session.user}
@@ -4883,6 +5330,13 @@ export default function App(): JSX.Element {
       )}
 
       <UpdateBanner />
+      <PluginInstallDialog
+        config={settings ? (settings.plugins ?? { serverUrl: '', installed: [] }) : null}
+        onSave={(plugins) => {
+          if (settings) persistSettings({ ...settings, plugins })
+        }}
+        onOpenPlugins={() => setSection('plugins')}
+      />
     </div>
   )
 }

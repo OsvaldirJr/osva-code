@@ -30,7 +30,7 @@ sudo apt-get install -y nodejs
 ```bash
 sudo useradd --system --home /opt/osvacode-relay --shell /usr/sbin/nologin osvarelay
 sudo mkdir -p /opt/osvacode-relay
-# copie server.js e package.json desta pasta para /opt/osvacode-relay (scp, git, etc.)
+# copie server.js, package.json e favicon.ico desta pasta para /opt/osvacode-relay (scp, git, etc.)
 cd /opt/osvacode-relay
 sudo npm install --omit=dev
 sudo chown -R osvarelay:osvarelay /opt/osvacode-relay
@@ -106,7 +106,7 @@ location / {
 ```dockerfile
 FROM node:22-alpine
 WORKDIR /app
-COPY package.json server.js ./
+COPY package.json server.js favicon.ico ./
 RUN npm install --omit=dev
 ENV HOST=0.0.0.0 DATA_DIR=/data
 VOLUME /data

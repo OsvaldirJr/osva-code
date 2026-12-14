@@ -25,9 +25,29 @@
 - Host (este PC acessado pelo celular ou por outro desktop): `src/main/remoteHost.ts`; dispositivos em `<userData>/remote.json`; a janela publica o espelho das conversas por `remoteMirror.ts`.
 - Desktop como cliente (seção "Computadores" do menu): `src/main/remoteClient.ts` (adaptação de `mobile/src/connection/RemoteConnection.ts` com o `ws` do Node), computadores pareados em `<userData>/remote-hosts.json` com a chave cifrada pelo safeStorage; tela em `components/RemoteComputersPanel.tsx`; IPC `remote-client:*`. A chave nunca vai à janela.
 - Pareamento entre desktops: no outro PC, Acesso remoto → parear → "Copiar link"; colar em Computadores.
-- Acesso por código (relay): servidor em `relay/` (Node + ws, README com deploy na VPS). O host mantém `/host` aberto (`src/main/remoteRelay.ts`) com ID fixo de 9 dígitos + segredo; o cliente abre `/connect?id=`, o host abre `/accept`. Código = ID + token de 16 chars (Crockford base32); pareamento pelo frame 'pair' com `offerId='token'` e chave `tokenKey(token)`. Relay só repassa quadros cifrados. ID/segredo/token em `remote.json` (`StoredRelay`). Endereço do relay no cliente: desktop em `remote-hosts.json`, celular no SecureStore (`osvacode.relay.v1`). `REMOTE_DEFAULT_RELAY_URL` em `shared/remote.ts` embute um padrão.
+- Acesso por código (relay): servidor em `relay/` (Node + ws, README com deploy na VPS). O host mantém `/host` aberto (`src/main/remoteRelay.ts`) com ID fixo de 9 dígitos + segredo; o cliente abre `/connect?id=`, o host abre `/accept`. Código = ID + token de 16 chars (Crockford base32); pareamento pelo frame 'pair' com `offerId='token'` e chave `tokenKey(token)`. Relay só repassa quadros cifrados. ID/segredo/token em `remote.json` (`StoredRelay`). Endereço do relay no cliente: desktop em `remote-hosts.json`, celular no SecureStore (`osvacode.relay.v1`). `REMOTE_DEFAULT_RELAY_URL` em `shared/remote.ts` = `wss://relay.osvacode.tech` (VPS Hostinger 2.25.124.90, Caddy na frente); campo vazio usa esse padrão no host, no cliente desktop e no celular.
 - Com qualquer túnel aberto (ou relay ligado) (Acesso remoto ou webhooks), `src/main/keepAwake.ts` segura o `powerSaveBlocker('prevent-display-sleep')`: monitor ligado e tela sem bloquear por inatividade. Ligado pelo `onState` do RemoteHost e pelo `refreshTray()` (todo caminho do túnel das automações passa por ele).
-- `mobile/` não tem node_modules instalado aqui: mudanças nele não dão para checar. Teste de ponta a ponta possível empacotando host+cliente com o esbuild do projeto e rodando no `electron.exe` com userData temporário.
+- Segundo plano: o X só esconde a janela (bandeja; "Sair" encerra) e avisa uma vez por execução. A janela escondida é quem roda os pedidos do celular, por isso `backgroundThrottling: false`. "Iniciar com o sistema" (cartão em `RemoteAccessPanel.tsx`, IPC `app:background-state`/`app:set-open-at-login`) usa `app.setLoginItemSettings` com o argumento `--hidden` (a janela é criada com `show:false`); só no app empacotado. O próprio Windows guarda o estado, não o settings.json.
+- Conversa nova pelo celular ("+ Nova conversa", `mobile/src/screens/NewConversationScreen.tsx`): rascunho local, um único frame `start {ref, text, folder}`; host (`startConversation` em `remoteHost.ts`) aceita só pastas já usadas em conversas, deduplica por ref (reenvio ao reconectar) e dá 60 s; janela cria a aba com o agente da conversa mais recente da pasta (`startRemoteConversation` em `App.tsx`) e responde por IPC `remote:start-result` → `started`/`error` com ref. Fila no `RemoteStore.starts` (só em memória; sai ao ficar online).
+- `mobile/` sem node_modules na worktree: junction `mobile/node_modules` → `projetos/osva-code/mobile/node_modules` e `npx tsc --noEmit` dentro de `mobile/` (o erro de `xtermAssets.generated` é esperado: arquivo gerado por `scripts/embed-xterm.js`). Teste de ponta a ponta possível empacotando host+cliente com o esbuild do projeto e rodando no `electron.exe` com userData temporário.
+
+## Plugins
+- O app lê o catálogo em `GET <servidor>/plugins` (`src/main/plugins.ts`), formato `{ plugins: PluginItem[] }`; plugin = servidor MCP (`mcp.command` + `args`). Servidor configurado no painel Plugins.
+- Site de plugins em `plugins-site/` (Node puro, sem dependências, porta 8788, README com deploy igual ao relay): página pública com busca e envio, `/admin` com moderação (`ADMIN_TOKEN`), dados em `data/store.json`. Todo envio fica pendente; versão nova do mesmo id exige a chave de edição (só o hash é guardado). JS/CSS em arquivos separados por causa da CSP `script-src 'self'`; dados de usuário só via `textContent`.
+- Plugins próprios em `plugins-site/plugins/<id>/` (o do GitHub é MCP sem dependências, login pelo `gh auth token` ou `GITHUB_TOKEN`); o `.tgz` versionado sai de `/pacotes/` do site e nunca é trocado. Servidores MCP iniciam com o PATH de `resolveShellPath()` (`src/main/mcp.ts`), senão o app aberto pelo Finder não acha o `npx`.
+- Link `osvacode://plugin/install?manifest=<url>` (botão do site): `src/main/deepLinks.ts` valida (manifesto só https ou http local) e baixa; o main guarda em `pendingPluginInstall` e avisa `plugins:install-ready`; a janela busca com `takePluginInstallRequest` e mostra `PluginInstallDialog` (nunca instala sem clique). Registro do esquema em `electron-builder.yml` (`protocols`) e `setAsDefaultProtocolClient`.
+- Instância única e links só com `app.isPackaged`: o dev usa a mesma pasta de dados do app instalado e não pode ser fechado por ele. Para testar o link, use o app empacotado.
+- Para rodar `tsc` numa worktree sem dependências: junction `node_modules` → `node_modules` do `projetos/osva-code` (`../../osva-code/...` ou `../../../osva-code/...` se a worktree estiver aninhada) e depois `cmd /c rmdir node_modules` (nunca Remove-Item, que pode apagar o conteúdo).
+
+## Painel de documentos (Workbench.tsx, aba files)
+- Arquivos alterados coloridos: laranja `--warn` = modificado (M), verde `--ok` = novo (N); pastas com algo alterado dentro ganham a cor e um ponto. Fonte: `workspaceGitStatus` (IPC `workspace:git-status`, `git status --porcelain -z` com o prefixo da subpasta removido); sem git, usa os `FileChange` da conversa. Relê ao abrir a aba, ao salvar, quando o agente muda arquivos e no foco da janela.
+
+## Composer
+- Selo da branch git embaixo do chat (`components/GitBranchBadge.tsx`, IPC `workspace:git-branch` → `currentGitBranch`); relê ao trocar pasta, ao fim de cada resposta e no foco da janela.
+
+## Claude CLI (runClaude em src/main/cliAgents.ts)
+- Cada mensagem abre um `claude -p --resume` novo e o processo é morto no fim; tarefas em segundo plano do Claude morrem junto. Na mensagem seguinte o CLI põe antes um `<task-notification>` ("não é mensagem do usuário") e o modelo pode responder só "No response requested." (resposta "vazia").
+- Correção: o começo da resposta fica guardado; se for só essa frase (ou vazia) e sem ferramentas, a mensagem é reenviada uma vez no mesmo processo (stream-json aceita vários turnos; testado). Histórico das sessões fica no perfil do CLI em `projects/<pasta>/<sessão>.jsonl`, útil para diagnosticar.
 
 ## Plugins e MCP
 - Plugins em `settings.plugins.installed` (`src/main/plugins.ts`). `BUILTIN_PLUGINS` aparecem no catálogo mesmo sem servidor; `mcp.command = 'builtin:<nome>'` vira `process.execPath` + `out/main/<arquivo>.js` com `ELECTRON_RUN_AS_NODE=1` e `OSVACODE_DATA_DIR=userData`. Cada servidor embutido é uma entrada extra do `main` em `electron.vite.config.ts`.
@@ -39,5 +59,15 @@
 ## Desempenho do chat
 - O texto do campo do chat é estado do `App` (componente enorme): cada tecla redesenha o App. Por isso `MessageView`, `ToolCallCard`, `ToolActivityGroup` e `AgentCard` são `memo`; os callbacks passados a eles precisam continuar estáveis (`useCallback`).
 
+## Ações das mensagens do usuário
+- Embaixo do balão (`UserMessage` em `MessageView.tsx`): fork (`forkFrom`), reexecutar (`rerunFrom`), editar (`editAndResend`) e copiar. Reexecutar/editar usam `retryConversation(id, { messageId, content? })` em `App.tsx`.
+- `MessageView` também é usado pelo `SplitPane.tsx`; lá só aparece o copiar (as ações são props opcionais).
+- Ao voltar a um ponto anterior, editar ou fazer fork, `cliSessions` é limpo para o CLI recomeçar com o histórico que ficou.
+
 ## Comandos
 - `npm run typecheck` (tsc nos dois tsconfig), `npm run build` (electron-vite build).
+
+## Mostrar no Finder / Abrir pasta
+- Botão direito em arquivo/pasta abre menu nativo (`src/main/revealItem.ts`, IPC `workspace:item-menu`): Mostrar no Finder (Explorador no Windows), Abrir pasta (do arquivo) e Copiar caminho. Nunca abre o arquivo em si (um .app/script citado no chat rodaria). `workspace:reveal-item` faz o mesmo direto pelos botões.
+- Onde funciona: linhas do painel de documentos, lista e detalhe da aba Alterações, título do documento aberto (+ botão de lupa), tela de arquivo que não abre no app (ex.: .apk) e, no chat, código inline ou link que pareça caminho (`chatPathContextMenu` em `revealPath.ts`, por delegação no `.chat-thread`). Caminho aceita absoluto, `~/`, `file://`, relativo à pasta da conversa e sufixo `:linha`.
+- O painel de documentos não lista `build/`, `dist/`, `out/` (SKIP em `workspaceActions.ts`) nem passa de 5 níveis: um .apk em `android/app/build/...` só aparece pelo caminho citado no chat.

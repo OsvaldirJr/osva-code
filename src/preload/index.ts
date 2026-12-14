@@ -33,6 +33,11 @@ const api: OsvaCodeApi = {
   saveShareFile: (defaultName, content) => ipcRenderer.invoke('dialog:saveShareFile', defaultName, content),
   openShareFile: () => ipcRenderer.invoke('dialog:openShareFile'),
   pickAttachment: (kind) => ipcRenderer.invoke('dialog:pickAttachment', kind),
+  mediaTrim: (id, start, end) => ipcRenderer.invoke('media:trim', id, start, end),
+  mediaPcm: (id, start, end) => ipcRenderer.invoke('media:pcm', id, start, end),
+  mediaClose: (id) => ipcRenderer.invoke('media:close', id),
+  mediaOpen: (path) => ipcRenderer.invoke('media:open', path),
+  mediaPreview: (id) => ipcRenderer.invoke('media:preview', id),
   exportFlowFile: (fileName, content) => ipcRenderer.invoke('flow:exportFile', fileName, content),
   importFlowFile: () => ipcRenderer.invoke('flow:importFile'),
   saveArtifact: (folder, defaultName, content) => ipcRenderer.invoke('artifact:save', folder, defaultName, content),
@@ -105,14 +110,32 @@ const api: OsvaCodeApi = {
     ipcRenderer.invoke('workspace:write-file', folder, relativePath, text),
   openInVscode: (folder, relativePath) =>
     ipcRenderer.invoke('workspace:open-vscode', folder, relativePath),
+  workspaceItemMenu: (folder, path) => ipcRenderer.invoke('workspace:item-menu', folder, path),
+  revealWorkspaceItem: (folder, path, mode) => ipcRenderer.invoke('workspace:reveal-item', folder, path, mode),
   createWorktree: (folder, slug) => ipcRenderer.invoke('workspace:create-worktree', folder, slug),
+  listWorktrees: () => ipcRenderer.invoke('workspace:list-worktrees'),
+  gitBranch: (folder) => ipcRenderer.invoke('workspace:git-branch', folder),
+  gitStatus: (folder) => ipcRenderer.invoke('workspace:git-status', folder),
   fetchPluginsCatalog: (serverUrl) => ipcRenderer.invoke('plugins:catalog', serverUrl),
+  takePluginInstallRequest: () => ipcRenderer.invoke('plugins:take-install-request'),
+  onPluginInstallReady: (callback) => {
+    const listener = (): void => callback()
+    ipcRenderer.on('plugins:install-ready', listener)
+    return () => ipcRenderer.removeListener('plugins:install-ready', listener)
+  },
   navigateBrowser: (url) => ipcRenderer.invoke('browser:navigate', url),
   openBrowserFile: (relativePath) => ipcRenderer.invoke('browser:open-file', relativePath),
   browserCommand: (command) => ipcRenderer.invoke('browser:command', command),
   setBrowserBounds: (bounds) => ipcRenderer.invoke('browser:bounds', bounds),
   getBrowserState: () => ipcRenderer.invoke('browser:state'),
   openBrowserExternal: () => ipcRenderer.invoke('browser:external'),
+  openLink: (url) => ipcRenderer.invoke('browser:open-link', url),
+  linkMenu: (url) => ipcRenderer.invoke('browser:link-menu', url),
+  onBrowserReveal: (callback) => {
+    const listener = (_event: Electron.IpcRendererEvent, url: string): void => callback(url)
+    ipcRenderer.on('browser:reveal', listener)
+    return () => ipcRenderer.removeListener('browser:reveal', listener)
+  },
   onBrowserState: (callback) => {
     const listener = (_event: Electron.IpcRendererEvent, state: BrowserState): void => callback(state)
     ipcRenderer.on('browser:state', listener)
@@ -168,6 +191,8 @@ const api: OsvaCodeApi = {
   remoteSetTunnel: (on) => ipcRenderer.invoke('remote:set-tunnel', on),
   remoteConfigureRelay: (input) => ipcRenderer.invoke('remote:configure-relay', input),
   remoteRegenerateToken: () => ipcRenderer.invoke('remote:regenerate-token'),
+  backgroundState: () => ipcRenderer.invoke('app:background-state'),
+  setOpenAtLogin: (on) => ipcRenderer.invoke('app:set-open-at-login', on),
   onRemoteState: (callback) => {
     const listener = (_event: Electron.IpcRendererEvent, state: RemoteHostState): void => callback(state)
     ipcRenderer.on('remote:state', listener)
@@ -179,6 +204,7 @@ const api: OsvaCodeApi = {
     return () => ipcRenderer.removeListener('remote:paired', listener)
   },
   remotePublish: (snapshot) => ipcRenderer.send('remote:publish', snapshot),
+  remoteStartResult: (ref, conversationId, error) => ipcRenderer.send('remote:start-result', ref, conversationId, error),
   remotePromptRejected: (conversationId, message) =>
     ipcRenderer.send('remote:prompt-rejected', conversationId, message),
   onRemoteCommand: (callback) => {

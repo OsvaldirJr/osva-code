@@ -6,8 +6,25 @@ import {
   browserOpenExternal,
   browserOpenFile,
   browserState,
+  revealLocalApp,
+  revealWebUrl,
+  popupLinkMenu,
   setBrowserBounds
 } from './browser'
+import { handleModelRequest, MODELS_SCHEME } from './models'
+import {
+  closeAllMedia,
+  closeMedia,
+  extractPcm,
+  handleMediaRequest,
+  isTrimmedMedia,
+  MEDIA_SCHEME,
+  openMedia,
+  previewMedia,
+  trimMedia
+} from './media'
+import { AUDIO_EXTENSIONS, mediaKindOf, VIDEO_EXTENSIONS } from '../shared/media'
+import { BROWSER_MCP_NAME, ensureBrowserMcp, stopBrowserMcp } from './browserMcp'
 import {
   attachGamePreview,
   clearGameLogs,
@@ -22,7 +39,7 @@ import {
 import { mobileDevicesPromptBlock, scanMobileDevices, startMobileDevice } from './devices'
 import type { MobilePlatform } from '../shared/devices'
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'fs'
-import { join } from 'path'
+import { basename, join } from 'path'
 import { randomUUID } from 'crypto'
 import { DEFAULT_OPENWEBUI_URL, loadSettings, saveSettings } from './config'
 import { listSubagents } from './subagents'
@@ -100,6 +117,9 @@ import {
 import { MINI_APP_EXTENSION, MINI_APP_SCHEME, type MiniAppCallMethod, type MiniAppPermission } from '../shared/miniApps'
 import {
   createWorkspaceWorktree,
+  listOsvaWorktrees,
+  currentGitBranch,
+  workspaceGitStatus,
   listWorkspaceFiles,
   openInVscode,
   readWorkspaceFile,
@@ -108,7 +128,9 @@ import {
   restoreWorkspaceFile,
   type HunkEdit
 } from './workspaceActions'
+import { popupItemMenu, revealItem } from './revealItem'
 import { fetchPluginsCatalog, pluginMcpServers } from './plugins'
+import { DEEP_LINK_SCHEME, findDeepLink, loadPluginInstallRequest, parseDeepLink } from './deepLinks'
 import { applyUpdateOnQuit, checkForUpdates, getUpdateStatus, initUpdater, installUpdateNow, RELEASES_URL } from './updater'
 import {
   closeAllTerminals,
@@ -127,13 +149,17 @@ import { AUTOMATION_HOOK_PORT } from '../shared/types'
 import { designInstructions } from '../shared/design'
 import { ARTIFACT_INSTRUCTIONS } from '../shared/artifactPrompt'
 import type {
+  PickedAttachment,
   CliAgentId,
   CliAuthAction,
+  TerminalEvent,
   TerminalTarget,
   AutomationHookEvent
 } from '../shared/types'
+import { LocalServerWatcher } from '../shared/localUrls'
 import type {
   AppSettings,
+  BackgroundState,
   AuthSession,
   ChatEventPayload,
   ChatMessage,
@@ -146,6 +172,7 @@ import type {
   OpenBotServerConfig,
   PermissionDecision,
   PermissionMode,
+  PluginInstallRequest,
   StreamEvent,
   SyncPushPayload
 } from '../shared/types'
@@ -177,6 +204,66 @@ let session: AuthSession | null = null
 let hookPort = AUTOMATION_HOOK_PORT
 let tray: Tray | null = null
 let quitting = false
+/** Já avisou nesta execução que fechar a janela deixa o app na bandeja. */
+let warnedBackground = false
+
+/** Argumento que o Windows passa ao abrir o app no login: começa escondido na bandeja. */
+const HIDDEN_ARG = '--hidden'
+
+function startedHidden(): boolean {
+  if (process.argv.includes(HIDDEN_ARG)) return true
+  return process.platform === 'darwin' && app.getLoginItemSettings().wasOpenedAtLogin
+}
+
+/** Iniciar com o sistema só vale no app instalado: no dev apontaria para o electron.exe solto. */
+function backgroundState(): BackgroundState {
+  if (!app.isPackaged || process.platform === 'linux') return { available: false, openAtLogin: false }
+  return { available: true, openAtLogin: app.getLoginItemSettings({ args: [HIDDEN_ARG] }).openAtLogin }
+}
+
+function setOpenAtLogin(on: boolean): BackgroundState {
+  if (backgroundState().available) {
+    app.setLoginItemSettings({ openAtLogin: on, args: [HIDDEN_ARG] })
+  }
+  return backgroundState()
+}
+
+// Links osvacode:// (botão "Instalar no OsvaCode" do site de plugins). Só no app instalado:
+// a versão de desenvolvimento usa a mesma pasta de dados e não pode brigar pela instância única
+// nem tomar o registro do link do app instalado.
+const handlesDeepLinks = app.isPackaged
+const primaryInstance = !handlesDeepLinks || app.requestSingleInstanceLock()
+if (!primaryInstance) app.quit()
+let appReady = false
+/** Link recebido antes do app ficar pronto (no macOS chega pelo open-url, antes do ready). */
+let startupDeepLink: string | null = null
+/** Pedido de instalação esperando a janela buscar (ela pode ainda estar carregando). */
+let pendingPluginInstall: PluginInstallRequest | null = null
+
+async function handleDeepLink(raw: string): Promise<void> {
+  const link = parseDeepLink(raw)
+  if (!link) return
+  showMainWindow()
+  pendingPluginInstall = await loadPluginInstallRequest(link)
+  sendToWindow('plugins:install-ready', null)
+}
+
+function receiveDeepLink(raw: string): void {
+  if (appReady) void handleDeepLink(raw)
+  else startupDeepLink = raw
+}
+
+if (handlesDeepLinks && primaryInstance) {
+  app.on('open-url', (event, url) => {
+    event.preventDefault()
+    receiveDeepLink(url)
+  })
+  app.on('second-instance', (_event, argv) => {
+    const link = findDeepLink(argv)
+    if (link) receiveDeepLink(link)
+    else if (appReady) showMainWindow()
+  })
+}
 let remoteHost: RemoteHost | null = null
 /** Este desktop acessando outro OsvaCode desktop (o papel do app do celular). */
 const remoteClient = new RemoteClient({
@@ -185,8 +272,15 @@ const remoteClient = new RemoteClient({
 })
 
 // Mini Apps rodam em osva-app://<id>/, uma origem própria fora do app.
+// transcrição local: o Whisper em WebAssembly usa várias threads (SharedArrayBuffer)
+app.commandLine.appendSwitch('enable-features', 'SharedArrayBuffer')
+
 protocol.registerSchemesAsPrivileged([
-  { scheme: MINI_APP_SCHEME, privileges: { standard: true, secure: true, supportFetchAPI: true } }
+  { scheme: MINI_APP_SCHEME, privileges: { standard: true, secure: true, supportFetchAPI: true } },
+  // áudio e vídeo do editor de mídia (só arquivos que o usuário escolheu), com Range para pular
+  { scheme: MEDIA_SCHEME, privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true, stream: true } },
+  // modelos do Whisper (transcrição local), guardados em ~/.osvacode/models
+  { scheme: MODELS_SCHEME, privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true, stream: true } }
 ])
 
 /** Normaliza a URL do servidor de login (aceita sem protocolo, remove barra final). */
@@ -304,6 +398,33 @@ function respondPermission(permissionId: string, decision: PermissionDecision, e
   pendingPermissions.get(permissionId)?.(decision, edited)
 }
 
+const localServerWatchers = new Map<string, LocalServerWatcher>()
+
+/** O que o Claude precisa saber para usar o navegador interno em vez do navegador do sistema. */
+const BROWSER_PROMPT =
+  'Navegador interno: o OsvaCode tem um navegador embutido, no painel ao lado do chat, que o usuário está vendo. ' +
+  `Ele é controlado pelas ferramentas do servidor MCP "${BROWSER_MCP_NAME}" ` +
+  '(osva_browser_navigate, osva_browser_get_text, osva_browser_elements, osva_browser_click, osva_browser_type, osva_browser_screenshot, osva_browser_eval…). ' +
+  'Para abrir, ver ou testar uma página — principalmente apps rodando no computador (localhost) — use essas ferramentas. ' +
+  'Não use `open`, `xdg-open`, `start` nem outro navegador ou automação (Chrome, Playwright) para isso, a menos que o usuário peça. ' +
+  'Quando um servidor de desenvolvimento anunciar o endereço (ex.: "Local: http://localhost:5173"), ele já abre sozinho nesse navegador.'
+
+/** Quando um servidor de dev anuncia o endereço no terminal, ele já abre no navegador interno. */
+function watchTerminalForLocalServer(event: TerminalEvent): void {
+  if (event.type === 'exit') {
+    localServerWatchers.delete(event.sessionId)
+    return
+  }
+  if (event.type !== 'data') return
+  let watcher = localServerWatchers.get(event.sessionId)
+  if (!watcher) {
+    watcher = new LocalServerWatcher()
+    localServerWatchers.set(event.sessionId, watcher)
+  }
+  const urls = watcher.push(event.data)
+  if (urls.length > 0) revealLocalApp(urls[0])
+}
+
 function sendToWindow(channel: string, payload: unknown): void {
   if (!mainWindow || mainWindow.isDestroyed() || mainWindow.webContents.isDestroyed()) return
   mainWindow.webContents.send(channel, payload)
@@ -332,7 +453,7 @@ function createRemoteHost(): RemoteHost {
   })
 }
 
-function createWindow(): void {
+function createWindow(show = true): void {
   const icon = resolveAppIcon()
   mainWindow = new BrowserWindow({
     width: 1100,
@@ -341,15 +462,20 @@ function createWindow(): void {
     minHeight: 560,
     title: 'OsvaCode',
     backgroundColor: '#090b12',
+    show,
     ...(icon ? { icon } : {}),
     webPreferences: {
       preload: join(__dirname, '../preload/index.js'),
-      sandbox: false
+      sandbox: false,
+      // A janela escondida na bandeja é quem roda as conversas pedidas pelo celular:
+      // sem isso o Chromium desacelera os timers dela e as respostas travam.
+      backgroundThrottling: false
     }
   })
 
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {
-    shell.openExternal(url)
+    // Apps rodando no computador (localhost) abrem no navegador interno; o resto, no do sistema.
+    if (!revealLocalApp(url)) void shell.openExternal(url)
     return { action: 'deny' }
   })
 
@@ -357,6 +483,15 @@ function createWindow(): void {
     if (quitting) return
     event.preventDefault()
     mainWindow?.hide()
+    if (!warnedBackground && Notification.isSupported()) {
+      warnedBackground = true
+      const note = new Notification({
+        title: 'OsvaCode continua aberto',
+        body: 'Ele segue rodando no ícone perto do relógio e recebendo pedidos do celular. Para fechar de vez, use "Sair" nesse ícone.'
+      })
+      note.on('click', () => showMainWindow())
+      note.show()
+    }
   })
 
   mainWindow.on('closed', () => {
@@ -479,9 +614,23 @@ function registerIpc(): void {
   ipcMain.handle('workspace:create-worktree', (_event, folder: string, slug: string) =>
     createWorkspaceWorktree(folder, slug)
   )
+  ipcMain.handle('workspace:list-worktrees', () => listOsvaWorktrees())
+  ipcMain.handle('workspace:item-menu', (event, folder: string | null, path: string) =>
+    popupItemMenu(BrowserWindow.fromWebContents(event.sender), folder, path)
+  )
+  ipcMain.handle('workspace:reveal-item', (_event, folder: string | null, path: string, mode: 'reveal' | 'folder') =>
+    revealItem(folder, path, mode)
+  )
+  ipcMain.handle('workspace:git-branch', (_event, folder: string) => currentGitBranch(folder))
+  ipcMain.handle('workspace:git-status', (_event, folder: string) => workspaceGitStatus(folder))
   ipcMain.handle('plugins:catalog', (_event, serverUrl?: string) =>
     fetchPluginsCatalog(serverUrl ?? settings.plugins?.serverUrl)
   )
+  ipcMain.handle('plugins:take-install-request', () => {
+    const request = pendingPluginInstall
+    pendingPluginInstall = null
+    return request
+  })
 
   ipcMain.handle('models:list', async (_event, providerId: string) => {
     const provider = settings.providers.find((p) => p.id === providerId)
@@ -634,7 +783,7 @@ function registerIpc(): void {
   ipcMain.handle('miniapps:install', (_event, token: string, replace: boolean) => installMiniApp(token, replace))
   ipcMain.handle('miniapps:cancel-import', (_event, token: string) => cancelMiniAppImport(token))
 
-  ipcMain.handle('dialog:pickAttachment', async (_event, kind: 'image' | 'file' | 'folder') => {
+  ipcMain.handle('dialog:pickAttachment', async (_event, kind: 'image' | 'file' | 'folder' | 'media') => {
     if (!mainWindow) return null
     if (kind === 'folder') {
       const result = await dialog.showOpenDialog(mainWindow, {
@@ -646,23 +795,50 @@ function registerIpc(): void {
       return folder ? [readFolderAttachment(folder)] : null
     }
     const result = await dialog.showOpenDialog(mainWindow, {
-      title: kind === 'image' ? 'Adicionar imagem' : 'Adicionar arquivo',
+      title: kind === 'image' ? 'Adicionar imagem' : kind === 'media' ? 'Adicionar áudio ou vídeo' : 'Adicionar arquivo',
       buttonLabel: 'Adicionar',
-      properties: ['openFile', 'multiSelections'],
+      properties: kind === 'media' ? ['openFile'] : ['openFile', 'multiSelections'],
       filters:
         kind === 'image'
           ? [{ name: 'Imagens', extensions: ['png', 'jpg', 'jpeg', 'gif', 'webp', 'bmp', 'svg'] }]
-          : [{ name: 'Arquivos', extensions: ['*'] }]
+          : kind === 'media'
+            ? [{ name: 'Áudio e vídeo', extensions: [...VIDEO_EXTENSIONS, ...AUDIO_EXTENSIONS] }]
+            : [{ name: 'Arquivos', extensions: ['*'] }]
     })
     if (result.canceled || result.filePaths.length === 0) return null
-    const picked = result.filePaths.flatMap((filePath) => {
+    const picked: PickedAttachment[] = []
+    for (const filePath of result.filePaths) {
       if (kind === 'image') {
         const image = readImageAttachment(filePath)
-        return image ? [image] : []
+        if (image) picked.push(image)
+        continue
       }
-      return [readFileAttachment(filePath)]
-    })
+      // áudio e vídeo abrem o editor (recortar, transcrever, prints) em vez de virar texto
+      if (kind === 'media' || mediaKindOf(filePath)) {
+        try {
+          const media = await openMedia(filePath)
+          picked.push({ kind: 'media', name: media.name, media })
+        } catch (err) {
+          picked.push({
+            kind: 'file',
+            name: basename(filePath),
+            text: `--- Arquivo anexado: ${basename(filePath)} ---\n(não deu para abrir como áudio ou vídeo: ${err instanceof Error ? err.message : String(err)})`
+          })
+        }
+        continue
+      }
+      picked.push(readFileAttachment(filePath))
+    }
     return picked.length > 0 ? picked : null
+  })
+  ipcMain.handle('media:trim', (_event, id: string, start: number, end: number) => trimMedia(id, start, end))
+  ipcMain.handle('media:pcm', (_event, id: string, start: number, end: number) => extractPcm(id, start, end))
+  ipcMain.handle('media:close', (_event, id: string) => closeMedia(id))
+  ipcMain.handle('media:preview', (_event, id: string) => previewMedia(id))
+  // só reabre recortes que o próprio editor criou (o caminho veio do mediaTrim)
+  ipcMain.handle('media:open', (_event, path: string) => {
+    if (!isTrimmedMedia(path)) throw new Error('Esse arquivo não foi criado pelo editor de mídia.')
+    return openMedia(path)
   })
 
   ipcMain.handle(
@@ -758,6 +934,9 @@ function registerIpc(): void {
         const cwd = cliCwd(folder)
         // o CLI trabalha em cwd: é essa a pasta que "Aceitar edições" libera
         requestModes.set(requestId, { channel: modeChannel, folder: cwd })
+        // todo CLI ganha o navegador interno como ferramenta (MCP local do app)
+        const browserMcp = !options?.compact ? await ensureBrowserMcp() : null
+        if (browserMcp) systemPrompt += `\n\n${BROWSER_PROMPT}`
         void runCliAgent({
           agent: cliAgent,
           config: withConversationProfile(settings.terminal, cliAgent, options?.cliProfileId),
@@ -774,7 +953,11 @@ function registerIpc(): void {
           mcpServers: pluginMcpServers(settings.plugins?.installed),
           emit,
           requestPermission,
-          signal: controller.signal
+          signal: controller.signal,
+          browserMcp,
+          onLocalServer: (url) => {
+            revealLocalApp(url)
+          }
         }).finally(() => endChatRequest(requestId))
         return
       }
@@ -1038,6 +1221,16 @@ function registerIpc(): void {
     setBrowserBounds(bounds)
   })
   ipcMain.handle('browser:state', () => browserState())
+  // links do chat: abrem no navegador interno; se ele não estiver pronto, no do sistema
+  ipcMain.handle('browser:open-link', (_event, url: string) => {
+    if (typeof url !== 'string' || !/^https?:\/\//i.test(url.trim())) return false
+    if (revealWebUrl(url)) return true
+    void shell.openExternal(url.trim())
+    return false
+  })
+  ipcMain.handle('browser:link-menu', (event, url: string) => {
+    if (typeof url === 'string') popupLinkMenu(BrowserWindow.fromWebContents(event.sender), url)
+  })
   ipcMain.handle('browser:external', () => {
     browserOpenExternal()
   })
@@ -1062,6 +1255,7 @@ function registerIpc(): void {
   setTerminalEventSink((event) => {
     remoteHost?.onTerminalEvent(event)
     sendToWindow('terminal:event', event)
+    watchTerminalForLocalServer(event)
   })
   ipcMain.handle('terminal:tools', () => detectTerminalTools())
   ipcMain.handle('cli:limits', (_event, fresh?: boolean) => readCliLimits(settings.terminal, fresh === true))
@@ -1196,8 +1390,19 @@ function registerIpc(): void {
   ipcMain.on('remote:prompt-rejected', (_event, conversationId: string, message: string) =>
     remoteHost?.promptRejected(String(conversationId), String(message))
   )
+  ipcMain.on('remote:start-result', (_event, ref: string, conversationId: string | null, error: string | null) => {
+    const id = typeof conversationId === 'string' && conversationId ? conversationId : null
+    remoteHost?.startResult(
+      String(ref),
+      id ? { conversationId: id } : { error: String(error || 'O computador não conseguiu criar a conversa.') }
+    )
+  })
 
   // Acesso a outro OsvaCode desktop
+  // Segundo plano: iniciar com o sistema, escondido na bandeja
+  ipcMain.handle('app:background-state', () => backgroundState())
+  ipcMain.handle('app:set-open-at-login', (_event, on: boolean) => setOpenAtLogin(on === true))
+
   ipcMain.handle('remote-client:state', () => remoteClient.state())
   ipcMain.handle('remote-client:pair', (_event, link: string) => remoteClient.pair(String(link ?? '')))
   ipcMain.handle('remote-client:set-relay', (_event, url: string) => remoteClient.setRelayUrl(String(url ?? '')))
@@ -1349,6 +1554,7 @@ function deliverHook(event: AutomationHookEvent): void {
 }
 
 app.whenReady().then(async () => {
+  if (!primaryInstance) return
   if (process.platform === 'darwin' && !app.isPackaged) {
     const icon = resolveAppIcon()
     if (icon) app.dock?.setIcon(icon)
@@ -1358,6 +1564,8 @@ app.whenReady().then(async () => {
   remoteHost = createRemoteHost()
   remoteClient.init()
   protocol.handle(MINI_APP_SCHEME, (request) => handleMiniAppRequest(request))
+  protocol.handle(MEDIA_SCHEME, (request) => handleMediaRequest(request))
+  protocol.handle(MODELS_SCHEME, (request) => handleModelRequest(request))
   registerIpc()
   try {
     hookPort = await startAutomationHooks(() => settings, deliverHook)
@@ -1371,8 +1579,18 @@ app.whenReady().then(async () => {
   }
   registerPowerHandlers()
   installTray()
-  createWindow()
+  // Aberto pelo login do sistema: a janela carrega (as conversas e o celular dependem dela), mas fica escondida.
+  createWindow(!startedHidden())
   initUpdater((status) => mainWindow?.webContents.send('update:status', status))
+  // o navegador interno fica pronto para o Claude antes da primeira mensagem
+  void ensureBrowserMcp()
+  if (handlesDeepLinks) {
+    app.setAsDefaultProtocolClient(DEEP_LINK_SCHEME)
+    appReady = true
+    const link = startupDeepLink ?? findDeepLink(process.argv)
+    startupDeepLink = null
+    if (link) void handleDeepLink(link)
+  }
   await mcp.sync(allMcpServers())
 
   app.on('activate', () => {
@@ -1385,12 +1603,14 @@ app.on('window-all-closed', () => {
 })
 
 app.on('before-quit', () => {
+  closeAllMedia()
   quitting = true
   stopTunnel()
   remoteHost?.shutdown()
   remoteClient.shutdown()
   closeAllTerminals()
   closeAllCliAgents()
+  stopBrowserMcp()
   flushMiniAppStores()
   void mcp.closeAll()
   // Depois de gravar tudo: troca os binários ao fechar se houver update baixado.

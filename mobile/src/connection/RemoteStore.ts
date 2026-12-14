@@ -10,12 +10,27 @@ import type {
 import { REMOTE_DEFAULT_RELAY_URL } from '../../../src/shared/remote'
 import { accessCodePairing, normalizeRelayUrl, parseAccessCode } from '../../../src/shared/remoteCrypto'
 import { remoteCrypto } from '../crypto'
+import { newRef } from '../format'
 import { clearHost, loadHost, loadRelayUrl, saveHost, saveRelayUrl, type StoredHost } from '../store/hostStore'
 import { RemoteConnection, type ConnectionState } from './RemoteConnection'
 
 export interface Toast {
   id: number
   message: string
+}
+
+/**
+ * Conversa nova criada no celular, esperando o computador. queued = sem conexão, sai ao conectar;
+ * sent = pedido enviado, esperando o 'started'; failed = o computador recusou (error diz o motivo).
+ */
+export interface PendingStart {
+  ref: string
+  text: string
+  /** null = a pasta da conversa aberta no computador. */
+  folder: string | null
+  status: 'queued' | 'sent' | 'failed'
+  conversationId: string | null
+  error: string | null
 }
 
 export interface RemoteState {
@@ -35,6 +50,8 @@ export interface RemoteState {
   pairMessage: string | null
   /** Endereço do relay (wss://…) para parear por código; '' = nenhum. */
   relayUrl: string
+  /** Conversas novas a caminho do computador. */
+  starts: PendingStart[]
   toasts: Toast[]
 }
 
@@ -51,6 +68,7 @@ const initialState: RemoteState = {
   pairingHost: null,
   pairMessage: null,
   relayUrl: '',
+  starts: [],
   toasts: []
 }
 
@@ -71,6 +89,8 @@ export class RemoteStore {
     const c = this.connection
     c.on('state', ({ state, detail }) => {
       this.set({ connection: state, connectionDetail: detail, latencyMs: state === 'online' ? this.state.latencyMs : null })
+      // conectou: manda as conversas novas que esperavam (as já enviadas vão de novo; o computador não duplica)
+      if (state === 'online') this.flushStarts()
     })
     c.on('latency', (latencyMs) => this.set({ latencyMs }))
     c.on('paired', (host) => {
@@ -108,7 +128,14 @@ export class RemoteStore {
         case 'conversation':
           this.set({ conversation: message.conversation })
           break
+        case 'started':
+          this.patchStart(message.ref, { conversationId: message.conversationId, error: null })
+          break
         case 'error':
+          if (message.ref && this.state.starts.some((item) => item.ref === message.ref)) {
+            this.patchStart(message.ref, { status: 'failed', error: message.message })
+            break
+          }
           this.toast(message.message)
           break
         default:
@@ -190,6 +217,48 @@ export class RemoteStore {
     this.connection.disconnect()
     await clearHost()
     this.set({ ...initialState, phase: 'unpaired' })
+  }
+
+  /**
+   * Conversa nova: nasce aqui na hora e vai ao computador num pedido só (texto + pasta).
+   * Sem conexão fica na fila e sai sozinha ao conectar. Devolve o ref para a tela acompanhar.
+   */
+  startConversation(text: string, folder: string | null): string {
+    const start: PendingStart = { ref: newRef('start'), text, folder, status: 'queued', conversationId: null, error: null }
+    this.set({ starts: [...this.state.starts, start] })
+    this.sendStart(start)
+    return start.ref
+  }
+
+  /** Tenta de novo uma conversa que o computador recusou. */
+  retryStart(ref: string): void {
+    const start = this.state.starts.find((item) => item.ref === ref)
+    if (!start) return
+    // ref novo: o recusado já foi esquecido pelo computador
+    const next: PendingStart = { ...start, ref: newRef('start'), status: 'queued', error: null }
+    this.set({ starts: this.state.starts.map((item) => (item.ref === ref ? next : item)) })
+    this.sendStart(next)
+  }
+
+  /** A tela já abriu a conversa criada (ou o usuário desistiu): sai da fila. */
+  dismissStart(ref: string): void {
+    this.set({ starts: this.state.starts.filter((item) => item.ref !== ref) })
+  }
+
+  private sendStart(start: PendingStart): void {
+    if (this.connection.send({ type: 'start', ref: start.ref, text: start.text, folder: start.folder })) {
+      if (start.status !== 'sent') this.patchStart(start.ref, { status: 'sent' })
+    }
+  }
+
+  private flushStarts(): void {
+    for (const start of this.state.starts) {
+      if (start.status !== 'failed' && !start.conversationId) this.sendStart(start)
+    }
+  }
+
+  private patchStart(ref: string, patch: Partial<PendingStart>): void {
+    this.set({ starts: this.state.starts.map((item) => (item.ref === ref ? { ...item, ...patch } : item)) })
   }
 
   /** Limpa a conversa ao sair da tela, para a próxima não piscar a anterior. */

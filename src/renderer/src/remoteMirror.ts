@@ -31,6 +31,8 @@ interface MirrorInputs {
 
 export interface RemoteMirrorOptions extends MirrorInputs {
   sendToConversation: (conversationId: string, payload: SendPayload) => boolean
+  /** Cria uma conversa na pasta e manda o texto; devolve o id criado ou null se não deu. */
+  startConversation: (folder: string, text: string) => string | null
   stopConversation: (conversationId: string | null) => void
   modeFor: (conversationId: string) => PermissionMode
 }
@@ -190,6 +192,16 @@ export function useRemoteMirror(options: RemoteMirrorOptions): void {
               'O computador não aceitou a mensagem: a conversa está respondendo ou não tem pasta.'
             )
           }
+          break
+        }
+        case 'start': {
+          const text = command.text.trim()
+          const id = text ? current.startConversation(command.folder, text) : null
+          window.api.remoteStartResult(
+            command.ref,
+            id,
+            id ? null : 'O computador não conseguiu criar a conversa nessa pasta.'
+          )
           break
         }
         case 'abort':
