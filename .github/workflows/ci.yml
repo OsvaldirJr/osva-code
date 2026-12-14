@@ -11,6 +11,11 @@ on:
 permissions:
   contents: write # necessário para o electron-builder criar o release
 
+env:
+  # O bundle do Whisper (transformers + onnxruntime) passa dos 2 GB de heap padrão do Node
+  # no runner do macOS e o vite morre por falta de memória.
+  NODE_OPTIONS: --max-old-space-size=6144
+
 jobs:
   # Checagem rápida em todo push/PR: tipos + bundle.
   check:
