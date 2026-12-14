@@ -58,6 +58,9 @@ mac:
   # build local sem assinatura (sem conta Apple Developer). O app roda na sua
   # máquina; em outras, abra com clique-direito → Abrir na primeira vez.
   identity: null
+  # ditado por voz do campo de mensagem: sem esta frase o macOS bloqueia o microfone
+  extendInfo:
+    NSMicrophoneUsageDescription: O OsvaCode usa o microfone para ditar mensagens.
 
 dmg:
   title: ${productName} ${version}

@@ -1,7 +1,7 @@
 <!-- gerado automaticamente pelo OsvaCode a cada mensagem — não edite -->
 # Estrutura do projeto
 
-Atualizado em: 2026-12-14T17:11:43.207Z
+Atualizado em: 2026-12-14T17:51:24.398Z
 
 ```
 docs/
@@ -57,6 +57,8 @@ mobile/
       RemoteStore.ts
     hooks/
       useBottomPadding.ts
+    media/
+      attachments.ts
     screens/
       ConversationScreen.tsx
       NewConversationScreen.tsx
@@ -70,6 +72,7 @@ mobile/
     terminal/
       KeyBar.tsx
       TerminalView.tsx
+      xtermAssets.generated.ts
       xtermHtml.ts
     crypto.ts
     format.ts
@@ -175,6 +178,7 @@ src/
       remoteMirror.ts
       replySuggestions.ts
       revealPath.ts
+      stickToBottom.ts
       styles.css
       workers.d.ts
     index.html

@@ -31,6 +31,10 @@
 - Conversa nova pelo celular ("+ Nova conversa", `mobile/src/screens/NewConversationScreen.tsx`): rascunho local, um único frame `start {ref, text, folder}`; host (`startConversation` em `remoteHost.ts`) aceita só pastas já usadas em conversas, deduplica por ref (reenvio ao reconectar) e dá 60 s; janela cria a aba com o agente da conversa mais recente da pasta (`startRemoteConversation` em `App.tsx`) e responde por IPC `remote:start-result` → `started`/`error` com ref. Fila no `RemoteStore.starts` (só em memória; sai ao ficar online).
 - `mobile/` sem node_modules na worktree: junction `mobile/node_modules` → `projetos/osva-code/mobile/node_modules` e `npx tsc --noEmit` dentro de `mobile/` (o erro de `xtermAssets.generated` é esperado: arquivo gerado por `scripts/embed-xterm.js`). Teste de ponta a ponta possível empacotando host+cliente com o esbuild do projeto e rodando no `electron.exe` com userData temporário.
 
+- Fotos e áudio do celular: o `prompt` leva `images` (JPEG base64 ≤1600 px, até 4) e `audio` (m4a base64, até 5 min); limites `REMOTE_MAX_*` em `shared/remote.ts` (quadro do host até 24 MB). O host valida, grava o áudio em `%TEMP%/osvacode-remote-audio` (apagado em 15 min), abre com `openMedia` e manda o `MediaInfo` à janela; `remoteMirror.ts` (`deliverPrompt`) transcreve com o Whisper local (`transcribeMedia`) e envia texto + imagens. `media:open` continua restrito aos recortes do editor (não abrir para caminhos livres).
+- Celular: `mobile/src/media/attachments.ts` (expo-image-picker, expo-image-manipulator, expo-audio, expo-file-system). Bibliotecas nativas: mudanças nelas exigem novo build do app (APK/IPA), não só atualização de JS. O `app.json` não pode bloquear `RECORD_AUDIO` no plugin da câmera.
+- Conversa no celular usa `FlatList` invertida (dados ao contrário; header = embaixo): `scrollToEnd` com alturas estimadas parava no meio.
+
 ## Plugins
 - O app lê o catálogo em `GET <servidor>/plugins` (`src/main/plugins.ts`), formato `{ plugins: PluginItem[] }`; plugin = servidor MCP (`mcp.command` + `args`). Servidor configurado no painel Plugins.
 - Site de plugins em `plugins-site/` (Node puro, sem dependências, porta 8788, README com deploy igual ao relay): página pública com busca e envio, `/admin` com moderação (`ADMIN_TOKEN`), dados em `data/store.json`. Todo envio fica pendente; versão nova do mesmo id exige a chave de edição (só o hash é guardado). JS/CSS em arquivos separados por causa da CSP `script-src 'self'`; dados de usuário só via `textContent`.
@@ -44,6 +48,9 @@
 
 ## Composer
 - Selo da branch git embaixo do chat (`components/GitBranchBadge.tsx`, IPC `workspace:git-branch` → `currentGitBranch`); relê ao trocar pasta, ao fim de cada resposta e no foco da janela.
+- Rolagem do chat (App e `SplitPane`): `renderer/src/stickToBottom.ts` (`useStickToBottom`) segue o fim com ResizeObserver no conteúdo, porque alturas mudam depois do render (imagens, código, cartões). Só larga o fim quando o usuário rola para cima. Para seguir a resposta após enviar: `stickRef.current = true`.
+- Ditado (microfone do campo): `renderer/src/media/dictation.ts` grava com MediaRecorder e transcreve com o Whisper local (`whisper-base`, baixado na 1ª vez). `webkitSpeechRecognition` não funciona no Electron — não voltar a usar. macOS precisa de `NSMicrophoneUsageDescription` (`electron-builder.yml`).
+- Imagens: botão "+", colar (Ctrl+V) e arrastar para o campo (`attachImageFiles` em `App.tsx`).
 - Sugestões de resposta (chips acima do campo): `renderer/src/replySuggestions.ts` devolve `{ label, message }` tirados do fim da última resposta (lista de alternativas → títulos; "Quer que eu X?" → "Sim, X" no infinitivo; "A ou B?" → duas opções; "Continuar" só como fallback). Clique envia `message` na hora (`sendText` em `App.tsx`); Shift+clique e Tab só preenchem o campo.
 
 ## Claude CLI (runClaude em src/main/cliAgents.ts)

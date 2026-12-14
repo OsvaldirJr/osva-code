@@ -38,9 +38,22 @@
       [
         "expo-camera",
         {
-          "cameraPermission": "O OsvaCode usa a câmera para ler o QR de pareamento do computador.",
-          "microphonePermission": false,
-          "recordAudioAndroid": false
+          "cameraPermission": "O OsvaCode usa a câmera para ler o QR de pareamento e tirar fotos para as conversas."
+        }
+      ],
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "O OsvaCode abre suas fotos para você enviar imagens nas conversas.",
+          "cameraPermission": "O OsvaCode usa a câmera para tirar fotos e enviar nas conversas.",
+          "microphonePermission": false
+        }
+      ],
+      [
+        "expo-audio",
+        {
+          "microphonePermission": "O OsvaCode usa o microfone para gravar áudios que o computador transcreve.",
+          "recordAudioAndroid": true
         }
       ],
       "expo-asset",
