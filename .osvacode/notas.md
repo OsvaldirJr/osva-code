@@ -44,6 +44,7 @@
 
 ## Composer
 - Selo da branch git embaixo do chat (`components/GitBranchBadge.tsx`, IPC `workspace:git-branch` → `currentGitBranch`); relê ao trocar pasta, ao fim de cada resposta e no foco da janela.
+- Sugestões de resposta (chips acima do campo): `renderer/src/replySuggestions.ts` devolve `{ label, message }` tirados do fim da última resposta (lista de alternativas → títulos; "Quer que eu X?" → "Sim, X" no infinitivo; "A ou B?" → duas opções; "Continuar" só como fallback). Clique envia `message` na hora (`sendText` em `App.tsx`); Shift+clique e Tab só preenchem o campo.
 
 ## Claude CLI (runClaude em src/main/cliAgents.ts)
 - Cada mensagem abre um `claude -p --resume` novo e o processo é morto no fim; tarefas em segundo plano do Claude morrem junto. Na mensagem seguinte o CLI põe antes um `<task-notification>` ("não é mensagem do usuário") e o modelo pode responder só "No response requested." (resposta "vazia").
