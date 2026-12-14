@@ -11,6 +11,7 @@ import type {
   CliLimit,
   CliLimits,
   FileChange,
+  McpServerConfig,
   PermissionKind,
   PermissionMode,
   PermissionPreview,
@@ -62,6 +63,8 @@ export interface CliRunOptions {
   mode?: ModeChannel
   /** Compacta o contexto em vez de responder (o Claude usa o /compact dele; os outros resumem). */
   compact?: boolean
+  /** Servidores MCP extras (plugins) entregues ao CLI; por enquanto só o Claude os recebe. */
+  mcpServers?: McpServerConfig[]
   emit: (event: StreamEvent) => void
   requestPermission: (request: PermissionRequest) => Promise<'allow' | 'deny'>
   signal: AbortSignal
@@ -1406,21 +1409,26 @@ async function runClaude(command: string[], options: CliRunOptions, cards: ToolC
   if (options.effort && /^[a-z]+$/.test(options.effort)) args.push('--effort', options.effort)
   if (resume && /^[\w-]+$/.test(resume.sessionId)) args.push('--resume', resume.sessionId)
   if (options.subagent && /^[\w:.-]+$/.test(options.subagent)) args.push('--agent', options.subagent)
-  if (options.browserMcp && /--mcp-config/.test(help)) {
-    // o navegador interno entra junto com os MCPs do usuário (sem --strict-mcp-config)
-    const mcpFile = join(temp, 'mcp.json')
-    const mcpConfig = {
-      mcpServers: {
-        [BROWSER_MCP_NAME]: {
-          type: 'http',
-          url: options.browserMcp.url,
-          headers: { Authorization: `Bearer ${options.browserMcp.token}` }
-        }
-      }
+  // navegador interno e MCPs dos plugins entram junto com os MCPs do usuário (sem --strict-mcp-config)
+  const mcpServers: Record<string, unknown> = {}
+  for (const server of options.mcpServers ?? []) {
+    if (server.enabled) mcpServers[server.id] = { command: server.command, args: server.args, env: server.env ?? {} }
+  }
+  if (options.browserMcp) {
+    mcpServers[BROWSER_MCP_NAME] = {
+      type: 'http',
+      url: options.browserMcp.url,
+      headers: { Authorization: `Bearer ${options.browserMcp.token}` }
     }
-    writeFileSync(mcpFile, JSON.stringify(mcpConfig), { encoding: 'utf8', mode: 0o600 })
+  }
+  if (Object.keys(mcpServers).length > 0 && /--mcp-config/.test(help)) {
+    // o arquivo tem tokens: só do usuário, apagado junto com a pasta temporária
+    const mcpFile = join(temp, 'mcp.json')
+    writeFileSync(mcpFile, JSON.stringify({ mcpServers }), { encoding: 'utf8', mode: 0o600 })
     args.push('--mcp-config', mcpFile)
-    args.push('--allowedTools', BROWSER_MCP_SAFE_TOOLS.map((tool) => `${BROWSER_TOOL_PREFIX}${tool}`).join(','))
+    if (options.browserMcp) {
+      args.push('--allowedTools', BROWSER_MCP_SAFE_TOOLS.map((tool) => `${BROWSER_TOOL_PREFIX}${tool}`).join(','))
+    }
   }
 
   try {

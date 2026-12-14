@@ -101,9 +101,12 @@ export class McpManager {
 
   /** Conecta servidores habilitados e desconecta os removidos/desabilitados. */
   async sync(configs: McpServerConfig[]): Promise<void> {
+    const launchKey = (cfg: McpServerConfig): string =>
+      JSON.stringify([cfg.command, cfg.args, cfg.env ?? {}])
     for (const [id, server] of this.servers) {
       const cfg = configs.find((c) => c.id === id)
-      if (!cfg || !cfg.enabled) {
+      // comando, argumentos ou ambiente mudaram (ex.: token novo): reinicia o servidor
+      if (!cfg || !cfg.enabled || launchKey(cfg) !== launchKey(server.config)) {
         await server.client.close().catch(() => {})
         this.servers.delete(id)
       }

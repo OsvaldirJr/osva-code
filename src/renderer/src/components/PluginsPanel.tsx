@@ -31,19 +31,12 @@ export function PluginsPanel({
     if (targetUrl !== (config.serverUrl ?? '')) {
       onSaveConfig({ ...config, serverUrl: targetUrl })
     }
-    if (!targetUrl) {
-      setCatalog([])
-      setOnline(null)
-      setStatusMessage(
-        'Por enquanto não temos nenhum plugin disponível. Quando o servidor de plugins estiver no ar, informe o endereço acima.'
-      )
-      return
-    }
     setLoading(true)
     try {
+      // sem URL, o app devolve só os plugins que vêm com ele
       const result = await window.api.fetchPluginsCatalog(targetUrl)
       setCatalog(result.plugins)
-      setOnline(result.online)
+      setOnline(targetUrl ? result.online : null)
       setStatusMessage(result.message)
     } catch (err) {
       setOnline(false)
@@ -54,9 +47,7 @@ export function PluginsPanel({
   }
 
   useEffect(() => {
-    if (config.serverUrl?.trim()) {
-      void syncCatalog(config.serverUrl)
-    }
+    void syncCatalog(config.serverUrl ?? '')
   }, [])
 
   const installed = config.installed ?? []
@@ -77,6 +68,13 @@ export function PluginsPanel({
       installed: installed.map((item) =>
         item.id === id ? { ...item, enabled: item.enabled === false ? true : false } : item
       )
+    })
+  }
+
+  const savePluginConfig = (id: string, values: Record<string, string>): void => {
+    onSaveConfig({
+      ...config,
+      installed: installed.map((item) => (item.id === id ? { ...item, config: values } : item))
     })
   }
 
@@ -261,6 +259,13 @@ export function PluginsPanel({
                     {plugin.mcp && <span className="plugin-badge accent">MCP</span>}
                   </div>
                   <span>{plugin.description || 'Sem descrição.'}</span>
+                  {plugin.settings && plugin.settings.length > 0 && (
+                    <PluginSettingsForm
+                      key={plugin.id}
+                      plugin={plugin}
+                      onSave={(values) => savePluginConfig(plugin.id, values)}
+                    />
+                  )}
                 </div>
                 <button
                   type="button"
@@ -276,5 +281,54 @@ export function PluginsPanel({
         </ul>
       )}
     </div>
+  )
+}
+
+/** Campos pedidos pelo plugin (token, ids…). Os valores viram variáveis de ambiente do MCP dele. */
+function PluginSettingsForm({
+  plugin,
+  onSave
+}: {
+  plugin: PluginItem
+  onSave: (values: Record<string, string>) => void
+}): JSX.Element {
+  const saved = plugin.config ?? {}
+  const [draft, setDraft] = useState<Record<string, string>>(saved)
+  const settings = plugin.settings ?? []
+  const dirty = settings.some((setting) => (draft[setting.key] ?? '') !== (saved[setting.key] ?? ''))
+
+  return (
+    <form
+      onSubmit={(e) => {
+        e.preventDefault()
+        const values: Record<string, string> = {}
+        for (const setting of settings) {
+          const value = draft[setting.key]?.trim()
+          if (value) values[setting.key] = value
+        }
+        onSave(values)
+      }}
+      style={{ display: 'flex', flexDirection: 'column', gap: '8px', marginTop: '10px' }}
+    >
+      {settings.map((setting) => (
+        <label key={setting.key} style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
+          <span style={{ fontWeight: 600 }}>{setting.label}</span>
+          <input
+            type={setting.secret ? 'password' : 'text'}
+            autoComplete="off"
+            spellCheck={false}
+            value={draft[setting.key] ?? ''}
+            placeholder={setting.placeholder}
+            onChange={(e) => setDraft((prev) => ({ ...prev, [setting.key]: e.target.value }))}
+          />
+          {setting.help && <span className="help">{setting.help}</span>}
+        </label>
+      ))}
+      <div>
+        <button type="submit" className="ghost" disabled={!dirty}>
+          {dirty ? 'Salvar configuração' : 'Configuração salva'}
+        </button>
+      </div>
+    </form>
   )
 }

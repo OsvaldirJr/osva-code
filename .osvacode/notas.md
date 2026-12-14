@@ -49,6 +49,17 @@
 - Cada mensagem abre um `claude -p --resume` novo e o processo é morto no fim; tarefas em segundo plano do Claude morrem junto. Na mensagem seguinte o CLI põe antes um `<task-notification>` ("não é mensagem do usuário") e o modelo pode responder só "No response requested." (resposta "vazia").
 - Correção: o começo da resposta fica guardado; se for só essa frase (ou vazia) e sem ferramentas, a mensagem é reenviada uma vez no mesmo processo (stream-json aceita vários turnos; testado). Histórico das sessões fica no perfil do CLI em `projects/<pasta>/<sessão>.jsonl`, útil para diagnosticar.
 
+## Plugins e MCP
+- Plugins em `settings.plugins.installed` (`src/main/plugins.ts`). `BUILTIN_PLUGINS` aparecem no catálogo mesmo sem servidor; `mcp.command = 'builtin:<nome>'` vira `process.execPath` + `out/main/<arquivo>.js` com `ELECTRON_RUN_AS_NODE=1` e `OSVACODE_DATA_DIR=userData`. Cada servidor embutido é uma entrada extra do `main` em `electron.vite.config.ts`.
+- `PluginItem.settings` declara campos (token etc.); os valores ficam em `PluginItem.config` (texto puro no settings.json) e viram variáveis de ambiente do MCP. Formulário no "Instalados" do `PluginsPanel`.
+- `McpManager.sync` reinicia o servidor quando comando/args/env mudam.
+- Os MCPs dos plugins chegam ao Claude CLI por `--mcp-config` (arquivo temporário 0600 em `runClaude`); os outros CLIs (ACP) ainda não recebem.
+- Plugin ClickUp: `src/main/clickupMcp.ts` (ferramentas `conversas_do_dia`, `clickup_listar_locais`, `clickup_buscar_cards`, `clickup_criar_card`; cards levam a tag `osvacode`) + ação embutida `/clickup-dia` em `slashCommands.ts`. As mensagens não têm data: o trecho do dia é estimado pelos `startedAt` das ferramentas.
+
+## Navegador interno
+- É uma `WebContentsView` nativa (`src/main/browser.ts`) posicionada pelo `Workbench.tsx` via `setBrowserBounds`: fica sempre por cima do HTML, z-index não adianta. Modais de tela cheia o escondem pela prop `covered`; cartões/menus flutuantes que possam cair sobre o painel chamam `useCoverBrowser(aberto)` (`renderer/src/browserCover.ts`). Já usam: cartões do rodapé de uso (`UsageFooter`).
+- A posição é seguida quadro a quadro por ~0,5 s após mudanças de layout (o menu lateral anima a largura e move o painel sem mudar o tamanho).
+
 ## Desempenho do chat
 - O texto do campo do chat é estado do `App` (componente enorme): cada tecla redesenha o App. Por isso `MessageView`, `ToolCallCard`, `ToolActivityGroup` e `AgentCard` são `memo`; os callbacks passados a eles precisam continuar estáveis (`useCallback`).
 

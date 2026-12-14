@@ -50,6 +50,7 @@ import {
 import type { DesignKind } from '../../shared/design'
 import { DESIGN_KINDS } from '../../shared/design'
 import { AgentCard } from './components/AgentCard'
+import { useCoverBrowser } from './browserCover'
 import { BrandIcon } from './components/BrandIcon'
 import { DeviceMenu } from './components/DeviceMenu'
 import { MessageView } from './components/MessageView'
@@ -463,6 +464,8 @@ function UsageFooter({
   onManageAccounts: () => void
 }): JSX.Element {
   const [openId, setOpenId] = useState<string | null>(null)
+  // os cartões do rodapé sobem por cima do painel lateral: o navegador interno sai da frente
+  useCoverBrowser(openId !== null)
   const open = openId === ALL_SESSIONS
   const [view, setView] = useState<'compact' | 'detailed'>('compact')
   const [hoverId, setHoverId] = useState<string | null>(null)

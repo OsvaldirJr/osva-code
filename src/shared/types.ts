@@ -326,6 +326,17 @@ export interface AuthSession {
   user: AuthUser
 }
 
+/** Campo que o usuário preenche no plugin instalado; vira variável de ambiente do MCP dele. */
+export interface PluginSetting {
+  /** Nome da variável de ambiente, ex.: CLICKUP_API_TOKEN. */
+  key: string
+  label: string
+  /** Campo de senha: o valor não aparece na tela. */
+  secret?: boolean
+  placeholder?: string
+  help?: string
+}
+
 export interface PluginItem {
   id: string
   name: string
@@ -335,12 +346,21 @@ export interface PluginItem {
   category?: string
   /** Logo do aplicativo que o plugin conecta, embutida como data URI. */
   logo?: string
-  /** Comando opcional de servidor MCP fornecido pelo plugin. */
+  /**
+   * Comando opcional de servidor MCP fornecido pelo plugin.
+   * `builtin:<nome>` aponta para um servidor que vem junto com o app.
+   */
   mcp?: {
     command: string
     args: string[]
     env?: Record<string, string>
   }
+  /** Campos de configuração pedidos ao usuário (token, ids…). */
+  settings?: PluginSetting[]
+  /** Valores preenchidos pelo usuário, por `PluginSetting.key`. */
+  config?: Record<string, string>
+  /** Plugin que vem com o OsvaCode e aparece no catálogo mesmo sem servidor. */
+  builtin?: boolean
   enabled?: boolean
 }
 
