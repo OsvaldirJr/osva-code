@@ -19,11 +19,10 @@ export function localAppUrl(raw: string): string | null {
   return url.toString()
 }
 
-// eslint-disable-next-line no-control-regex
-const ANSI = /\x1b\[[0-?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b[@-Z\\-_]/g
+// O navegador interno só abre por ação explícita do usuário (clique num link, menu do link ou
+// pedido ao agente): endereços citados em respostas ou anunciados no terminal não o abrem.
+
 const URL_IN_TEXT = /https?:\/\/(?:\[[0-9a-f:.]+\])?[^\s'"`<>()[\]{}]+/gi
-/** Palavras que servidores de dev usam ao anunciar o endereço (Vite, Next, CRA, Express, Django…). */
-const SERVER_HINT = /\b(local|listening|running|ready|started|starting|serving|server)\b/i
 
 /** Acha URLs em texto solto, como uma mensagem ou uma linha do terminal. */
 export function findUrls(text: string): { url: string; index: number }[] {
@@ -33,50 +32,4 @@ export function findUrls(text: string): { url: string; index: number }[] {
     found.push({ url, index: match.index ?? 0 })
   }
   return found
-}
-
-/**
- * Lê a saída de um terminal aos pedaços e devolve os endereços locais que um servidor acabou de
- * anunciar ("Local: http://localhost:5173/"). Cada endereço sai uma vez só por terminal.
- */
-export class LocalServerWatcher {
-  private partial = ''
-  private readonly seen = new Set<string>()
-
-  push(chunk: string): string[] {
-    const text = (this.partial + chunk).replace(ANSI, '')
-    const lines = text.split(/[\r\n]+/)
-    this.partial = (lines.pop() ?? '').slice(-2048)
-    const out: string[] = []
-    for (const line of lines) {
-      if (!SERVER_HINT.test(line)) continue
-      for (const { url } of findUrls(line)) {
-        const local = localAppUrl(url)
-        // Só com porta explícita: servidor de dev sempre diz a porta, texto solto sobre "localhost" não.
-        if (!local || !new URL(local).port || this.seen.has(local)) continue
-        this.seen.add(local)
-        out.push(local)
-      }
-    }
-    return out
-  }
-}
-
-/**
- * Primeiro link da web (http/https) citado numa resposta em markdown: link [texto](url) ou
- * endereço solto. Ignora blocos e trechos de código e imagens.
- */
-export function firstWebLink(markdown: string): string | null {
-  const text = markdown
-    .replace(/```[\s\S]*?(```|$)/g, ' ')
-    .replace(/`[^`\n]*`/g, ' ')
-    .replace(/!\[[^\]]*\]\([^)]*\)/g, ' ')
-  const markdownLink = /\[[^\]]*\]\((https?:\/\/[^\s)]+)\)/i
-  const candidates: { url: string; index: number }[] = []
-  const linked = markdownLink.exec(text)
-  if (linked) candidates.push({ url: linked[1], index: linked.index })
-  const bare = findUrls(text)[0]
-  if (bare) candidates.push(bare)
-  candidates.sort((a, b) => a.index - b.index)
-  return candidates[0]?.url ?? null
 }

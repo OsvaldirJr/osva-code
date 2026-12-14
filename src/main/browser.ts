@@ -23,6 +23,7 @@ export function attachEmbeddedBrowser(window: BrowserWindow, folder: () => strin
   window.contentView.addChildView(view)
   view.setVisible(false)
   view.setBounds({ x: 0, y: 0, width: 0, height: 0 })
+  appliedKey = 'hidden'
 
   const contents = view.webContents
   contents.setWindowOpenHandler(({ url }) => {
@@ -76,19 +77,32 @@ export function browserState(): BrowserState {
   }
 }
 
+// Última posição aplicada à view nativa. No Windows, cada setBounds/setVisible move uma janela
+// filha na thread da interface (a mesma que entrega teclado e mouse): chamada repetida à toa
+// deixava a janela travando. Só mexe quando algo muda de verdade.
+let appliedKey = 'hidden'
+
 export function setBrowserBounds(bounds: Rectangle | null): void {
   if (!view) return
   if (!bounds || bounds.width < 8 || bounds.height < 8) {
+    if (appliedKey === 'hidden') return
+    appliedKey = 'hidden'
     view.setVisible(false)
     return
   }
-  view.setVisible(true)
-  view.setBounds({
+  const rect = {
     x: Math.round(bounds.x),
     y: Math.round(bounds.y),
     width: Math.round(bounds.width),
     height: Math.round(bounds.height)
-  })
+  }
+  const key = `${rect.x},${rect.y},${rect.width},${rect.height}`
+  if (key === appliedKey) return
+  const wasHidden = appliedKey === 'hidden'
+  appliedKey = key
+  // posiciona antes de mostrar: evita um quadro na posição antiga e um segundo movimento
+  view.setBounds(rect)
+  if (wasHidden) view.setVisible(true)
 }
 
 export async function browserNavigate(input: string): Promise<BrowserState> {

@@ -30,7 +30,6 @@ import {
 } from './cliProfiles'
 import { summarizeToolResult } from './humanizer'
 import { acpBrowserServer, BROWSER_MCP_LABELS, BROWSER_MCP_NAME, BROWSER_MCP_SAFE_TOOLS, browserToolIn } from './browserMcp'
-import { LocalServerWatcher } from '../shared/localUrls'
 import { claudePermissionMode, modeDenialMessage, pickAcpMode, type ModeChannel } from './permissionModes'
 import { subagentPrompt } from './subagents'
 import { findAllBinaries, findBinary, findOpenCode, loadNodePty, resolveShellPath, SESSION_ENV } from './terminal'
@@ -70,8 +69,6 @@ export interface CliRunOptions {
   signal: AbortSignal
   /** Servidor MCP do navegador interno (só o Claude usa). */
   browserMcp?: { url: string; token: string } | null
-  /** Um comando do agente anunciou um servidor local (ex.: "Local: http://localhost:5173"). */
-  onLocalServer?: (url: string) => void
 }
 
 type Json = Record<string, unknown>
@@ -1491,8 +1488,6 @@ async function runClaude(command: string[], options: CliRunOptions, cards: ToolC
         emitText(text)
       }
       const prompt = buildPrompt(options.history, resume?.seen ?? 0)
-      const commandOutputs = new Set<string>()
-      const serverWatcher = new LocalServerWatcher()
 
       readLines(child, (message) => {
         if (options.signal.aborted) return
@@ -1554,9 +1549,6 @@ async function runClaude(command: string[], options: CliRunOptions, cards: ToolC
                 const claudePlansDir = join(cliProfileDataDir('claude', options.config), 'plans')
                 if (/[\\/]\.claude[\\/]plans[\\/]/.test(filePath) || filePath.startsWith(claudePlansDir)) continue
                 if (/^(Edit|Write|MultiEdit)$/.test(name)) cards.watch(str(block.id), str(input.file_path))
-                // saída de comando: Bash direto, ou a de um comando em segundo plano lida depois
-                const output = /^(Bash|BashOutput|TaskOutput)$/.test(name) || (name === 'Read' && /\.output$/.test(filePath))
-                if (output) commandOutputs.add(str(block.id))
                 cards.start(str(block.id), toolLabel(name), explainInput(name, input))
                 needsBreak = false // o cartão já separa os textos
               }
@@ -1568,11 +1560,6 @@ async function runClaude(command: string[], options: CliRunOptions, cards: ToolC
               if (block.type === 'tool_result') {
                 const output = textOf(block.content)
                 cards.end(str(block.tool_use_id), block.is_error !== true, output)
-                // servidor de dev que o agente subiu: o endereço abre no navegador interno
-                if (options.onLocalServer && commandOutputs.has(str(block.tool_use_id)) && output) {
-                  const urls = serverWatcher.push(`${output}\n`)
-                  if (urls.length > 0) options.onLocalServer(urls[0])
-                }
               }
             }
             break
@@ -1742,21 +1729,6 @@ async function runAcp(command: string[], options: CliRunOptions, cards: ToolCard
         if (browser) return BROWSER_MCP_LABELS[browser] ?? browser
         return KIND_LABEL[str(tool.kind)] ?? (str(tool.title) || 'Ferramenta')
       }
-      // saída de comando: um servidor de dev anunciado ali abre no navegador interno
-      const serverWatcher = new LocalServerWatcher()
-      const commandTools = new Set<string>()
-      const watchServer = (tool: Json): void => {
-        const id = str(tool.toolCallId)
-        if (str(tool.kind) === 'execute') commandTools.add(id)
-        if (!options.onLocalServer || !commandTools.has(id)) return
-        const raw = tool.rawOutput
-        const text = [textOf(tool.content), typeof raw === 'string' ? raw : textOf(obj(raw).output ?? obj(raw).stdout)]
-          .filter(Boolean)
-          .join('\n')
-        if (!text) return
-        const urls = serverWatcher.push(`${text}\n`)
-        if (urls.length > 0) options.onLocalServer(urls[0])
-      }
       const explain = (tool: Json): string => {
         const title = str(tool.title)
         const input = obj(tool.rawInput)
@@ -1837,11 +1809,9 @@ async function runAcp(command: string[], options: CliRunOptions, cards: ToolCard
         } else if (update.sessionUpdate === 'tool_call') {
           watch(update)
           cards.start(str(update.toolCallId), toolName(update), explain(update))
-          watchServer(update)
           settle(update)
         } else if (update.sessionUpdate === 'tool_call_update') {
           watch(update)
-          watchServer(update)
           settle(update)
         }
       })

@@ -97,7 +97,8 @@ import {
 } from './artifacts'
 import type { CanvaDesign } from '../../shared/canva'
 import { clipExcerpt, quoteReply, replySuggestions } from './replySuggestions'
-import { firstWebLink } from '../../shared/localUrls'
+import { createTextStore, useTextSelector } from './composerText'
+import { ComposerTextarea } from './components/ComposerTextarea'
 import type { MediaInfo } from '../../shared/media'
 import { MediaEditor, type MediaOutput } from './media/MediaEditor'
 import {
@@ -1554,7 +1555,13 @@ export default function App(): JSX.Element {
       .catch(() => {})
   }, [])
   const [activeId, setActiveId] = useState<string | null>(null)
-  const [input, setInput] = useState('')
+  // Texto do campo de mensagem: fica num store fora do estado do App para que digitar
+  // re-renderize só o campo. Aqui o App lê apenas o que muda pouco (vazio? comando "/"?).
+  const [composerText] = useState(createTextStore)
+  const setInput = composerText.set
+  const inputEmpty = useTextSelector(composerText, (text) => text === '')
+  const inputBlank = useTextSelector(composerText, (text) => text.trim() === '')
+  const slashText = useTextSelector(composerText, (text) => (slashQuery(text) ? text : ''))
   /** Gerações em andamento: conversa (ou `design:<id>`) → requestId. Cada conversa roda sem esperar as outras. */
   const [running, setRunning] = useState<Record<string, string>>({})
   const runningRef = useRef<Record<string, string>>({})
@@ -1829,7 +1836,7 @@ export default function App(): JSX.Element {
     if (!projectPanelOpen) refreshSlashCommands()
   }, [refreshSlashCommands, projectPanelOpen])
 
-  const slash = composerEnabled && !terminalModeActive && !slashDismissed ? slashQuery(input) : null
+  const slash = composerEnabled && !terminalModeActive && !slashDismissed ? slashQuery(slashText) : null
   const slashItems = slash ? filterSlashCommands(slashCommands, slash.query) : []
   const slashOpen = slashItems.length > 0
 
@@ -1839,19 +1846,12 @@ export default function App(): JSX.Element {
 
   const pickSlashCommand = useCallback(
     (command: SlashCommand) => {
-      const current = slashQuery(input)
+      const current = slashQuery(composerText.get())
       setInput(`${current?.prefix ?? ''}/${command.name} `)
       composerRef.current?.focus()
     },
-    [input]
+    [composerText, setInput]
   )
-
-  useEffect(() => {
-    const el = composerRef.current
-    if (!el) return
-    el.style.height = 'auto'
-    el.style.height = `${Math.min(el.scrollHeight, 160)}px`
-  }, [input])
 
   useEffect(() => {
     localStorage.setItem(CHAT_TABS_KEY, JSON.stringify(openTabIds))
@@ -2008,7 +2008,8 @@ export default function App(): JSX.Element {
   }, [])
 
   useEffect(() => {
-    // Um app local (localhost) abriu no navegador interno: mostra a aba dele no painel.
+    // O navegador interno abriu por pedido explícito (clique num link, menu do link ou o agente a
+    // pedido do usuário): mostra a aba dele no painel. Nada abre sozinho.
     if (typeof window.api.onBrowserReveal !== 'function') return
     return window.api.onBrowserReveal(() => {
       setWorkbenchOpen(true)
@@ -2848,7 +2849,7 @@ export default function App(): JSX.Element {
     setAttachments([])
     if (reply && baseText) setReplyTo(null)
   }, [busy, active, activeReady, attachments, mode, composerDestination, sendToTerminal, linkedArtifact, sendToConversation, replyTo])
-  const send = useCallback(() => sendText(input), [sendText, input])
+  const send = useCallback(() => sendText(composerText.get()), [sendText, composerText])
 
   /** Aprova o plano: a conversa passa ao modo de execução escolhido e o agente começa a executar. */
   const approvePlanIn = useCallback(
@@ -3775,9 +3776,10 @@ export default function App(): JSX.Element {
     if (!secondaryId) return
     selectConversation(secondaryId, false)
     setSecondaryId(left)
+    const leftText = composerText.get()
     setInput(secondaryInput)
-    setSecondaryInput(input)
-  }, [secondaryId, selectConversation, secondaryInput, input])
+    setSecondaryInput(leftText)
+  }, [secondaryId, selectConversation, secondaryInput, composerText, setInput])
 
   const closeLeftPane = useCallback(() => {
     if (secondaryId) {
@@ -3905,23 +3907,6 @@ export default function App(): JSX.Element {
   const activeResuming = activeId !== null && resumingIds.includes(activeId)
   const lastMsg = messages[messages.length - 1]
 
-  // Resposta terminada na conversa da tela: o primeiro link da web citado abre no navegador interno.
-  const lastRunRef = useRef<{ id: string | null; busy: boolean }>({ id: null, busy: false })
-  useEffect(() => {
-    const previous = lastRunRef.current
-    lastRunRef.current = { id: activeId, busy }
-    if (!activeId || previous.id !== activeId || !previous.busy || busy) return
-    let start = messages.length
-    while (start > 0 && messages[start - 1].kind !== 'user') start -= 1
-    for (const message of messages.slice(start)) {
-      if (message.kind !== 'assistant') continue
-      const url = firstWebLink(message.content)
-      if (url) {
-        void window.api.openLink(url)
-        break
-      }
-    }
-  }, [busy, activeId, messages])
   const quickReplies = useMemo(
     () => (lastMsg && lastMsg.kind === 'assistant' && !lastMsg.streaming ? replySuggestions(lastMsg.content) : []),
     [lastMsg]
@@ -4760,7 +4745,7 @@ export default function App(): JSX.Element {
               </button>
             </div>
           )}
-          {composerDestination === 'model' && !busy && !input && quickReplies.length > 0 && (
+          {composerDestination === 'model' && !busy && inputEmpty && quickReplies.length > 0 && (
             <div className="quick-replies" role="list" aria-label="Sugestões de resposta">
               {quickReplies.map((suggestion, index) => (
                 <button
@@ -4822,9 +4807,10 @@ export default function App(): JSX.Element {
               )}
             </div>
 
-            <textarea
-              ref={composerRef}
-              value={input}
+            <ComposerTextarea
+              store={composerText}
+              textareaRef={composerRef}
+              maxHeight={160}
               disabled={!composerEnabled}
               rows={1}
               placeholder={
@@ -4838,11 +4824,12 @@ export default function App(): JSX.Element {
                       ? 'Envie uma continuação  ·  / para ações e skills'
                       : 'Envie uma mensagem  ·  / para ações e skills'
               }
-              onChange={(e) => {
-                setInput(e.target.value)
-                setSlashDismissed(false)
+              onTextChange={() => {
+                if (slashDismissed) setSlashDismissed(false)
               }}
               onKeyDown={(e) => {
+                // o App não re-renderiza a cada tecla: o texto atual vem sempre do store
+                const input = composerText.get()
                 if (slashOpen) {
                   const count = slashItems.length
                   if (e.key === 'ArrowDown') {
@@ -4954,7 +4941,7 @@ export default function App(): JSX.Element {
                 </button>
               ) : (
                 <>
-                  {(input.trim() || attachments.length > 0) && (
+                  {(!inputBlank || attachments.length > 0) && (
                     <button
                       type="button"
                       className="composer-icon-btn send-ready"
@@ -4965,7 +4952,7 @@ export default function App(): JSX.Element {
                       <ArrowUp size={16} />
                     </button>
                   )}
-                  {(!input.trim() && attachments.length === 0) || isRecording ? (
+                  {(inputBlank && attachments.length === 0) || isRecording ? (
                     <button
                       type="button"
                       className={`composer-icon-btn ${isRecording ? 'recording' : ''}`}
