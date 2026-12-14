@@ -533,7 +533,7 @@ body {
   border-right: 1px solid var(--border);
   padding: 16px 14px 14px;
   gap: 12px;
-  backdrop-filter: blur(16px);
+  /* sem backdrop-filter: com o fundo quase opaco o desfoque não aparece, mas custa GPU a cada quadro (pesado no Windows) */
   transition: width 0.16s ease, padding 0.16s ease;
 }
 
@@ -7957,7 +7957,6 @@ body.docs-resizing .split-divider::after {
   padding: 8px 12px 8px 16px;
   border-bottom: 1px solid var(--border);
   background: rgba(var(--panel-rgb), 0.72);
-  backdrop-filter: blur(16px);
 }
 
 .split-pane-picker {

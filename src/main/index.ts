@@ -156,7 +156,6 @@ import type {
   TerminalTarget,
   AutomationHookEvent
 } from '../shared/types'
-import { LocalServerWatcher } from '../shared/localUrls'
 import type {
   AppSettings,
   BackgroundState,
@@ -398,32 +397,15 @@ function respondPermission(permissionId: string, decision: PermissionDecision, e
   pendingPermissions.get(permissionId)?.(decision, edited)
 }
 
-const localServerWatchers = new Map<string, LocalServerWatcher>()
-
 /** O que o Claude precisa saber para usar o navegador interno em vez do navegador do sistema. */
 const BROWSER_PROMPT =
   'Navegador interno: o OsvaCode tem um navegador embutido, no painel ao lado do chat, que o usuário está vendo. ' +
   `Ele é controlado pelas ferramentas do servidor MCP "${BROWSER_MCP_NAME}" ` +
   '(osva_browser_navigate, osva_browser_get_text, osva_browser_elements, osva_browser_click, osva_browser_type, osva_browser_screenshot, osva_browser_eval…). ' +
-  'Para abrir, ver ou testar uma página — principalmente apps rodando no computador (localhost) — use essas ferramentas. ' +
+  'Quando o usuário pedir para abrir, ver ou testar uma página — principalmente apps rodando no computador (localhost) — use essas ferramentas. ' +
   'Não use `open`, `xdg-open`, `start` nem outro navegador ou automação (Chrome, Playwright) para isso, a menos que o usuário peça. ' +
-  'Quando um servidor de desenvolvimento anunciar o endereço (ex.: "Local: http://localhost:5173"), ele já abre sozinho nesse navegador.'
-
-/** Quando um servidor de dev anuncia o endereço no terminal, ele já abre no navegador interno. */
-function watchTerminalForLocalServer(event: TerminalEvent): void {
-  if (event.type === 'exit') {
-    localServerWatchers.delete(event.sessionId)
-    return
-  }
-  if (event.type !== 'data') return
-  let watcher = localServerWatchers.get(event.sessionId)
-  if (!watcher) {
-    watcher = new LocalServerWatcher()
-    localServerWatchers.set(event.sessionId, watcher)
-  }
-  const urls = watcher.push(event.data)
-  if (urls.length > 0) revealLocalApp(urls[0])
-}
+  'O navegador interno nunca abre sozinho: links e servidores de desenvolvimento (ex.: "Local: http://localhost:5173") não o abrem. ' +
+  'Só navegue nele quando o usuário pedir; caso contrário, apenas informe o endereço.'
 
 function sendToWindow(channel: string, payload: unknown): void {
   if (!mainWindow || mainWindow.isDestroyed() || mainWindow.webContents.isDestroyed()) return
@@ -954,10 +936,7 @@ function registerIpc(): void {
           emit,
           requestPermission,
           signal: controller.signal,
-          browserMcp,
-          onLocalServer: (url) => {
-            revealLocalApp(url)
-          }
+          browserMcp
         }).finally(() => endChatRequest(requestId))
         return
       }
@@ -1255,7 +1234,6 @@ function registerIpc(): void {
   setTerminalEventSink((event) => {
     remoteHost?.onTerminalEvent(event)
     sendToWindow('terminal:event', event)
-    watchTerminalForLocalServer(event)
   })
   ipcMain.handle('terminal:tools', () => detectTerminalTools())
   ipcMain.handle('cli:limits', (_event, fresh?: boolean) => readCliLimits(settings.terminal, fresh === true))

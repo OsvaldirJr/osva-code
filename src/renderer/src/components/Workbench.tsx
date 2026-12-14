@@ -20,6 +20,7 @@ import {
   X
 } from 'lucide-react'
 import type {
+  BrowserBounds,
   BrowserState,
   DiffLine,
   FileChange,
@@ -38,6 +39,9 @@ import { IntegratedTerminal } from './IntegratedTerminal'
 import { REVEAL_LABEL, openItemMenu } from '../revealPath'
 
 import { folderLabel as folderName } from '../App'
+
+/** Propriedades de CSS cuja transição pode mudar o tamanho ou a posição do painel do navegador. */
+const LAYOUT_PROPERTY = /^(width|height|min-|max-|flex|margin|padding|inset|left|right|top|bottom|transform|translate|grid|all$)/
 
 export type WorkbenchTab = 'files' | 'changes' | 'artifacts' | 'browser' | 'game' | 'terminal'
 
@@ -340,18 +344,33 @@ export function Workbench({
       if (embedded) void window.api.setBrowserBounds(null)
       return
     }
+    // No Windows, mover a view nativa roda na thread que também entrega teclado e mouse à
+    // janela. Mandar uma posição a cada quadro enfileirava esses movimentos e a janela
+    // inteira deixava de responder. Agora vai no máximo um pedido por vez; enquanto ele
+    // não volta, só a posição mais recente fica guardada para o próximo.
+    let disposed = false
+    let sending = false
+    let queued: BrowserBounds | null = null
+    const sendBounds = (bounds: BrowserBounds): void => {
+      if (sending) {
+        queued = bounds
+        return
+      }
+      sending = true
+      void window.api.setBrowserBounds(bounds).finally(() => {
+        sending = false
+        const next = queued
+        queued = null
+        if (next && !disposed) sendBounds(next)
+      })
+    }
     let last = ''
     const report = (): void => {
       const rect = node.getBoundingClientRect()
       const key = [rect.x, rect.y, rect.width, rect.height].map(Math.round).join(',')
       if (key === last) return
       last = key
-      void window.api.setBrowserBounds({
-        x: rect.x,
-        y: rect.y,
-        width: rect.width,
-        height: rect.height
-      })
+      sendBounds({ x: rect.x, y: rect.y, width: rect.width, height: rect.height })
     }
     // O ResizeObserver só vê mudança de tamanho. Quando o menu lateral abre ou fecha
     // (largura animada), o painel muda de lugar com o mesmo tamanho e a página ficava
@@ -368,16 +387,23 @@ export function Workbench({
       framesLeft = 30 // ~0,5 s: cobre as transições do layout (até 0,25 s)
       if (!frame) frame = requestAnimationFrame(tick)
     }
+    // Transições de cor, opacidade ou sombra (hover, botões, indicadores do chat) acontecem o
+    // tempo todo e não movem o painel: só as de tamanho e posição disparam o acompanhamento.
+    const onLayoutEvent = (event: Event): void => {
+      if (event instanceof TransitionEvent && !LAYOUT_PROPERTY.test(event.propertyName)) return
+      follow()
+    }
     follow()
     const observer = new ResizeObserver(follow)
     observer.observe(node)
     observer.observe(document.body)
     const layoutEvents = ['resize', 'transitionrun', 'transitionend', 'animationend'] as const
-    for (const name of layoutEvents) window.addEventListener(name, follow, true)
+    for (const name of layoutEvents) window.addEventListener(name, onLayoutEvent, true)
     return () => {
+      disposed = true
       if (frame) cancelAnimationFrame(frame)
       observer.disconnect()
-      for (const name of layoutEvents) window.removeEventListener(name, follow, true)
+      for (const name of layoutEvents) window.removeEventListener(name, onLayoutEvent, true)
       void window.api.setBrowserBounds(null)
     }
   }, [embedded, tab, hidden])
