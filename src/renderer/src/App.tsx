@@ -98,6 +98,8 @@ import {
 import type { CanvaDesign } from '../../shared/canva'
 import { clipExcerpt, quoteReply, replySuggestions } from './replySuggestions'
 import { createTextStore, useTextSelector } from './composerText'
+import { useStickToBottom } from './stickToBottom'
+import { useVoiceDictation } from './media/dictation'
 import { ComposerTextarea } from './components/ComposerTextarea'
 import type { MediaInfo } from '../../shared/media'
 import { MediaEditor, type MediaOutput } from './media/MediaEditor'
@@ -1648,11 +1650,16 @@ export default function App(): JSX.Element {
   }, [usageOpen, addOpen])
   const [attachments, setAttachments] = useState<DraftAttachment[]>([])
   const [mediaQueue, setMediaQueue] = useState<MediaInfo[]>([])
-  const [isRecording, setIsRecording] = useState(false)
   const composerRef = useRef<HTMLTextAreaElement>(null)
   /** Trecho de uma resposta que a próxima mensagem cita ("Responder"). */
   const [replyTo, setReplyTo] = useState<{ conversationId: string; messageId: string; excerpt: string } | null>(null)
-  const recognitionRef = useRef<any>(null)
+  // ditado: grava o microfone e põe a transcrição (Whisper local) no fim do campo
+  const dictation = useVoiceDictation((spoken) => {
+    composerText.set((prev) => prev + (prev === '' || /\s$/.test(prev) ? '' : ' ') + spoken)
+    requestAnimationFrame(() => composerRef.current?.focus())
+  })
+  const isRecording = dictation.state.status === 'recording'
+  const toggleRecording = dictation.toggle
 
   const [remoteChats, setRemoteChats] = useState<RemoteChatStub[]>([])
 
@@ -1670,7 +1677,8 @@ export default function App(): JSX.Element {
   const conversationsOwner = useRef<string | null>(null)
   // requestId de simplificação -> conversa e mensagem sendo reescrita
   const simplifyTargets = useRef(new Map<string, { conversationId: string; messageId: string }>())
-  const scrollRef = useRef<HTMLDivElement>(null)
+  // a conversa da tela acompanha o fim, inclusive quando o conteúdo muda de altura depois
+  const chatScroll = useStickToBottom(activeId)
   // retomada automática após interrupção (ex.: o computador dormiu)
   const autoResumeCount = useRef(new Map<string, number>())
   const retryRef = useRef<(conversationId: string) => void>(() => {})
@@ -1692,7 +1700,7 @@ export default function App(): JSX.Element {
   const [resumingIds, setResumingIds] = useState<string[]>([])
   const autoResumeTimers = useRef(new Map<string, number>())
   const [runningSince, setRunningSince] = useState<Record<string, number>>({})
-  const stickToBottomRef = useRef(true)
+  const stickToBottomRef = chatScroll.stickRef
 
   const clearAutoResume = useCallback((conversationId: string) => {
     const timer = autoResumeTimers.current.get(conversationId)
@@ -1976,31 +1984,6 @@ export default function App(): JSX.Element {
     void window.api.getSession().then((s) => setSession(s))
     void window.api.getMcpStatus().then(setMcpStatus)
 
-    if ('webkitSpeechRecognition' in window) {
-      const SpeechRecognition = (window as any).webkitSpeechRecognition
-      const recognition = new SpeechRecognition()
-      recognition.continuous = true
-      recognition.interimResults = true
-      recognition.lang = 'pt-BR'
-
-      recognition.onresult = (event: any) => {
-        let finalTranscript = ''
-        for (let i = event.resultIndex; i < event.results.length; ++i) {
-          if (event.results[i].isFinal) {
-            finalTranscript += event.results[i][0].transcript
-          }
-        }
-        if (finalTranscript) {
-          setInput((prev) => prev + (prev.endsWith(' ') || prev === '' ? '' : ' ') + finalTranscript)
-        }
-      }
-
-      recognition.onend = () => {
-        setIsRecording(false)
-      }
-
-      recognitionRef.current = recognition
-    }
     return window.api.onTunnel((url) => {
       setTunnelUrl(url)
       setTunnelBusy(false)
@@ -2657,6 +2640,24 @@ export default function App(): JSX.Element {
     setAttachments((prev) => [...prev, ...next])
   }, [])
 
+  /** Imagens coladas (Ctrl+V de um print) ou arrastadas para o campo viram anexos. */
+  const attachImageFiles = useCallback(async (files: File[]): Promise<void> => {
+    const next: DraftAttachment[] = []
+    for (const [index, file] of files.entries()) {
+      const dataUrl = await new Promise<string | null>((resolve) => {
+        const reader = new FileReader()
+        reader.onload = () => resolve(typeof reader.result === 'string' ? reader.result : null)
+        reader.onerror = () => resolve(null)
+        reader.readAsDataURL(file)
+      })
+      if (!dataUrl) continue
+      const extension = file.type.split('/')[1] ?? 'png'
+      const name = file.name && file.name !== 'image.png' ? file.name : `imagem-colada-${Date.now()}-${index + 1}.${extension}`
+      next.push({ kind: 'image', id: crypto.randomUUID(), name, dataUrl: await shrinkImage(dataUrl) })
+    }
+    if (next.length > 0) setAttachments((prev) => [...prev, ...next])
+  }, [])
+
   const closeMediaEditor = useCallback(() => {
     setMediaQueue((queue) => {
       if (queue[0]) void window.api.mediaClose(queue[0].id)
@@ -2861,25 +2862,6 @@ export default function App(): JSX.Element {
     [changeModeIn, sendToConversation]
   )
   const approvePlan = useCallback((next: PermissionMode) => approvePlanIn(activeIdRef.current, next), [approvePlanIn])
-
-  const toggleRecording = useCallback(() => {
-    if (!recognitionRef.current) {
-      alert('Seu navegador não suporta reconhecimento de voz.')
-      return
-    }
-    
-    if (isRecording) {
-      recognitionRef.current.stop()
-      setIsRecording(false)
-    } else {
-      try {
-        recognitionRef.current.start()
-        setIsRecording(true)
-      } catch (err) {
-        console.error(err)
-      }
-    }
-  }, [isRecording])
 
   const stopConversation = useCallback(
     (conversationId: string | null) => {
@@ -3930,15 +3912,10 @@ export default function App(): JSX.Element {
         : lastMsg.id
     : ''
 
+  const followChat = chatScroll.follow
   useEffect(() => {
-    stickToBottomRef.current = true
-  }, [activeId])
-
-  useEffect(() => {
-    if (!stickToBottomRef.current) return
-    const el = scrollRef.current
-    if (el) el.scrollTop = el.scrollHeight
-  }, [activeId, messages.length, lastMsgSig, activeWaitingModel, activeCompacting, activeResuming])
+    followChat()
+  }, [followChat, activeId, messages.length, lastMsgSig, activeWaitingModel, activeCompacting, activeResuming])
 
   const documentsOpen = section === 'chats' && workbenchOpen
 
@@ -4437,11 +4414,8 @@ export default function App(): JSX.Element {
         ) : (
         <div
           className="chat"
-          ref={scrollRef}
-          onScroll={(e) => {
-            const el = e.currentTarget
-            stickToBottomRef.current = el.scrollHeight - el.scrollTop - el.clientHeight <= 72
-          }}
+          ref={chatScroll.ref}
+          onScroll={chatScroll.onScroll}
         >
           {messages.length === 0 && (
             <div className="empty-state">
@@ -4770,6 +4744,27 @@ export default function App(): JSX.Element {
             </div>
           )}
 
+          {dictation.state.status !== 'idle' && (
+            <div
+              className={`composer-dictation ${dictation.state.status === 'error' ? 'error' : ''}`}
+              role={dictation.state.status === 'error' ? 'alert' : 'status'}
+            >
+              <Mic size={13} />
+              <span className="composer-dictation-text">
+                {dictation.state.status === 'recording'
+                  ? 'Gravando… clique no microfone para parar e transcrever.'
+                  : dictation.state.status === 'transcribing'
+                    ? `${dictation.state.label}${dictation.state.progress != null ? ` ${Math.round(dictation.state.progress * 100)}%` : ''}`
+                    : dictation.state.message}
+              </span>
+              {dictation.state.status === 'error' && (
+                <button type="button" title="Fechar" onClick={dictation.dismissError}>
+                  <X size={12} />
+                </button>
+              )}
+            </div>
+          )}
+
           <div className={`composer ${terminalModeActive ? 'terminal-target-active' : ''}`}>
             {slashOpen && (
               <SlashMenu
@@ -4826,6 +4821,23 @@ export default function App(): JSX.Element {
               }
               onTextChange={() => {
                 if (slashDismissed) setSlashDismissed(false)
+              }}
+              onPaste={(e) => {
+                if (composerDestination !== 'model' || busy) return
+                const images = Array.from(e.clipboardData.files).filter((file) => file.type.startsWith('image/'))
+                if (images.length === 0) return
+                e.preventDefault()
+                void attachImageFiles(images)
+              }}
+              onDragOver={(e) => {
+                if (composerDestination === 'model' && e.dataTransfer.types.includes('Files')) e.preventDefault()
+              }}
+              onDrop={(e) => {
+                if (composerDestination !== 'model' || busy) return
+                const images = Array.from(e.dataTransfer.files).filter((file) => file.type.startsWith('image/'))
+                if (images.length === 0) return
+                e.preventDefault()
+                void attachImageFiles(images)
               }}
               onKeyDown={(e) => {
                 // o App não re-renderiza a cada tecla: o texto atual vem sempre do store
@@ -4952,13 +4964,19 @@ export default function App(): JSX.Element {
                       <ArrowUp size={16} />
                     </button>
                   )}
-                  {(inputBlank && attachments.length === 0) || isRecording ? (
+                  {(inputBlank && attachments.length === 0) || dictation.state.status !== 'idle' ? (
                     <button
                       type="button"
                       className={`composer-icon-btn ${isRecording ? 'recording' : ''}`}
-                      title="Gravar áudio"
+                      title={
+                        isRecording
+                          ? 'Parar e transcrever'
+                          : dictation.state.status === 'transcribing'
+                            ? dictation.state.label
+                            : 'Ditar mensagem'
+                      }
                       onClick={toggleRecording}
-                      disabled={!composerEnabled}
+                      disabled={!composerEnabled || dictation.state.status === 'transcribing'}
                     >
                       <Mic size={15} />
                     </button>

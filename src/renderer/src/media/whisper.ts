@@ -47,6 +47,21 @@ function getWorker(): Worker {
   return worker
 }
 
+/** Modelo rápido usado no ditado e nos áudios do celular (baixado só na primeira vez). */
+export const QUICK_WHISPER_MODEL = 'onnx-community/whisper-base'
+
+/** Transcreve um áudio já aberto pelo processo principal (ex.: o que veio do celular). */
+export async function transcribeMedia(
+  media: import('../../../shared/media').MediaInfo,
+  language: string | null = 'portuguese'
+): Promise<string> {
+  const pcm = await window.api.mediaPcm(media.id, 0, media.duration > 0 ? media.duration : 600)
+  const audio = new Float32Array(pcm.buffer.slice(pcm.byteOffset, pcm.byteOffset + pcm.byteLength))
+  if (audio.length === 0) return ''
+  const result = await transcribe(audio, QUICK_WHISPER_MODEL, language, () => {})
+  return result.text.trim()
+}
+
 export function transcribe(
   audio: Float32Array,
   model: string,

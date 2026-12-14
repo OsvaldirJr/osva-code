@@ -9,10 +9,12 @@ import type {
   RemoteConversation,
   RemoteHostState,
   RemoteMessage,
+  RemoteRendererCommand,
   RemoteSessionSummary,
   RemoteSnapshot
 } from '../../shared/remote'
 import type { Conversation, UiMessage } from './App'
+import { transcribeMedia } from './media/whisper'
 
 /** Intervalo mínimo entre dois envios (o primeiro sai na hora, o último nunca se perde). */
 const PUBLISH_INTERVAL_MS = 250
@@ -20,7 +22,7 @@ const PUBLISH_INTERVAL_MS = 250
 const MAX_MESSAGES = 150
 const PREVIEW_MAX = 140
 
-type SendPayload = { text: string; titleSource: string; mode: PermissionMode }
+type SendPayload = { text: string; images?: { dataUrl: string }[]; titleSource: string; mode: PermissionMode }
 
 interface MirrorInputs {
   conversations: Conversation[]
@@ -139,6 +141,45 @@ export function buildRemoteSnapshot(inputs: MirrorInputs, watched: ReadonlySet<s
   }
 }
 
+/**
+ * Põe a mensagem do celular na conversa pedida (sem trocar a conversa da tela). O áudio é
+ * transcrito aqui com o Whisper local e entra como texto; as fotos vão como imagens.
+ */
+async function deliverPrompt(
+  command: Extract<RemoteRendererCommand, { type: 'prompt' }>,
+  options: () => RemoteMirrorOptions
+): Promise<void> {
+  const reject = (message: string): void => window.api.remotePromptRejected(command.conversationId, message)
+  const typed = command.text.trim()
+  let spoken = ''
+  if (command.audio) {
+    try {
+      spoken = await transcribeMedia(command.audio)
+    } catch (err) {
+      reject(`O computador não conseguiu transcrever o áudio: ${err instanceof Error ? err.message : String(err)}`)
+      return
+    } finally {
+      void window.api.mediaClose(command.audio.id)
+    }
+    if (!spoken && !typed && !command.images?.length) {
+      reject('Não deu para entender o áudio. Tente gravar de novo, mais perto do microfone.')
+      return
+    }
+  }
+  const images = command.images ?? []
+  const parts = [typed, spoken, ...images.map((_, index) => `[Imagem anexada: foto ${index + 1} do celular]`)]
+  const text = parts.filter(Boolean).join('\n\n')
+  if (!text) return
+  const current = options()
+  const sent = current.sendToConversation(command.conversationId, {
+    text,
+    images,
+    titleSource: typed || spoken || 'Imagem do celular',
+    mode: current.modeFor(command.conversationId)
+  })
+  if (!sent) reject('O computador não aceitou a mensagem: a conversa está respondendo ou não tem pasta.')
+}
+
 function hasConnectedDevice(state: RemoteHostState | null): boolean {
   return Boolean(state?.enabled && state.devices.some((device) => device.connected))
 }
@@ -177,23 +218,9 @@ export function useRemoteMirror(options: RemoteMirrorOptions): void {
         case 'watch':
           setWatched(new Set(command.conversationIds))
           break
-        case 'prompt': {
-          const text = command.text.trim()
-          if (!text) break
-          // Não troca a conversa da tela: a mensagem entra na conversa pedida, onde quer que ela esteja.
-          const sent = current.sendToConversation(command.conversationId, {
-            text,
-            titleSource: text,
-            mode: current.modeFor(command.conversationId)
-          })
-          if (!sent) {
-            window.api.remotePromptRejected(
-              command.conversationId,
-              'O computador não aceitou a mensagem: a conversa está respondendo ou não tem pasta.'
-            )
-          }
+        case 'prompt':
+          void deliverPrompt(command, () => optionsRef.current)
           break
-        }
         case 'start': {
           const text = command.text.trim()
           const id = text ? current.startConversation(command.folder, text) : null
