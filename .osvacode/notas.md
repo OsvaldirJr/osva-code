@@ -56,6 +56,10 @@
 - Os MCPs dos plugins chegam ao Claude CLI por `--mcp-config` (arquivo temporário 0600 em `runClaude`); os outros CLIs (ACP) ainda não recebem.
 - Plugin ClickUp: `src/main/clickupMcp.ts` (ferramentas `conversas_do_dia`, `clickup_listar_locais`, `clickup_buscar_cards`, `clickup_criar_card`; cards levam a tag `osvacode`) + ação embutida `/clickup-dia` em `slashCommands.ts`. As mensagens não têm data: o trecho do dia é estimado pelos `startedAt` das ferramentas.
 
+## Navegador interno
+- É uma `WebContentsView` nativa (`src/main/browser.ts`) posicionada pelo `Workbench.tsx` via `setBrowserBounds`: fica sempre por cima do HTML, z-index não adianta. Modais de tela cheia o escondem pela prop `covered`; cartões/menus flutuantes que possam cair sobre o painel chamam `useCoverBrowser(aberto)` (`renderer/src/browserCover.ts`). Já usam: cartões do rodapé de uso (`UsageFooter`).
+- A posição é seguida quadro a quadro por ~0,5 s após mudanças de layout (o menu lateral anima a largura e move o painel sem mudar o tamanho).
+
 ## Desempenho do chat
 - O texto do campo do chat é estado do `App` (componente enorme): cada tecla redesenha o App. Por isso `MessageView`, `ToolCallCard`, `ToolActivityGroup` e `AgentCard` são `memo`; os callbacks passados a eles precisam continuar estáveis (`useCallback`).
 

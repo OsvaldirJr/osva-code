@@ -30,6 +30,7 @@ import type {
   WorkspaceFileStatus
 } from '../../../shared/types'
 import { artifactFromChange, type Artifact, type ArtifactDraft, type ArtifactSource } from '../artifacts'
+import { useBrowserCovered } from '../browserCover'
 import { ArtifactPanel } from './ArtifactPanel'
 import { FileEditor } from './FileEditor'
 import { GamePreview } from './GamePreview'
@@ -207,6 +208,9 @@ export function Workbench({
   const saveDocRef = useRef<(() => Promise<void>) | null>(null)
   const [terminalSubView, setTerminalSubView] = useState<'interactive' | 'model-logs'>('interactive')
   const embedded = typeof window.api?.setBrowserBounds === 'function'
+  // modais de tela cheia chegam por `covered`; cartões flutuantes (rodapé etc.) pelo browserCover
+  const floatingCover = useBrowserCovered()
+  const hidden = covered || floatingCover
 
   const refreshGitStatus = (): void => {
     if (!folder || typeof window.api?.gitStatus !== 'function') return
@@ -332,7 +336,7 @@ export function Workbench({
 
   useEffect(() => {
     const node = viewportRef.current
-    if (!embedded || !node || tab !== 'browser' || covered) {
+    if (!embedded || !node || tab !== 'browser' || hidden) {
       if (embedded) void window.api.setBrowserBounds(null)
       return
     }
@@ -376,7 +380,7 @@ export function Workbench({
       for (const name of layoutEvents) window.removeEventListener(name, follow, true)
       void window.api.setBrowserBounds(null)
     }
-  }, [embedded, tab, covered])
+  }, [embedded, tab, hidden])
 
   const selected = changes.find((change) => change.path === selectedPath) ?? null
 
