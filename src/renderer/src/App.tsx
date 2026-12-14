@@ -2813,11 +2813,11 @@ export default function App(): JSX.Element {
     [beginRun, clearAutoResume, endRun, patchConversation]
   )
 
-  const send = useCallback(async () => {
-    const baseText = input.trim()
+  const sendText = useCallback(async (raw: string) => {
+    const baseText = raw.trim()
     if (composerDestination !== 'model') {
       if (!baseText) return
-      const rawText = input.trimEnd()
+      const rawText = raw.trimEnd()
       setInput('')
       sendToTerminal(composerDestination, rawText)
       return
@@ -2847,7 +2847,8 @@ export default function App(): JSX.Element {
     setInput('')
     setAttachments([])
     if (reply && baseText) setReplyTo(null)
-  }, [input, busy, active, activeReady, attachments, mode, composerDestination, sendToTerminal, linkedArtifact, sendToConversation, replyTo])
+  }, [busy, active, activeReady, attachments, mode, composerDestination, sendToTerminal, linkedArtifact, sendToConversation, replyTo])
+  const send = useCallback(() => sendText(input), [sendText, input])
 
   /** Aprova o plano: a conversa passa ao modo de execução escolhido e o agente começa a executar. */
   const approvePlanIn = useCallback(
@@ -4763,18 +4764,22 @@ export default function App(): JSX.Element {
             <div className="quick-replies" role="list" aria-label="Sugestões de resposta">
               {quickReplies.map((suggestion, index) => (
                 <button
-                  key={suggestion}
+                  key={suggestion.label}
                   type="button"
                   role="listitem"
                   className="quick-reply"
-                  title="Preenche o campo com esta resposta"
-                  onClick={() => {
-                    setInput(suggestion)
-                    requestAnimationFrame(() => composerRef.current?.focus())
+                  title={`${suggestion.message}\n\nClique para enviar · Shift+clique para editar antes`}
+                  onClick={(event) => {
+                    if (event.shiftKey) {
+                      setInput(suggestion.message)
+                      requestAnimationFrame(() => composerRef.current?.focus())
+                      return
+                    }
+                    void sendText(suggestion.message)
                   }}
                 >
                   {index === 0 && <kbd>Tab</kbd>}
-                  {suggestion}
+                  <span className="quick-reply-text">{suggestion.label}</span>
                 </button>
               ))}
             </div>
@@ -4828,7 +4833,7 @@ export default function App(): JSX.Element {
                   : terminalModeActive
                     ? 'Digite um comando para passar ao terminal integrado…'
                     : !busy && quickReplies.length > 0
-                      ? `${quickReplies[0]}  ·  Tab para usar`
+                      ? `${quickReplies[0].label}  ·  Tab para usar`
                       : messages.length > 0
                       ? 'Envie uma continuação  ·  / para ações e skills'
                       : 'Envie uma mensagem  ·  / para ações e skills'
@@ -4867,12 +4872,12 @@ export default function App(): JSX.Element {
                   !terminalModeActive &&
                   !busy &&
                   quickReplies.length > 0 &&
-                  (input === '' || quickReplies.includes(input))
+                  (input === '' || quickReplies.some((item) => item.message === input))
                 ) {
                   // Tab preenche com a sugestão; Tab de novo passa para a próxima
                   e.preventDefault()
-                  const at = quickReplies.indexOf(input)
-                  setInput(quickReplies[(at + 1) % quickReplies.length])
+                  const at = quickReplies.findIndex((item) => item.message === input)
+                  setInput(quickReplies[(at + 1) % quickReplies.length].message)
                   return
                 }
                 if (e.key === 'Escape' && activeReply && input === '') {
