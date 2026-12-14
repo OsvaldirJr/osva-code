@@ -20,6 +20,24 @@ interface CommandBody {
 }
 
 const BUILTIN_ACTIONS: Record<string, CommandBody> = {
+  'clickup-dia': {
+    description: 'Resume as conversas do dia e cria cards no ClickUp (plugin ClickUp)',
+    body:
+      'Registre no ClickUp o que eu fiz no dia. Data e instruções extras: $ARGUMENTOS (sem data = hoje).\n\n' +
+      'Use as ferramentas do plugin ClickUp:\n' +
+      '1. Chame `conversas_do_dia` com a data. Se não houver conversas, diga isso e pare.\n' +
+      '2. Chame `clickup_buscar_cards` com a mesma data para ver o que já foi registrado; não repita cards ' +
+      'que já existem (se o card do projeto já existe, diga e pule). Se faltar a lista, chame ' +
+      '`clickup_listar_locais`, mostre as listas e pergunte em qual criar.\n' +
+      '3. Agrupe o trabalho por projeto (pasta; worktrees contam como o projeto principal). Ignore ' +
+      'conversas triviais (só perguntas rápidas sem resultado).\n' +
+      '4. Para cada projeto, chame `clickup_criar_card` com:\n' +
+      '   - nome: "[AAAA-MM-DD] <projeto> — <resumo em poucas palavras>"\n' +
+      '   - descricao em markdown com as seções: **Resumo** (2–3 frases), **O que foi feito** (lista), ' +
+      '**Arquivos e áreas tocados**, **Decisões**, **Pendências / próximos passos** e **Conversas** ' +
+      '(títulos das conversas de origem). Seja fiel ao que aparece nas conversas; não invente.\n' +
+      '5. No fim, mostre uma lista com o nome e o link de cada card criado.'
+  },
   revisar: {
     description: 'Revisa código: bugs, segurança, legibilidade',
     body:

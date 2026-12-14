@@ -771,6 +771,7 @@ function registerIpc(): void {
           allowFileWrites: mode !== 'plan',
           mode: modeChannel,
           compact: options?.compact,
+          mcpServers: pluginMcpServers(settings.plugins?.installed),
           emit,
           requestPermission,
           signal: controller.signal

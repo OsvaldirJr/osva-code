@@ -29,6 +29,13 @@
 - Com qualquer túnel aberto (ou relay ligado) (Acesso remoto ou webhooks), `src/main/keepAwake.ts` segura o `powerSaveBlocker('prevent-display-sleep')`: monitor ligado e tela sem bloquear por inatividade. Ligado pelo `onState` do RemoteHost e pelo `refreshTray()` (todo caminho do túnel das automações passa por ele).
 - `mobile/` não tem node_modules instalado aqui: mudanças nele não dão para checar. Teste de ponta a ponta possível empacotando host+cliente com o esbuild do projeto e rodando no `electron.exe` com userData temporário.
 
+## Plugins e MCP
+- Plugins em `settings.plugins.installed` (`src/main/plugins.ts`). `BUILTIN_PLUGINS` aparecem no catálogo mesmo sem servidor; `mcp.command = 'builtin:<nome>'` vira `process.execPath` + `out/main/<arquivo>.js` com `ELECTRON_RUN_AS_NODE=1` e `OSVACODE_DATA_DIR=userData`. Cada servidor embutido é uma entrada extra do `main` em `electron.vite.config.ts`.
+- `PluginItem.settings` declara campos (token etc.); os valores ficam em `PluginItem.config` (texto puro no settings.json) e viram variáveis de ambiente do MCP. Formulário no "Instalados" do `PluginsPanel`.
+- `McpManager.sync` reinicia o servidor quando comando/args/env mudam.
+- Os MCPs dos plugins chegam ao Claude CLI por `--mcp-config` (arquivo temporário 0600 em `runClaude`); os outros CLIs (ACP) ainda não recebem.
+- Plugin ClickUp: `src/main/clickupMcp.ts` (ferramentas `conversas_do_dia`, `clickup_listar_locais`, `clickup_buscar_cards`, `clickup_criar_card`; cards levam a tag `osvacode`) + ação embutida `/clickup-dia` em `slashCommands.ts`. As mensagens não têm data: o trecho do dia é estimado pelos `startedAt` das ferramentas.
+
 ## Desempenho do chat
 - O texto do campo do chat é estado do `App` (componente enorme): cada tecla redesenha o App. Por isso `MessageView`, `ToolCallCard`, `ToolActivityGroup` e `AgentCard` são `memo`; os callbacks passados a eles precisam continuar estáveis (`useCallback`).
 

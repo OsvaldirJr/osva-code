@@ -11,6 +11,7 @@ import type {
   CliLimit,
   CliLimits,
   FileChange,
+  McpServerConfig,
   PermissionKind,
   PermissionMode,
   PermissionPreview,
@@ -60,6 +61,8 @@ export interface CliRunOptions {
   mode?: ModeChannel
   /** Compacta o contexto em vez de responder (o Claude usa o /compact dele; os outros resumem). */
   compact?: boolean
+  /** Servidores MCP extras (plugins) entregues ao CLI; por enquanto só o Claude os recebe. */
+  mcpServers?: McpServerConfig[]
   emit: (event: StreamEvent) => void
   requestPermission: (request: PermissionRequest) => Promise<'allow' | 'deny'>
   signal: AbortSignal
@@ -1385,6 +1388,16 @@ async function runClaude(command: string[], options: CliRunOptions, cards: ToolC
   if (options.effort && /^[a-z]+$/.test(options.effort)) args.push('--effort', options.effort)
   if (resume && /^[\w-]+$/.test(resume.sessionId)) args.push('--resume', resume.sessionId)
   if (options.subagent && /^[\w:.-]+$/.test(options.subagent)) args.push('--agent', options.subagent)
+  const extraMcp = (options.mcpServers ?? []).filter((server) => server.enabled)
+  if (extraMcp.length > 0 && /--mcp-config/.test(help)) {
+    // o ambiente pode ter tokens: arquivo só do usuário, apagado junto com a pasta temporária
+    const mcpFile = join(temp, 'mcp.json')
+    const mcpServers = Object.fromEntries(
+      extraMcp.map((server) => [server.id, { command: server.command, args: server.args, env: server.env ?? {} }])
+    )
+    writeFileSync(mcpFile, JSON.stringify({ mcpServers }), { encoding: 'utf8', mode: 0o600 })
+    args.push('--mcp-config', mcpFile)
+  }
 
   try {
     await drive([...command, ...args], options, killTree, (child, finish, stderr) => {
