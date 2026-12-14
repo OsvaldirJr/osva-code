@@ -336,8 +336,12 @@ export function Workbench({
       if (embedded) void window.api.setBrowserBounds(null)
       return
     }
+    let last = ''
     const report = (): void => {
       const rect = node.getBoundingClientRect()
+      const key = [rect.x, rect.y, rect.width, rect.height].map(Math.round).join(',')
+      if (key === last) return
+      last = key
       void window.api.setBrowserBounds({
         x: rect.x,
         y: rect.y,
@@ -345,13 +349,31 @@ export function Workbench({
         height: rect.height
       })
     }
-    report()
-    const observer = new ResizeObserver(report)
+    // O ResizeObserver só vê mudança de tamanho. Quando o menu lateral abre ou fecha
+    // (largura animada), o painel muda de lugar com o mesmo tamanho e a página ficava
+    // presa na posição antiga, por cima do chat. Por isso, depois de qualquer mudança
+    // de layout, a posição é acompanhada quadro a quadro até a animação acabar.
+    let frame = 0
+    let framesLeft = 0
+    const tick = (): void => {
+      report()
+      framesLeft -= 1
+      frame = framesLeft > 0 ? requestAnimationFrame(tick) : 0
+    }
+    const follow = (): void => {
+      framesLeft = 30 // ~0,5 s: cobre as transições do layout (até 0,25 s)
+      if (!frame) frame = requestAnimationFrame(tick)
+    }
+    follow()
+    const observer = new ResizeObserver(follow)
     observer.observe(node)
-    window.addEventListener('resize', report)
+    observer.observe(document.body)
+    const layoutEvents = ['resize', 'transitionrun', 'transitionend', 'animationend'] as const
+    for (const name of layoutEvents) window.addEventListener(name, follow, true)
     return () => {
+      if (frame) cancelAnimationFrame(frame)
       observer.disconnect()
-      window.removeEventListener('resize', report)
+      for (const name of layoutEvents) window.removeEventListener(name, follow, true)
       void window.api.setBrowserBounds(null)
     }
   }, [embedded, tab, covered])
