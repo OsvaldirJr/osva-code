@@ -6,6 +6,7 @@ import type {
   ModelFlow,
   ProviderConfig
 } from './types'
+import { cliAgentLabel, cliChoiceValue, parseCliChoice, parseCliModel } from './types'
 
 /**
  * Compartilhamento de automatizações.
@@ -52,6 +53,8 @@ export interface SharedAutomation {
     kind: 'chat' | 'dev'
     /** Só o nome do modelo/orquestração, como dica. Nunca o id ou a chave. */
     modelHint?: string
+    /** Agente de CLI escolhido, no formato da lista de modelos (ex.: "cli:claude:opus"). */
+    cli?: string
     triggers: SharedTrigger[]
   }
 }
@@ -131,11 +134,15 @@ export function exportAutomation(
     }
   })
 
-  const flow = automation.flowId ? flows.find((item) => item.id === automation.flowId) : undefined
-  const provider = automation.providerId
-    ? providers.find((item) => item.id === automation.providerId)
-    : undefined
-  const modelHint = (flow?.name || provider?.name || '').trim()
+  const cliAgent = automation.cliAgent ?? null
+  const flow =
+    !cliAgent && automation.flowId ? flows.find((item) => item.id === automation.flowId) : undefined
+  const provider =
+    !cliAgent && automation.providerId ? providers.find((item) => item.id === automation.providerId) : undefined
+  const modelHint = cliAgent
+    ? cliAgentLabel(cliAgent, automation.cliModel)
+    : (flow?.name || provider?.name || '').trim()
+  const cli = cliAgent ? cliChoiceValue(cliAgent, automation.cliModel) : ''
 
   return {
     data: {
@@ -147,6 +154,7 @@ export function exportAutomation(
         prompt: prompt.text,
         kind: automation.kind === 'dev' ? 'dev' : 'chat',
         ...(modelHint ? { modelHint } : {}),
+        ...(cli ? { cli } : {}),
         triggers
       }
     },
@@ -222,6 +230,9 @@ export function parseShared(input: string): SharedAutomation {
   if (item.prompt.length > MAX_PROMPT) fail('O pedido da automatização é grande demais.')
   if (item.kind !== 'chat' && item.kind !== 'dev') fail('Campo "kind" deve ser "chat" ou "dev".')
   if (item.modelHint !== undefined && typeof item.modelHint !== 'string') fail('Campo "modelHint" inválido.')
+  if (item.cli !== undefined && (typeof item.cli !== 'string' || !parseCliChoice(item.cli))) {
+    fail('Campo "cli" inválido.')
+  }
   if (!Array.isArray(item.triggers)) fail('Campo "triggers" deve ser uma lista.')
   if (item.triggers.length > MAX_TRIGGERS) fail('Gatilhos demais na automatização.')
 
@@ -250,6 +261,7 @@ export function parseShared(input: string): SharedAutomation {
       prompt: item.prompt,
       kind: item.kind,
       ...(item.modelHint ? { modelHint: item.modelHint.slice(0, MAX_NAME) } : {}),
+      ...(typeof item.cli === 'string' ? { cli: item.cli.slice(0, MAX_NAME) } : {}),
       triggers
     }
   }
@@ -270,6 +282,8 @@ export function automationFromShared(
   }
 ): Automation {
   const { providers, flows, activeProviderId, activeFlowId, newId } = context
+  const cliAgent = shared.automation.cli ? parseCliChoice(shared.automation.cli) : null
+  const cliModel = cliAgent && shared.automation.cli ? parseCliModel(shared.automation.cli) : null
   const hint = shared.automation.modelHint?.trim().toLowerCase()
   const flow = hint ? flows.find((item) => item.name.trim().toLowerCase() === hint) : undefined
   const provider = hint && !flow ? providers.find((item) => item.name.trim().toLowerCase() === hint) : undefined
@@ -291,8 +305,12 @@ export function automationFromShared(
     prompt: shared.automation.prompt,
     kind: shared.automation.kind,
     enabled: false,
-    providerId: flow ? null : provider ? provider.id : activeFlowId ? null : activeProviderId,
-    flowId: flow ? flow.id : provider ? null : activeFlowId,
+    ...(cliAgent
+      ? { cliAgent, cliModel, providerId: null, flowId: null }
+      : {
+          providerId: flow ? null : provider ? provider.id : activeFlowId ? null : activeProviderId,
+          flowId: flow ? flow.id : provider ? null : activeFlowId
+        }),
     triggers: triggers.length ? triggers : [{ id: newId(), kind: 'manual', label: 'Quando eu rodar', createdAt: now }],
     runs: []
   }

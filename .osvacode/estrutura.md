@@ -1,7 +1,7 @@
 <!-- gerado automaticamente pelo OsvaCode a cada mensagem — não edite -->
 # Estrutura do projeto
 
-Atualizado em: 2026-12-14T17:51:24.398Z
+Atualizado em: 2026-12-15T16:58:48.866Z
 
 ```
 docs/
@@ -72,7 +72,6 @@ mobile/
     terminal/
       KeyBar.tsx
       TerminalView.tsx
-      xtermAssets.generated.ts
       xtermHtml.ts
     crypto.ts
     format.ts

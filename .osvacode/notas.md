@@ -20,6 +20,10 @@
 - Contas extras ficam em `settings.terminal.profiles` (pasta isolada em `~/.osvacode/cli-profiles/<agente>/<id>`, `src/main/cliProfiles.ts`); "Padrão" é a conta do sistema. `activeProfiles` é a conta ativa global.
 - Cada conversa pode fixar a sua em `Conversation.cliProfileId` (ausente = global; null = Padrão), escolhida no "+" das abas. Vai em `ChatSendOptions.cliProfileId` e o main aplica com `withConversationProfile()` antes do `runCliAgent`. O terminal integrado e os indicadores de uso continuam na conta global.
 
+## Automatizações
+- `Automation` escolhe UM executor: `cliAgent`/`cliModel` (CLI deste computador) > `flowId` > `providerId`. Escolher um limpa os outros (`AutomationsPanel.tsx`). `runAutomation` (`App.tsx`) manda `cliAgent`/`cliModel` no `sendChat`; sem pasta, o main roda o CLI em `<userData>/cli-chat` (`cliCwd`).
+- Compartilhamento (`shared/automationShare.ts`) leva o CLI no campo `cli` (ex.: `cli:claude:opus`), que não é segredo.
+
 ## Acesso remoto
 - Protocolo e criptografia em `src/shared/remote.ts` e `remoteCrypto.ts` (NaCl secretbox, pareamento por link/QR de uso único, chave por dispositivo).
 - Host (este PC acessado pelo celular ou por outro desktop): `src/main/remoteHost.ts`; dispositivos em `<userData>/remote.json`; a janela publica o espelho das conversas por `remoteMirror.ts`.
@@ -61,6 +65,7 @@
 - Plugins em `settings.plugins.installed` (`src/main/plugins.ts`). `BUILTIN_PLUGINS` aparecem no catálogo mesmo sem servidor; `mcp.command = 'builtin:<nome>'` vira `process.execPath` + `out/main/<arquivo>.js` com `ELECTRON_RUN_AS_NODE=1` e `OSVACODE_DATA_DIR=userData`. Cada servidor embutido é uma entrada extra do `main` em `electron.vite.config.ts`.
 - `PluginItem.settings` declara campos (token etc.); os valores ficam em `PluginItem.config` (texto puro no settings.json) e viram variáveis de ambiente do MCP. Formulário no "Instalados" do `PluginsPanel`.
 - `McpManager.sync` reinicia o servidor quando comando/args/env mudam.
+- Plugin com `mcp` = exatamente `npx -y https://….tgz` (sem dependências) roda de cópia local: `preparePluginPackages` (chamado no início e em todo `settings:save`, em segundo plano) baixa e extrai para `<userData>/plugin-packages/<id>/<hash da URL>/` (marca `.osvacode-ready.json` gravada por último; leitor de tar próprio, ignora links e caminhos fora da pasta) e apaga versões/plugins que saíram; quando fica pronto, chama `mcp.sync`. `pluginMcpServers` troca o comando por `process.execPath <bin>` + `ELECTRON_RUN_AS_NODE=1` (vale também para o Claude CLI). Sem cópia (falha, rede, com dependências) segue pelo npx; falha só tenta de novo após 10 min. Medido: npx ~4,1 s → local ~0,5 s.
 - Os MCPs dos plugins chegam ao Claude CLI por `--mcp-config` (arquivo temporário 0600 em `runClaude`); os outros CLIs (ACP) ainda não recebem.
 - Plugin ClickUp: `src/main/clickupMcp.ts` (ferramentas `conversas_do_dia`, `clickup_listar_locais`, `clickup_buscar_cards`, `clickup_criar_card`; cards levam a tag `osvacode`) + ação embutida `/clickup-dia` em `slashCommands.ts`. As mensagens não têm data: o trecho do dia é estimado pelos `startedAt` das ferramentas.
 
@@ -73,6 +78,11 @@
 - O texto do campo do chat fica num store fora do estado do `App` (`renderer/src/composerText.ts` + `components/ComposerTextarea.tsx`): cada tecla redesenha só o campo. O App lê apenas derivados com `useTextSelector` (`inputEmpty`, `inputBlank`, `slashText`) e, em eventos, o texto atual com `composerText.get()` — nunca guarde o texto numa variável de render do App (ficaria desatualizada).
 - `MessageView`, `ToolCallCard`, `ToolActivityGroup` e `AgentCard` são `memo`; os callbacks passados a eles precisam continuar estáveis (`useCallback`).
 - Evitar `backdrop-filter` em elementos grandes e sempre visíveis (custo de GPU alto no Windows).
+- Tokens do streaming são juntados no `onChatEvent` do `App.tsx` e aplicados a cada `TOKEN_FLUSH_MS` (40 ms); evento que não é token aplica antes os pendentes (ordem preservada).
+- Leituras periódicas (`cliUsage` 15 s, `cliLimits` 60 s) usam `keepIfSame` para não trocar o estado quando nada mudou.
+- Processo principal: NUNCA `execFileSync`/`spawnSync` em caminho periódico ou de IPC frequente — trava a janela inteira. `listCliUsage` (`terminal.ts`) lê os processos com um `tasklist` assíncrono (cache 10 s) e os CLIs instalados com cache de 60 s. Um `tasklist` leva ~0,8–2 s no Windows.
+- Toda gravação de configurações (até ligar uma automação) chama `mcp.sync` no `settings:save`. `McpManager.sync` (`src/main/mcp.ts`) enfileira as chamadas (evita servidor em dobro), sobe os servidores em paralelo e não relança um que falhou com a mesma configuração antes de `FAILED_RETRY_MS` (60 s).
+- Telas com leitura periódica (ex.: `BotsPanel`, a cada 1,5 s) só trocam o estado se a lista mudou; senão redesenham e rolam a conversa para o fim à toa.
 
 ## Ações das mensagens do usuário
 - Embaixo do balão (`UserMessage` em `MessageView.tsx`): fork (`forkFrom`), reexecutar (`rerunFrom`), editar (`editAndResend`) e copiar. Reexecutar/editar usam `retryConversation(id, { messageId, content? })` em `App.tsx`.
