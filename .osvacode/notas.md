@@ -59,7 +59,7 @@
 
 ## Plugins e MCP
 - Plugins em `settings.plugins.installed` (`src/main/plugins.ts`). `BUILTIN_PLUGINS` aparecem no catálogo mesmo sem servidor; `mcp.command = 'builtin:<nome>'` vira `process.execPath` + `out/main/<arquivo>.js` com `ELECTRON_RUN_AS_NODE=1` e `OSVACODE_DATA_DIR=userData`. Cada servidor embutido é uma entrada extra do `main` em `electron.vite.config.ts`.
-- `PluginItem.settings` declara campos (token etc.); os valores ficam em `PluginItem.config` (texto puro no settings.json) e viram variáveis de ambiente do MCP. Formulário no "Instalados" do `PluginsPanel`.
+- `PluginItem.settings` declara campos (token etc.); os valores ficam em `PluginItem.config` (texto puro no settings.json) e viram variáveis de ambiente do MCP. Formulário no "Instalados" do `PluginsPanel`. `required: true` (validado por `missingPluginSettings` em `shared/types.ts`): o MCP não sobe enquanto faltar, a tela marca "falta configurar" e não salva vazio. A tela usa os `settings` do catálogo atual (gravados no item ao salvar), para plugins instalados antes de pedirem campos. O site (`validateSettings` em `plugins-site/server.js`) aceita e repassa `settings` no manifesto.
 - `McpManager.sync` reinicia o servidor quando comando/args/env mudam.
 - Os MCPs dos plugins chegam ao Claude CLI por `--mcp-config` (arquivo temporário 0600 em `runClaude`); os outros CLIs (ACP) ainda não recebem.
 - Plugin ClickUp: `src/main/clickupMcp.ts` (ferramentas `conversas_do_dia`, `clickup_listar_locais`, `clickup_buscar_cards`, `clickup_criar_card`; cards levam a tag `osvacode`) + ação embutida `/clickup-dia` em `slashCommands.ts`. As mensagens não têm data: o trecho do dia é estimado pelos `startedAt` das ferramentas.
