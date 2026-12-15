@@ -5,6 +5,7 @@ import { mkdir, readdir, readFile, rename, rm, writeFile } from 'fs/promises'
 import { basename, dirname, isAbsolute, join, relative, resolve } from 'path'
 import { promisify } from 'util'
 import { gunzip } from 'zlib'
+import { missingPluginSettings } from '../shared/types'
 import type { McpServerConfig, PluginCatalogResult, PluginItem, PluginSetting } from '../shared/types'
 
 const gunzipAsync = promisify(gunzip)
@@ -28,6 +29,7 @@ export const BUILTIN_PLUGINS: PluginItem[] = [
         key: 'CLICKUP_API_TOKEN',
         label: 'Token da API do ClickUp',
         secret: true,
+        required: true,
         placeholder: 'pk_…',
         help: 'No ClickUp: avatar → Configurações → Apps → API Token → Gerar/Copiar.'
       },
@@ -71,6 +73,7 @@ function normalizeSettings(raw: unknown): PluginSetting[] {
       key,
       label,
       ...(obj.secret === true ? { secret: true } : {}),
+      ...(obj.required === true ? { required: true } : {}),
       ...(typeof obj.placeholder === 'string' ? { placeholder: obj.placeholder } : {}),
       ...(typeof obj.help === 'string' ? { help: obj.help } : {})
     })
@@ -210,6 +213,8 @@ export function pluginMcpServers(installed: PluginItem[] | undefined): McpServer
     // embutidos usam sempre a definição desta versão do app, não a cópia de quando foram instalados
     const definition = plugin.builtin ? (BUILTIN_PLUGINS.find((item) => item.id === plugin.id) ?? plugin) : plugin
     if (!definition.mcp?.command) continue
+    // falta token (ou outro campo obrigatório): o servidor só falharia; a tela de Plugins avisa o que preencher
+    if (missingPluginSettings(definition.settings, plugin.config).length > 0) continue
     const resolved = resolveMcp(definition.mcp)
     if (!resolved) continue
     const userEnv: Record<string, string> = {}

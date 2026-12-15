@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
-import { Check, Download, Plug, RefreshCw, Search, Server, Trash2 } from 'lucide-react'
-import type { PluginItem, PluginsConfig } from '../../../shared/types'
+import { Check, Download, KeyRound, Plug, RefreshCw, Search, Server, Trash2 } from 'lucide-react'
+import { missingPluginSettings } from '../../../shared/types'
+import type { PluginItem, PluginSetting, PluginsConfig } from '../../../shared/types'
 import { PluginLogo } from './PluginLogo'
 
 export function PluginsPanel({
@@ -60,6 +61,11 @@ export function PluginsPanel({
       serverUrl: serverUrl.trim(),
       installed: [...installed, { ...plugin, enabled: true }]
     })
+    // plugin que precisa de token: leva direto ao formulário dele
+    if (missingPluginSettings(plugin.settings, plugin.config).length > 0) {
+      setSearch('')
+      setTab('installed')
+    }
   }
 
   const togglePlugin = (id: string): void => {
@@ -71,10 +77,15 @@ export function PluginsPanel({
     })
   }
 
-  const savePluginConfig = (id: string, values: Record<string, string>): void => {
+  /** Campos do plugin: os do catálogo atual valem mais que a cópia de quando ele foi instalado. */
+  const settingsOf = (plugin: PluginItem): PluginSetting[] =>
+    catalog.find((item) => item.id === plugin.id)?.settings ?? plugin.settings ?? []
+
+  const savePluginConfig = (plugin: PluginItem, values: Record<string, string>): void => {
+    const settings = settingsOf(plugin)
     onSaveConfig({
       ...config,
-      installed: installed.map((item) => (item.id === id ? { ...item, config: values } : item))
+      installed: installed.map((item) => (item.id === plugin.id ? { ...item, settings, config: values } : item))
     })
   }
 
@@ -201,9 +212,14 @@ export function PluginsPanel({
                       <span className="plugin-badge">v{plugin.version}</span>
                       {plugin.category && <span className="plugin-badge">{plugin.category}</span>}
                       {plugin.mcp && <span className="plugin-badge accent">MCP</span>}
+                      {plugin.settings?.some((setting) => setting.required) && (
+                        <span className="plugin-badge" title="Depois de instalar, preencha o token na aba Instalados">
+                          <KeyRound size={11} /> Pede token
+                        </span>
+                      )}
                     </div>
                     <span>{plugin.description || 'Sem descrição.'}</span>
-                    {plugin.author && <span className="plugin-author">Por {plugin.author}</span>}
+                    {plugin.author &&<span className="plugin-author">Por {plugin.author}</span>}
                   </div>
                   {isInstalled ? (
                     <span className="plugin-installed-pill">
@@ -238,6 +254,8 @@ export function PluginsPanel({
         <ul className="auto-list">
           {visibleInstalled.map((plugin) => {
             const on = plugin.enabled !== false
+            const settings = settingsOf(plugin)
+            const missing = missingPluginSettings(settings, plugin.config)
             return (
               <li key={plugin.id} className="plugin-item">
                 <button
@@ -257,13 +275,24 @@ export function PluginsPanel({
                     <strong>{plugin.name}</strong>
                     <span className="plugin-badge">v{plugin.version}</span>
                     {plugin.mcp && <span className="plugin-badge accent">MCP</span>}
+                    {missing.length > 0 && (
+                      <span className="status err" title="O plugin só é ligado depois que este campo for preenchido">
+                        ● falta configurar
+                      </span>
+                    )}
                   </div>
                   <span>{plugin.description || 'Sem descrição.'}</span>
-                  {plugin.settings && plugin.settings.length > 0 && (
+                  {missing.length > 0 && (
+                    <span className="help">
+                      Preencha {missing.map((setting) => setting.label).join(', ')} e salve para o plugin funcionar.
+                    </span>
+                  )}
+                  {settings.length > 0 && (
                     <PluginSettingsForm
                       key={plugin.id}
-                      plugin={plugin}
-                      onSave={(values) => savePluginConfig(plugin.id, values)}
+                      settings={settings}
+                      saved={plugin.config ?? {}}
+                      onSave={(values) => savePluginConfig(plugin, values)}
                     />
                   )}
                 </div>
@@ -286,15 +315,16 @@ export function PluginsPanel({
 
 /** Campos pedidos pelo plugin (token, ids…). Os valores viram variáveis de ambiente do MCP dele. */
 function PluginSettingsForm({
-  plugin,
+  settings,
+  saved,
   onSave
 }: {
-  plugin: PluginItem
+  settings: PluginSetting[]
+  saved: Record<string, string>
   onSave: (values: Record<string, string>) => void
 }): JSX.Element {
-  const saved = plugin.config ?? {}
   const [draft, setDraft] = useState<Record<string, string>>(saved)
-  const settings = plugin.settings ?? []
+  const [error, setError] = useState('')
   const dirty = settings.some((setting) => (draft[setting.key] ?? '') !== (saved[setting.key] ?? ''))
 
   return (
@@ -306,24 +336,38 @@ function PluginSettingsForm({
           const value = draft[setting.key]?.trim()
           if (value) values[setting.key] = value
         }
+        const missing = missingPluginSettings(settings, values)
+        if (missing.length > 0) {
+          setError(`Preencha ${missing.map((setting) => setting.label).join(', ')}.`)
+          return
+        }
+        setError('')
         onSave(values)
       }}
       style={{ display: 'flex', flexDirection: 'column', gap: '8px', marginTop: '10px' }}
     >
       {settings.map((setting) => (
         <label key={setting.key} style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
-          <span style={{ fontWeight: 600 }}>{setting.label}</span>
+          <span style={{ fontWeight: 600 }}>
+            {setting.label}
+            {setting.required && <span title="Obrigatório"> *</span>}
+          </span>
           <input
             type={setting.secret ? 'password' : 'text'}
             autoComplete="off"
             spellCheck={false}
+            aria-required={setting.required === true}
             value={draft[setting.key] ?? ''}
             placeholder={setting.placeholder}
-            onChange={(e) => setDraft((prev) => ({ ...prev, [setting.key]: e.target.value }))}
+            onChange={(e) => {
+              setError('')
+              setDraft((prev) => ({ ...prev, [setting.key]: e.target.value }))
+            }}
           />
           {setting.help && <span className="help">{setting.help}</span>}
         </label>
       ))}
+      {error && <span className="status err">{error}</span>}
       <div>
         <button type="submit" className="ghost" disabled={!dirty}>
           {dirty ? 'Salvar configuração' : 'Configuração salva'}
