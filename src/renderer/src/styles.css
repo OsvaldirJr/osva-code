@@ -5733,15 +5733,17 @@ body.docs-resizing {
   overflow: hidden;
   border: 1px solid var(--border);
   border-radius: 14px;
-  background: var(--bg-canvas);
+  /* os pontinhos ficam no fundo da área visível (e não no mundo de tamanho fixo), então cobrem
+     a tela toda em qualquer zoom; tamanho e posição acompanham o zoom e o arraste (ModelFlowsPanel) */
+  background-color: var(--bg-canvas);
+  background-image: radial-gradient(rgba(var(--overlay-rgb), 0.18) 1.1px, transparent 1.1px);
+  background-size: 22px 22px;
   cursor: grab;
 }
 
 .flow-world {
   position: relative;
   transform-origin: 0 0;
-  background-image: radial-gradient(rgba(var(--overlay-rgb), 0.18) 1.1px, transparent 1.1px);
-  background-size: 22px 22px;
 }
 
 .flow-svg {

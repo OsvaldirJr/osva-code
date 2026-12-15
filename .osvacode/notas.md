@@ -51,6 +51,10 @@
 ## Painel de documentos (Workbench.tsx, aba files)
 - Arquivos alterados coloridos: laranja `--warn` = modificado (M), verde `--ok` = novo (N); pastas com algo alterado dentro ganham a cor e um ponto. Fonte: `workspaceGitStatus` (IPC `workspace:git-status`, `git status --porcelain -z` com o prefixo da subpasta removido); sem git, usa os `FileChange` da conversa. Relê ao abrir a aba, ao salvar, quando o agente muda arquivos e no foco da janela.
 
+## Orquestrações (ModelFlowsPanel.tsx, aba fluxos das Configurações)
+- Fundo de pontinhos fica no `.flow-canvas` (área visível), com `backgroundSize = 22·zoom` e `backgroundPosition = pan` no style; nunca no `.flow-world` (2400×1600 fixo, ficava preto fora dele).
+- Fechar com orquestração não salva pergunta: "Continuar editando", "Sair sem salvar" (descarta e apaga o rascunho) ou "Salvar e sair". O rascunho em localStorage (`FLOW_DRAFT_KEY`) só serve para o app fechar no meio da edição.
+
 ## Design (DesignPanel.tsx / DesignCanvas.tsx)
 - `DesignCanvas` mede a caixa (`.design-canvas-host`) e põe largura/altura fixas em px no canvas. Em miniaturas, a caixa precisa ter tamanho próprio (host `position: absolute` dentro do preview) e os itens da grade `min-width: 0`; senão o canvas empurra o cartão para cima do vizinho e os dois crescem juntos.
 

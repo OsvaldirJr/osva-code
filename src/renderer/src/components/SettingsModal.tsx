@@ -223,6 +223,16 @@ export function SettingsModal({
     onClose()
   }
 
+  /**
+   * Sai descartando as orquestrações não salvas, sem deixar rascunho. O rascunho
+   * automático continua só como proteção para o app fechar no meio da edição.
+   */
+  const closeWithoutSaving = (): void => {
+    setConfirmClose(false)
+    clearFlowDraft()
+    onClose()
+  }
+
   const discardDraft = (): void => {
     clearFlowDraft()
     setDraft((d) => ({ ...d, flows: structuredClone(settings.flows ?? []), activeFlowId: settings.activeFlowId ?? null }))
@@ -1198,15 +1208,15 @@ export function SettingsModal({
             <div className="confirm-box" role="alertdialog" aria-modal="true" onClick={(e) => e.stopPropagation()}>
               <h3>Sair sem salvar?</h3>
               <p>
-                Há alterações nas orquestrações que ainda não foram salvas. Se sair agora, elas ficam guardadas como
-                rascunho e voltam quando você abrir esta tela de novo.
+                Há alterações nas orquestrações que ainda não foram salvas. Se sair sem salvar, elas são descartadas e
+                as orquestrações voltam a ficar como estavam.
               </p>
               <div className="confirm-actions">
                 <button className="ghost" onClick={() => setConfirmClose(false)} autoFocus>
                   Continuar editando
                 </button>
-                <button className="ghost" onClick={() => { setConfirmClose(false); onClose() }}>
-                  Sair e manter rascunho
+                <button className="danger" onClick={closeWithoutSaving}>
+                  Sair sem salvar
                 </button>
                 <button className="send" onClick={() => { setConfirmClose(false); void save() }} disabled={saving}>
                   Salvar e sair
