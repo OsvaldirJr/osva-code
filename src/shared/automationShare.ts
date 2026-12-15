@@ -7,6 +7,7 @@ import type {
   ProviderConfig
 } from './types'
 import { cliAgentLabel, cliChoiceValue, parseCliChoice, parseCliModel } from './types'
+import { parseScheduleTime, scheduleLabel } from './automationSchedule'
 
 /**
  * Compartilhamento de automatizações.
@@ -40,7 +41,32 @@ export interface SharedTrigger {
   kind: 'manual' | 'schedule' | 'hook'
   label: string
   schedule?: AutomationSchedule
+  /** Horário "HH:MM" do agendamento. */
+  time?: string
+  weekday?: number
+  monthDay?: number
   source?: AutomationHookSource
+}
+
+/** Horário e dia do agendamento, só os valores válidos. */
+function scheduleFields(raw: { time?: unknown; weekday?: unknown; monthDay?: unknown }): Pick<
+  SharedTrigger,
+  'time' | 'weekday' | 'monthDay'
+> {
+  const time = typeof raw.time === 'string' && parseScheduleTime(raw.time) ? raw.time.trim() : undefined
+  const weekday =
+    typeof raw.weekday === 'number' && Number.isInteger(raw.weekday) && raw.weekday >= 0 && raw.weekday <= 6
+      ? raw.weekday
+      : undefined
+  const monthDay =
+    typeof raw.monthDay === 'number' && Number.isInteger(raw.monthDay) && raw.monthDay >= 1 && raw.monthDay <= 31
+      ? raw.monthDay
+      : undefined
+  return {
+    ...(time ? { time } : {}),
+    ...(weekday !== undefined ? { weekday } : {}),
+    ...(monthDay !== undefined ? { monthDay } : {})
+  }
 }
 
 export interface SharedAutomation {
@@ -129,7 +155,7 @@ export function exportAutomation(
     return {
       kind: trigger.kind,
       label: sanitizeText(trigger.label).text,
-      ...(trigger.schedule ? { schedule: trigger.schedule } : {}),
+      ...(trigger.schedule ? { schedule: trigger.schedule, ...scheduleFields(trigger) } : {}),
       ...(trigger.source ? { source: trigger.source } : {})
     }
   })
@@ -243,7 +269,12 @@ export function parseShared(input: string): SharedAutomation {
     if (trigger.kind === 'manual') return { kind: 'manual', label: label || 'Quando eu rodar' }
     if (trigger.kind === 'schedule') {
       if (!SCHEDULES.includes(trigger.schedule as AutomationSchedule)) fail(`${where}: agendamento desconhecido.`)
-      return { kind: 'schedule', label: label || String(trigger.schedule), schedule: trigger.schedule as AutomationSchedule }
+      return {
+        kind: 'schedule',
+        label: label || String(trigger.schedule),
+        schedule: trigger.schedule as AutomationSchedule,
+        ...scheduleFields(trigger)
+      }
     }
     if (trigger.kind === 'hook') {
       if (!HOOK_SOURCES.includes(trigger.source as AutomationHookSource)) fail(`${where}: ferramenta desconhecida.`)
@@ -289,15 +320,19 @@ export function automationFromShared(
   const provider = hint && !flow ? providers.find((item) => item.name.trim().toLowerCase() === hint) : undefined
   const now = Date.now()
 
-  const triggers: AutomationTrigger[] = shared.automation.triggers.map((trigger) => ({
-    id: newId(),
-    kind: trigger.kind,
-    label: trigger.label,
-    ...(trigger.schedule ? { schedule: trigger.schedule } : {}),
-    ...(trigger.source ? { source: trigger.source } : {}),
-    ...(trigger.kind === 'hook' ? { token: newId().replace(/-/g, '') } : {}),
-    createdAt: now
-  }))
+  const triggers: AutomationTrigger[] = shared.automation.triggers.map((trigger) => {
+    const created: AutomationTrigger = {
+      id: newId(),
+      kind: trigger.kind,
+      label: trigger.label,
+      ...(trigger.schedule ? { schedule: trigger.schedule, ...scheduleFields(trigger) } : {}),
+      ...(trigger.source ? { source: trigger.source } : {}),
+      ...(trigger.kind === 'hook' ? { token: newId().replace(/-/g, '') } : {}),
+      createdAt: now
+    }
+    // o texto do agendamento é refeito aqui: o do pacote pode não bater com o horário
+    return created.kind === 'schedule' ? { ...created, label: scheduleLabel(created) } : created
+  })
 
   return {
     id: newId(),

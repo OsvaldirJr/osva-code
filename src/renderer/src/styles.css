@@ -914,6 +914,32 @@ body {
   min-width: 0;
 }
 
+/* horário, dia da semana e dia do mês do gatilho agendado */
+.auto-schedule {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.auto-schedule select,
+.auto-schedule input[type='time'] {
+  height: 26px;
+  padding: 0 6px;
+  border: 1px solid var(--border-strong);
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: 12px;
+  color-scheme: light dark;
+}
+
+.auto-schedule-next {
+  color: var(--text-dim);
+  font-size: 11px;
+}
+
 .auto-hook-url {
   display: inline-flex;
   align-items: center;
@@ -5293,8 +5319,15 @@ body.docs-resizing {
 .design-kinds,
 .design-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
-  gap: 14px;
+  grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+  gap: 16px;
+}
+
+/* min-width: 0 — item de grade não encolhe abaixo do conteúdo; o desenho largo empurrava o cartão para cima do vizinho */
+.design-kind,
+.design-card,
+.design-card-open {
+  min-width: 0;
 }
 
 .design-kind,
@@ -5312,11 +5345,30 @@ body.docs-resizing {
 
 .design-kind-preview,
 .design-card-preview {
+  position: relative;
+  display: block;
+  width: 100%;
   height: 132px;
   border-radius: 14px;
   overflow: hidden;
   background: var(--bg-sunken);
   border: 1px solid var(--border);
+}
+
+/* o desenho ocupa a caixa sem participar do tamanho dela (senão um mede o outro e os dois crescem) */
+.design-kind-preview > .design-canvas-host,
+.design-card-preview > .design-canvas-host {
+  position: absolute;
+  inset: 10px;
+  width: auto;
+  height: auto;
+}
+
+.design-kind-preview .design-canvas,
+.design-card-preview .design-canvas {
+  max-width: 100%;
+  max-height: 100%;
+  box-shadow: 0 8px 22px rgba(0, 0, 0, 0.35);
 }
 
 .design-kind:hover .design-kind-preview,

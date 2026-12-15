@@ -628,6 +628,12 @@ export interface AutomationTrigger {
   kind: 'manual' | 'schedule' | 'hook'
   label: string
   schedule?: AutomationSchedule
+  /** Horário local "HH:MM" em que o agendamento roda. Ausente (gatilhos antigos) = intervalo desde a última vez. */
+  time?: string
+  /** Dia da semana do agendamento semanal (0 = domingo … 6 = sábado). */
+  weekday?: number
+  /** Dia do mês do agendamento mensal (1–31; nos meses mais curtos vale o último dia). */
+  monthDay?: number
   source?: AutomationHookSource
   /** Segredo da URL local. Quem tem o endereço dispara a automatização. */
   token?: string
