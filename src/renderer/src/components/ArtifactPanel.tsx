@@ -20,6 +20,7 @@ import {
   Save
 } from 'lucide-react'
 import { currentVersion, fileNameFor, type Artifact, type ArtifactSource } from '../artifacts'
+import { isFullPage, standaloneView, useViewTheme, viewDocument } from '../artifactView'
 import { CANVA_EXPORT_FORMATS, type CanvaDesign, type CanvaExportFormat } from '../../../shared/canva'
 
 type ViewMode = 'preview' | 'code' | 'split'
@@ -152,6 +153,10 @@ function ArtifactWorkspace({
   const text = draft?.text ?? version.content
   const dirty = draft !== null && draft.text !== version.content
 
+  /** Fora do painel a visualização precisa levar os estilos junto. */
+  const exportText = (): string =>
+    artifact.kind === 'html' && artifact.view && !isFullPage(text) ? standaloneView(text, artifact.title) : text
+
   const commit = (): void => {
     if (!draft || !dirty) return
     onCommit(draft.text, draft.source)
@@ -172,7 +177,7 @@ function ArtifactWorkspace({
 
   const download = (): void => {
     const type = artifact.kind === 'svg' ? 'image/svg+xml' : artifact.kind === 'html' ? 'text/html' : 'text/plain'
-    const url = URL.createObjectURL(new Blob([text], { type: `${type};charset=utf-8` }))
+    const url = URL.createObjectURL(new Blob([exportText()], { type: `${type};charset=utf-8` }))
     const link = document.createElement('a')
     link.href = url
     link.download = fileNameFor(artifact)
@@ -182,7 +187,7 @@ function ArtifactWorkspace({
 
   const saveToProject = async (): Promise<void> => {
     try {
-      const saved = await window.api.saveArtifact(folder, fileNameFor(artifact), text)
+      const saved = await window.api.saveArtifact(folder, fileNameFor(artifact), exportText())
       if (saved) setStatus(`Salvo em ${saved}`)
     } catch (err) {
       setStatus(err instanceof Error ? err.message : String(err))
@@ -255,7 +260,7 @@ function ArtifactWorkspace({
             <FolderDown size={13} />
           </button>
           {artifact.kind === 'html' && onSaveMiniApp && (
-            <button onClick={() => onSaveMiniApp(artifact.title, text)} title="Salvar na galeria de Mini Apps">
+            <button onClick={() => onSaveMiniApp(artifact.title, exportText())} title="Salvar na galeria de Mini Apps">
               <LayoutGrid size={13} /> Mini App
             </button>
           )}
@@ -419,6 +424,11 @@ const VISUAL_EDIT_SCRIPT = `
     clone.querySelectorAll('[data-osva-selected]').forEach(function (node) { node.removeAttribute('data-osva-selected'); });
     var body = clone.querySelector('body');
     if (body) { body.removeAttribute('contenteditable'); body.removeAttribute('spellcheck'); }
+    // visualização do chat: grava só o trecho, para continuar com o visual do app
+    if (clone.hasAttribute('data-osva-view')) {
+      var head = clone.querySelector('head');
+      return ((head ? head.innerHTML : '') + (body ? body.innerHTML : '')).trim();
+    }
     return '<!doctype html>\\n' + clone.outerHTML;
   }
   function send() {
@@ -464,13 +474,15 @@ const VISUAL_EDIT_SCRIPT = `
 })();
 `
 
-function frameDocument(kind: Artifact['kind'], content: string, visualEdit: boolean): string {
+function frameDocument(kind: Artifact['kind'], content: string, visualEdit: boolean, viewTheme: string | null): string {
   if (kind === 'svg') {
     return `<!doctype html><html><head><meta charset="utf-8"><style>html,body{margin:0;height:100%;display:grid;place-items:center;background:#fff}svg{max-width:100%;max-height:100%}</style></head><body>${content}</body></html>`
   }
   const full = /<html[\s>]/i.test(content)
     ? content
-    : `<!doctype html><html><head><meta charset="utf-8"><style>body{margin:16px;font-family:sans-serif;color:#1c1c1c}</style></head><body>${content}</body></html>`
+    : viewTheme !== null
+      ? viewDocument(content, viewTheme)
+      : `<!doctype html><html><head><meta charset="utf-8"><style>body{margin:16px;font-family:sans-serif;color:#1c1c1c}</style></head><body>${content}</body></html>`
   if (!visualEdit) return full
   // os scripts da página ficam parados: na edição visual o HTML gravado é o do DOM
   const quiet = full.replace(/<script\b(?![^>]*data-osva-injected)([^>]*)>/gi, '<script type="text/plain" data-osva-paused$1>')
@@ -495,7 +507,12 @@ function ArtifactPreview({
   const [selection, setSelection] = useState<{ tag: string; color: string; background: string; fontSize: number } | null>(null)
 
   // a edição visual não muda content (vai para o rascunho), então o iframe não recarrega a cada tecla
-  const doc = useMemo(() => frameDocument(artifact.kind, content, visualEdit), [artifact.kind, content, visualEdit])
+  const theme = useViewTheme()
+  const viewTheme = artifact.view && !isFullPage(content) ? theme : null
+  const doc = useMemo(
+    () => frameDocument(artifact.kind, content, visualEdit, viewTheme),
+    [artifact.kind, content, visualEdit, viewTheme]
+  )
 
   useEffect(() => {
     setSelection(null)

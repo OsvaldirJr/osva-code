@@ -6,6 +6,9 @@ const CACHE_KEY = 'osva-code:appearance'
 /** Evento disparado quando o tema efetivo muda (o editor de código troca de tema com ele). */
 export const THEME_EVENT = 'osva-theme-change'
 
+/** Evento disparado em qualquer mudança de aparência (tema, cor de destaque, animações). */
+export const APPEARANCE_EVENT = 'osva-appearance-change'
+
 let current: AppearanceSettings = normalizeAppearance(readCache())
 let systemQuery: MediaQueryList | null = null
 
@@ -55,6 +58,7 @@ function paint(): void {
     // sem preload (pré-visualização no navegador): segue sem zoom
   }
   if (previous !== theme) window.dispatchEvent(new CustomEvent(THEME_EVENT, { detail: theme }))
+  window.dispatchEvent(new CustomEvent(APPEARANCE_EVENT))
 }
 
 /** Aplica a aparência nas telas. `persist` guarda a cópia local (não vale para a pré-visualização). */

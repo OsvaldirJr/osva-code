@@ -88,12 +88,14 @@ import { useRemoteMirror } from './remoteMirror'
 import {
   artifactContextBlock,
   artifactFromCanva,
-  artifactFromMessage,
+  artifactsFromMessage,
   contextArtifactId,
+  isChatView,
   upsertArtifact,
   type Artifact,
   type ArtifactDraft,
-  type ArtifactSource
+  type ArtifactSource,
+  type ArtifactVersion
 } from './artifacts'
 import type { CanvaDesign } from '../../shared/canva'
 import { clipExcerpt, quoteReply, replySuggestions } from './replySuggestions'
@@ -1773,7 +1775,7 @@ export default function App(): JSX.Element {
 
   // Respostas com HTML/SVG (ou blocos marcados "artifact") e designs do Canva viram
   // artefatos. Na primeira leitura de uma conversa só reconstrói o histórico; depois,
-  // cada artefato novo abre o painel sozinho.
+  // cada página ou design novo abre o painel sozinho (as visualizações já aparecem no chat).
   useEffect(() => {
     if (!active) return
     const conversationId = active.id
@@ -1790,11 +1792,7 @@ export default function App(): JSX.Element {
       if (message.kind === 'assistant') {
         if (message.streaming || artifactSeen.current.has(key)) continue
         artifactSeen.current.add(key)
-        const draft = artifactFromMessage(message.id, message.content, {
-          fallbackId: contextId ?? undefined,
-          previewOnly: true
-        })
-        if (draft && (draft.kind === 'html' || draft.kind === 'svg' || draft.explicit)) {
+        for (const draft of artifactsFromMessage(message.id, message.content, contextId ?? undefined)) {
           found.push({ draft, source: 'model' })
         }
         continue
@@ -1814,8 +1812,9 @@ export default function App(): JSX.Element {
       for (const item of found) list = upsertArtifact(list, item.draft, item.source).list
       return { ...prev, [conversationId]: list }
     })
-    if (!firstScan) {
-      setActiveArtifactId(found[found.length - 1].draft.id)
+    const toOpen = found.filter((item) => !isChatView(item.draft)).pop()
+    if (!firstScan && toOpen) {
+      setActiveArtifactId(toOpen.draft.id)
       setWorkbenchTab('artifacts')
       setWorkbenchOpen(true)
       setArtifactChatLinked(true)
@@ -3432,11 +3431,12 @@ export default function App(): JSX.Element {
     (conversationId: string, draft: ArtifactDraft) => {
       const activeId = conversationId
       const list = artifacts[activeId] ?? []
-      const owner = draft.messageId
-        ? list.find((item) => item.versions.some((version) => version.messageId === draft.messageId))
-        : undefined
+      // a mesma resposta pode ter várias visualizações: o conteúdo diz qual delas é
+      const isSame = (version: ArtifactVersion): boolean =>
+        version.messageId === draft.messageId && version.content === draft.content
+      const owner = draft.messageId ? list.find((item) => item.versions.some(isSame)) : undefined
       if (owner) {
-        const index = owner.versions.findIndex((version) => version.messageId === draft.messageId)
+        const index = owner.versions.findIndex(isSame)
         setArtifacts((prev) => ({
           ...prev,
           [activeId]: (prev[activeId] ?? []).map((item) => (item.id === owner.id ? { ...item, current: index } : item))

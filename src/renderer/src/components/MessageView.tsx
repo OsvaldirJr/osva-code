@@ -1,9 +1,17 @@
 import { Children, createContext, isValidElement, memo, useContext, useEffect, useRef, useState, type ReactNode } from 'react'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
+import type { Element } from 'hast'
 import { AppWindow, Check, ChevronRight, Copy, CornerDownRight, FileCode2, Lightbulb, Pencil, Reply, RotateCcw, Split } from 'lucide-react'
 import type { UiMessage } from '../App'
-import { artifactFromMessage, type ArtifactDraft } from '../artifacts'
+import {
+  artifactFromMessage,
+  draftFromFence,
+  isPreviewFence,
+  parseInfo,
+  type ArtifactDraft
+} from '../artifacts'
+import { ArtifactInline, ArtifactPending } from './ArtifactInline'
 import { splitQuote } from '../replySuggestions'
 
 type ChatBubble = Extract<UiMessage, { kind: 'user' | 'assistant' }>
@@ -95,7 +103,13 @@ function MessageViewBase({
   return (
     <div className="row assistant" data-message-id={message.id}>
       <div className="bubble assistant-bubble" ref={bubbleRef}>
-        <MarkdownText text={message.content} collapseCode={collapseCode} writing={message.streaming} />
+        <MarkdownText
+          text={message.content}
+          collapseCode={collapseCode}
+          writing={message.streaming}
+          messageId={message.id}
+          onOpenArtifact={onOpenArtifact}
+        />
         {message.streaming && <span className="cursor" aria-hidden="true" />}
 
         {showSimplified && (
@@ -298,22 +312,34 @@ function UserMessage({
  */
 const WritingContext = createContext(false)
 
+/** O que os blocos precisam para virar prévia; ausente onde só se mostra código. */
+const PreviewContext = createContext<{
+  text: string
+  messageId: string
+  onOpenArtifact: (artifact: ArtifactDraft) => void
+} | null>(null)
+
 function MarkdownText({
   text,
   collapseCode,
-  writing = false
+  writing = false,
+  messageId,
+  onOpenArtifact
 }: {
   text: string
   collapseCode?: boolean
   writing?: boolean
+  messageId?: string
+  onOpenArtifact?: (artifact: ArtifactDraft) => void
 }): JSX.Element {
   return (
     <WritingContext.Provider value={writing}>
+    <PreviewContext.Provider value={messageId && onOpenArtifact ? { text, messageId, onOpenArtifact } : null}>
     <div className="markdown">
       <ReactMarkdown
         remarkPlugins={[remarkGfm]}
         components={{
-          pre: collapseCode ? CollapsedCode : CodeBlock,
+          pre: collapseCode ? CollapsedPre : PlainPre,
           table: ({ children }) => (
             <div className="md-table-wrap">
               <table>{children}</table>
@@ -345,7 +371,47 @@ function MarkdownText({
         {text}
       </ReactMarkdown>
     </div>
+    </PreviewContext.Provider>
     </WritingContext.Provider>
+  )
+}
+
+interface PreProps {
+  children?: ReactNode
+  node?: Element
+}
+
+function PlainPre(props: PreProps): JSX.Element {
+  return <PreviewOr {...props} fallback={<CodeBlock>{props.children}</CodeBlock>} />
+}
+
+function CollapsedPre(props: PreProps): JSX.Element {
+  return <PreviewOr {...props} fallback={<CollapsedCode>{props.children}</CollapsedCode>} />
+}
+
+/** HTML e SVG que o chat desenha no lugar do código. O resto segue como bloco de código. */
+function PreviewOr({ children, node, fallback }: PreProps & { fallback: JSX.Element }): JSX.Element {
+  const preview = useContext(PreviewContext)
+  const writing = useContext(WritingContext)
+  const fence = fenceFromPre(children)
+  const start = node?.position?.start.offset
+  const end = node?.position?.end.offset
+  if (!preview || !fence || start === undefined || end === undefined) return fallback
+
+  const code = node?.children[0]
+  const info = code?.type === 'element' ? (code.data as { meta?: string | null } | undefined)?.meta : null
+  const meta = parseInfo(`${fence.language} ${info ?? ''}`)
+  const body = fence.code.replace(/\s+$/, '')
+  if (!isPreviewFence(meta, body)) return fallback
+
+  const closed = /\n[ \t>]*(?:`{3,}|~{3,})[ \t]*$/.test(preview.text.slice(start, end))
+  // resposta cortada no meio: mostra o código que chegou
+  if (!closed) return writing ? <ArtifactPending title={meta.title} /> : fallback
+  return (
+    <ArtifactInline
+      draft={draftFromFence(preview.messageId, meta, body, `-${start}`)}
+      onOpen={preview.onOpenArtifact}
+    />
   )
 }
 

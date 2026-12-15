@@ -1,6 +1,7 @@
 import type { FileChange } from '../../shared/types'
 import type { CanvaDesign } from '../../shared/canva'
 import { ARTIFACT_CONTEXT_MARKER } from '../../shared/artifactPrompt'
+import { isFullPage } from './artifactView'
 
 export { ARTIFACT_CONTEXT_MARKER }
 
@@ -24,6 +25,8 @@ export interface Artifact {
   kind: ArtifactKind
   language: string
   versions: ArtifactVersion[]
+  /** Visualização do chat: trecho de HTML que usa o visual do OsvaCode. */
+  view?: boolean
   /** Índice da versão aberta no painel. */
   current: number
 }
@@ -41,16 +44,18 @@ export interface ArtifactDraft {
   explicit?: boolean
 }
 
+const FENCE = /```([^\n`]*)\n([\s\S]*?)```/g
+
 const PREVIEW_LANG = /^(html|htm|svg|xml|markdown|md)$/i
 
-interface FenceMeta {
+export interface FenceMeta {
   language: string
   id?: string
   title?: string
   artifact: boolean
 }
 
-function parseInfo(info: string): FenceMeta {
+export function parseInfo(info: string): FenceMeta {
   const trimmed = info.trim()
   const language = (trimmed.split(/\s+/)[0] ?? '').toLowerCase()
   const attr = (name: string): string | undefined =>
@@ -72,7 +77,7 @@ export function artifactFromMessage(
   content: string,
   options: { fallbackId?: string; previewOnly?: boolean } = {}
 ): ArtifactDraft | null {
-  const fences = [...content.matchAll(/```([^\n`]*)\n([\s\S]*?)```/g)].map((match) => ({
+  const fences = [...content.matchAll(FENCE)].map((match) => ({
     meta: parseInfo(match[1]),
     body: match[2].replace(/\s+$/, '')
   }))
@@ -95,6 +100,57 @@ export function artifactFromMessage(
     messageId,
     explicit: chosen.meta.artifact
   }
+}
+
+/**
+ * Todos os artefatos da resposta. Uma resposta pode trazer várias visualizações
+ * marcadas; sem isso vale a escolha de artifactFromMessage.
+ */
+export function artifactsFromMessage(messageId: string, content: string, fallbackId?: string): ArtifactDraft[] {
+  const marked = [...content.matchAll(FENCE)]
+    .map((match) => ({ meta: parseInfo(match[1]), body: match[2].replace(/\s+$/, '') }))
+    .filter((fence) => fence.meta.artifact)
+  if (marked.length > 1) {
+    return marked.map((fence, index) => draftFromFence(messageId, fence.meta, fence.body, `-${index + 1}`))
+  }
+  const single = artifactFromMessage(messageId, content, { fallbackId, previewOnly: true })
+  return single && (single.kind === 'html' || single.kind === 'svg' || single.explicit) ? [single] : []
+}
+
+export function draftFromFence(messageId: string, meta: FenceMeta, body: string, suffix = ''): ArtifactDraft {
+  const language = meta.language || 'text'
+  const kind = kindOf(language)
+  return {
+    id: meta.id ?? `msg-${messageId.slice(0, 8)}${suffix}`,
+    title: meta.title ?? titleFromContent(kind, body) ?? titleFor(kind, language),
+    kind,
+    language,
+    content: body,
+    messageId,
+    explicit: meta.artifact
+  }
+}
+
+/** Bloco que o chat mostra já desenhado. Trecho solto de HTML, sem marcação, continua como código. */
+export function isPreviewFence(meta: FenceMeta, body: string): boolean {
+  const kind = kindOf(meta.language)
+  if (kind === 'svg') return true
+  return kind === 'html' && meta.language !== 'xml' && (meta.artifact || isFullPage(body))
+}
+
+/** Visualização que vive no chat: não abre o painel sozinha, ao contrário de páginas e protótipos. */
+export function isChatView(draft: ArtifactDraft): boolean {
+  if (!draft.explicit) return false
+  return draft.kind === 'svg' || (draft.kind === 'html' && !isFullPage(draft.content))
+}
+
+/** Texto para telas que não desenham HTML (celular): a visualização vira um aviso curto. */
+export function withoutChatViews(content: string): string {
+  return content.replace(/```([^\n`]*)\n([\s\S]*?)(?:```|$)/g, (whole, info: string, body: string) => {
+    const meta = parseInfo(info)
+    if (!isChatView(draftFromFence('', meta, body))) return whole
+    return `**Visualização: ${meta.title ?? 'sem título'}** (abra a conversa no computador para ver)`
+  })
 }
 
 export function artifactFromChange(change: FileChange): ArtifactDraft | null {
@@ -157,6 +213,7 @@ export function upsertArtifact(
       kind: draft.kind,
       language: draft.language,
       versions: [version],
+      ...(isChatView(draft) ? { view: true } : {}),
       current: 0
     }
     return { list: [...list, artifact], artifact, added: true }
@@ -168,6 +225,7 @@ export function upsertArtifact(
       : {
           ...existing,
           title: draft.title || existing.title,
+          view: existing.view || isChatView(draft),
           versions: [...existing.versions, version],
           current: existing.versions.length
         }
