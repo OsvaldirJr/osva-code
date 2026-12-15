@@ -1,7 +1,7 @@
 <!-- gerado automaticamente pelo OsvaCode a cada mensagem — não edite -->
 # Estrutura do projeto
 
-Atualizado em: 2026-12-15T17:06:54.132Z
+Atualizado em: 2026-12-15T18:19:40.219Z
 
 ```
 docs/
@@ -185,6 +185,7 @@ src/
     api.ts
     appearance.ts
     artifactPrompt.ts
+    automationSchedule.ts
     automationShare.ts
     bots.ts
     canva.ts

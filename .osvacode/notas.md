@@ -22,6 +22,7 @@
 
 ## Automatizações
 - `Automation` escolhe UM executor: `cliAgent`/`cliModel` (CLI deste computador) > `flowId` > `providerId`. Escolher um limpa os outros (`AutomationsPanel.tsx`). `runAutomation` (`App.tsx`) manda `cliAgent`/`cliModel` no `sendChat`; sem pasta, o main roda o CLI em `<userData>/cli-chat` (`cliCwd`).
+- Agendamento com horário: `shared/automationSchedule.ts` (funções puras). `AutomationTrigger.time` ("HH:MM", hora local) + `weekday` (semanal) / `monthDay` (mensal; mês curto usa o último dia). Roda quando `lastFiredAt ?? createdAt` < último horário marcado (`lastScheduledSlot`): app fechado na hora → roda uma vez ao abrir. Editar o horário zera a contagem (`editScheduleTrigger`: createdAt = agora). Gatilho sem `time` (antigos) e "A cada hora" seguem por intervalo. Só "A cada hora" é único; os outros podem repetir (09:00 e 18:00). O agendador é o `setInterval` de 30 s no `App.tsx`.
 - Compartilhamento (`shared/automationShare.ts`) leva o CLI no campo `cli` (ex.: `cli:claude:opus`), que não é segredo.
 
 ## Acesso remoto
@@ -49,6 +50,13 @@
 
 ## Painel de documentos (Workbench.tsx, aba files)
 - Arquivos alterados coloridos: laranja `--warn` = modificado (M), verde `--ok` = novo (N); pastas com algo alterado dentro ganham a cor e um ponto. Fonte: `workspaceGitStatus` (IPC `workspace:git-status`, `git status --porcelain -z` com o prefixo da subpasta removido); sem git, usa os `FileChange` da conversa. Relê ao abrir a aba, ao salvar, quando o agente muda arquivos e no foco da janela.
+
+## Orquestrações (ModelFlowsPanel.tsx, aba fluxos das Configurações)
+- Fundo de pontinhos fica no `.flow-canvas` (área visível), com `backgroundSize = 22·zoom` e `backgroundPosition = pan` no style; nunca no `.flow-world` (2400×1600 fixo, ficava preto fora dele).
+- Fechar com orquestração não salva pergunta: "Continuar editando", "Sair sem salvar" (descarta e apaga o rascunho) ou "Salvar e sair". O rascunho em localStorage (`FLOW_DRAFT_KEY`) só serve para o app fechar no meio da edição.
+
+## Design (DesignPanel.tsx / DesignCanvas.tsx)
+- `DesignCanvas` mede a caixa (`.design-canvas-host`) e põe largura/altura fixas em px no canvas. Em miniaturas, a caixa precisa ter tamanho próprio (host `position: absolute` dentro do preview) e os itens da grade `min-width: 0`; senão o canvas empurra o cartão para cima do vizinho e os dois crescem juntos.
 
 ## Composer
 - Selo da branch git embaixo do chat (`components/GitBranchBadge.tsx`, IPC `workspace:git-branch` → `currentGitBranch`); relê ao trocar pasta, ao fim de cada resposta e no foco da janela.
