@@ -662,6 +662,10 @@ export interface Automation {
   providerId?: string | null
   /** Fluxo desta automatização. Se preenchido, vale no lugar do modelo. */
   flowId?: string | null
+  /** Agente de CLI deste computador (Claude Code, Cursor…). Se preenchido, vale no lugar do modelo e do fluxo. */
+  cliAgent?: CliAgentId | null
+  /** Modelo do CLI (ex.: 'opus'). Vazio = o padrão do CLI. */
+  cliModel?: string | null
   triggers?: AutomationTrigger[]
   runs?: AutomationRun[]
 }

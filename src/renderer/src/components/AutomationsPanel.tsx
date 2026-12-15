@@ -6,11 +6,19 @@ import type {
   AutomationRun,
   AutomationSchedule,
   AutomationTrigger,
+  CliUsageStatus,
   McpServerStatus,
   ModelFlow,
   ProviderConfig
 } from '../../../shared/types'
-import { parseModelChoice, FLOW_PREFIX } from '../../../shared/types'
+import {
+  cliAgentLabel,
+  cliChoiceValue,
+  parseCliChoice,
+  parseCliModel,
+  parseModelChoice,
+  FLOW_PREFIX
+} from '../../../shared/types'
 import { ModelChoiceOptions } from './ModelChoice'
 import { automationHookUrl } from '../../../shared/types'
 import { folderLabel } from '../App'
@@ -72,6 +80,8 @@ function ready(raw: Automation): Automation {
     enabled: raw.enabled !== false,
     providerId: raw.providerId ?? null,
     flowId: raw.flowId ?? null,
+    cliAgent: raw.cliAgent ?? null,
+    cliModel: raw.cliAgent ? (raw.cliModel ?? null) : null,
     triggers: raw.triggers?.length
       ? raw.triggers
       : [{ id: `${raw.id}-manual`, kind: 'manual', label: 'Quando eu rodar' }],
@@ -118,6 +128,7 @@ export function AutomationsPanel({
   automations,
   providers,
   flows,
+  agents,
   activeProviderId,
   activeFlowId,
   mcpStatus,
@@ -136,6 +147,8 @@ export function AutomationsPanel({
   automations: Automation[]
   providers: ProviderConfig[]
   flows: ModelFlow[]
+  /** CLIs de agente deste computador (Claude Code, Cursor…). */
+  agents: CliUsageStatus[]
   activeProviderId: string | null
   activeFlowId: string | null
   mcpStatus: McpServerStatus[]
@@ -379,10 +392,20 @@ export function AutomationsPanel({
     )
   }
 
-  const selectedFlow = flows.find((item) => item.id === draft.flowId) ?? null
-  const provider = selectedFlow
-    ? undefined
-    : providers.find((item) => item.id === (draft.providerId || activeProviderId))
+  const selectedAgent = draft.cliAgent ?? null
+  const selectedFlow = selectedAgent ? null : (flows.find((item) => item.id === draft.flowId) ?? null)
+  const provider =
+    selectedAgent || selectedFlow
+      ? undefined
+      : providers.find((item) => item.id === (draft.providerId || activeProviderId))
+  const modelLabel = selectedAgent
+    ? cliAgentLabel(selectedAgent, draft.cliModel)
+    : selectedFlow?.name.trim() || provider?.name || 'Modelo'
+  const modelValue = selectedAgent
+    ? cliChoiceValue(selectedAgent, draft.cliModel)
+    : draft.flowId
+      ? `${FLOW_PREFIX}${draft.flowId}`
+      : draft.providerId || activeProviderId || ''
   const hasManual = (draft.triggers ?? []).some((trigger) => trigger.kind === 'manual')
   const hasSchedule = (schedule: AutomationSchedule): boolean =>
     (draft.triggers ?? []).some((trigger) => trigger.schedule === schedule)
@@ -664,23 +687,33 @@ export function AutomationsPanel({
                 onBlur={() => onSave(draft)}
               />
               <label className="auto-model">
-                <span>{selectedFlow?.name.trim() || provider?.name || 'Modelo'}</span>
+                <span>{modelLabel}</span>
                 <select
-                  value={
-                    draft.flowId
-                      ? `${FLOW_PREFIX}${draft.flowId}`
-                      : draft.providerId || activeProviderId || ''
-                  }
+                  value={modelValue}
                   onChange={(event) => {
-                    const choice = parseModelChoice(event.target.value)
+                    const value = event.target.value
+                    const agent = parseCliChoice(value)
+                    if (agent) {
+                      commit({
+                        ...draft,
+                        cliAgent: agent,
+                        cliModel: parseCliModel(value),
+                        providerId: null,
+                        flowId: null
+                      })
+                      return
+                    }
+                    const choice = parseModelChoice(value)
                     commit({
                       ...draft,
+                      cliAgent: null,
+                      cliModel: null,
                       providerId: choice.flowId ? null : choice.providerId,
                       flowId: choice.flowId
                     })
                   }}
                 >
-                  <ModelChoiceOptions providers={providers} flows={flows} />
+                  <ModelChoiceOptions providers={providers} flows={flows} agents={agents} />
                 </select>
               </label>
             </div>

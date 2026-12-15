@@ -1497,6 +1497,14 @@ function parseConversations(data: string | null): Conversation[] {
 /** Intervalo entre gravações: durante a resposta a conversa muda a cada trecho recebido. */
 const CONVERSATIONS_SAVE_DELAY_MS = 800
 
+/** Trechos da resposta são juntados e aplicados no máximo uma vez nesse intervalo. */
+const TOKEN_FLUSH_MS = 40
+
+/** Mantém o valor anterior quando o conteúdo é o mesmo: leituras periódicas não redesenham a janela à toa. */
+function keepIfSame<T>(prev: T, next: T): T {
+  return JSON.stringify(prev) === JSON.stringify(next) ? prev : next
+}
+
 const DOCS_WIDTH_KEY = 'osvacode.docs.width'
 
 function readDocsWidth(): number {
@@ -1880,7 +1888,10 @@ export default function App(): JSX.Element {
   useEffect(() => {
     const load = (): void => {
       if (typeof window.api.cliUsage !== 'function') return
-      void window.api.cliUsage().then(setCliUsage).catch(() => setCliUsage([]))
+      void window.api
+        .cliUsage()
+        .then((next) => setCliUsage((prev) => keepIfSame(prev, next)))
+        .catch(() => setCliUsage((prev) => (prev.length ? [] : prev)))
     }
     load()
     const timer = window.setInterval(load, 15000)
@@ -1898,7 +1909,8 @@ export default function App(): JSX.Element {
   const refreshLimits = useCallback(async (fresh: boolean) => {
     setLimitsBusy(true)
     try {
-      setCliLimits(await window.api.cliLimits(fresh))
+      const next = await window.api.cliLimits(fresh)
+      setCliLimits((prev) => keepIfSame(prev, next))
     } catch {
       // mantém a última leitura
     } finally {
@@ -2603,8 +2615,52 @@ export default function App(): JSX.Element {
         }
       }
     }
-    const unsubscribe = window.api.onChatEvent(handle)
-    return unsubscribe
+    // Cada token redesenhava a janela inteira. Agora os trechos seguidos da mesma resposta
+    // são juntados e aplicados a cada TOKEN_FLUSH_MS; qualquer outro evento aplica antes
+    // os trechos pendentes, então a ordem não muda.
+    type Payload = { requestId: string; event: StreamEvent }
+    const merge = (prev: Payload, next: Payload): Payload | null => {
+      if (prev.requestId !== next.requestId) return null
+      const a = prev.event
+      const b = next.event
+      if (a.type === 'token' && b.type === 'token') {
+        return { requestId: prev.requestId, event: { type: 'token', text: a.text + b.text } }
+      }
+      if (a.type === 'subsession' && b.type === 'subsession' && a.subId === b.subId) {
+        const inner = merge({ requestId: '', event: a.event }, { requestId: '', event: b.event })
+        return inner ? { requestId: prev.requestId, event: { ...a, event: inner.event } } : null
+      }
+      return null
+    }
+    const isToken = (event: StreamEvent): boolean =>
+      event.type === 'token' || (event.type === 'subsession' && isToken(event.event))
+    let queue: Payload[] = []
+    let timer: number | null = null
+    const flush = (): void => {
+      if (timer !== null) window.clearTimeout(timer)
+      timer = null
+      const items = queue
+      queue = []
+      for (const item of items) handle(item)
+    }
+    const onEvent = (payload: Payload): void => {
+      if (!isToken(payload.event)) {
+        flush()
+        handle(payload)
+        return
+      }
+      // junta só com o último da fila (mesma resposta), para manter a ordem entre respostas
+      const last = queue[queue.length - 1]
+      const merged = last ? merge(last, payload) : null
+      if (merged) queue[queue.length - 1] = merged
+      else queue.push(payload)
+      if (timer === null) timer = window.setTimeout(flush, TOKEN_FLUSH_MS)
+    }
+    const unsubscribe = window.api.onChatEvent(onEvent)
+    return () => {
+      unsubscribe()
+      flush()
+    }
   }, [patchConversation, pushToOwui, endRun, clearAutoResume])
 
 
@@ -3544,6 +3600,8 @@ export default function App(): JSX.Element {
       const text = context ? `${automation.prompt.trim()}\n\n${context}` : automation.prompt.trim()
       const background = Boolean(scheduleTriggerId && !context)
       const userMessage: UiMessage = { kind: 'user', id: crypto.randomUUID(), content: text }
+      const cliAgent = automation.cliAgent ?? null
+      const cliModel = cliAgent ? (automation.cliModel ?? null) : null
       if (!background) setSection('chats')
       setConversations((prev) => [
         {
@@ -3553,7 +3611,9 @@ export default function App(): JSX.Element {
           messages: [userMessage],
           updatedAt: Date.now(),
           kind: automation.kind,
-          ...(folder ? { folder } : {})
+          ...(folder ? { folder } : {}),
+          ...(cliAgent ? { cliAgent } : {}),
+          ...(cliAgent && cliModel ? { cliModel } : {})
         },
         ...prev
       ])
@@ -3565,8 +3625,12 @@ export default function App(): JSX.Element {
       void window.api.sendChat(requestId, [{ role: 'user', content: text }], {
         folder: folder ?? undefined,
         mode: modeOf(null),
-        providerId: automation.flowId ? undefined : automation.providerId || undefined,
-        flowId: automation.flowId || undefined
+        ...(cliAgent
+          ? { cliAgent, cliModel }
+          : {
+              providerId: automation.flowId ? undefined : automation.providerId || undefined,
+              flowId: automation.flowId || undefined
+            })
       })
       const current = settingsRef.current
       if (current) {
@@ -4101,6 +4165,7 @@ export default function App(): JSX.Element {
             automations={settings.automations ?? []}
             providers={settings.providers}
             flows={settings.flows ?? []}
+            agents={cliUsage}
             activeProviderId={settings.activeProviderId}
             activeFlowId={settings.activeFlowId}
             mcpStatus={mcpStatus}
@@ -5278,7 +5343,7 @@ export default function App(): JSX.Element {
           refreshing={limitsBusy}
           onRefresh={() => {
             void refreshLimits(true)
-            void window.api.cliUsage().then(setCliUsage)
+            void window.api.cliUsage().then((next) => setCliUsage((prev) => keepIfSame(prev, next)))
           }}
           conversations={conversations}
           openTabIds={openTabIds}

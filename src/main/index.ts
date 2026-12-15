@@ -129,7 +129,7 @@ import {
   type HunkEdit
 } from './workspaceActions'
 import { popupItemMenu, revealItem } from './revealItem'
-import { fetchPluginsCatalog, pluginMcpServers } from './plugins'
+import { fetchPluginsCatalog, pluginMcpServers, preparePluginPackages } from './plugins'
 import { DEEP_LINK_SCHEME, findDeepLink, loadPluginInstallRequest, parseDeepLink } from './deepLinks'
 import { applyUpdateOnQuit, checkForUpdates, getUpdateStatus, initUpdater, installUpdateNow, RELEASES_URL } from './updater'
 import {
@@ -503,6 +503,13 @@ function allMcpServers() {
   return [...settings.mcpServers, ...pluginMcpServers(settings.plugins?.installed)]
 }
 
+/** Baixa em segundo plano os pacotes dos plugins (npx → cópia local) e troca o servidor quando ficam prontos. */
+function preparePlugins(): void {
+  void preparePluginPackages(settings.plugins?.installed).then((changed) => {
+    if (changed) void mcp.sync(allMcpServers())
+  })
+}
+
 /** Sem pasta na conversa, o CLI fica numa pasta própria, nunca na home inteira. */
 function cliCwd(folder: string | null): string {
   if (folder) return folder
@@ -522,6 +529,7 @@ function registerIpc(): void {
     if (prevActive !== JSON.stringify(normalizedTerminal.activeProfiles ?? {})) {
       clearCliLimitsCache()
     }
+    preparePlugins()
     const servers = allMcpServers()
     await mcp.sync(servers)
     return mcp.status(servers)
@@ -1285,8 +1293,8 @@ function registerIpc(): void {
     return res
   })
   ipcMain.handle('cli:subagents', (_event, folder: string | null) => listSubagents(folder || null, settings.terminal))
-  ipcMain.handle('cli:usage', () =>
-    listCliUsage().map((item) => ({ ...item, running: item.running || isCliAgentRunning(item.id) }))
+  ipcMain.handle('cli:usage', async () =>
+    (await listCliUsage()).map((item) => ({ ...item, running: item.running || isCliAgentRunning(item.id) }))
   )
   ipcMain.handle(
     'terminal:start',
@@ -1569,6 +1577,7 @@ app.whenReady().then(async () => {
     startupDeepLink = null
     if (link) void handleDeepLink(link)
   }
+  preparePlugins()
   await mcp.sync(allMcpServers())
 
   app.on('activate', () => {
