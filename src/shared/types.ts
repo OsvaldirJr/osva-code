@@ -333,8 +333,18 @@ export interface PluginSetting {
   label: string
   /** Campo de senha: o valor não aparece na tela. */
   secret?: boolean
+  /** Sem este valor o plugin não funciona: o MCP dele não sobe até o usuário preencher. */
+  required?: boolean
   placeholder?: string
   help?: string
+}
+
+/** Campos obrigatórios do plugin que ainda estão vazios na configuração salva. */
+export function missingPluginSettings(
+  settings: PluginSetting[] | undefined,
+  config: Record<string, string> | undefined
+): PluginSetting[] {
+  return (settings ?? []).filter((setting) => setting.required === true && !config?.[setting.key]?.trim())
 }
 
 export interface PluginItem {
