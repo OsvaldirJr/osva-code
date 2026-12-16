@@ -40,6 +40,14 @@
 - Celular: `mobile/src/media/attachments.ts` (expo-image-picker, expo-image-manipulator, expo-audio, expo-file-system). Bibliotecas nativas: mudanças nelas exigem novo build do app (APK/IPA), não só atualização de JS. O `app.json` não pode bloquear `RECORD_AUDIO` no plugin da câmera.
 - Conversa no celular usa `FlatList` invertida (dados ao contrário; header = embaixo): `scrollToEnd` com alturas estimadas parava no meio.
 
+## Sessão ao vivo em equipe (Live Team Sync)
+- Desenho e plano: `docs/superpowers/specs/2026-12-16-live-team-sync-design.md` e `docs/superpowers/plans/2026-12-16-live-team-sync.md`.
+- Host roda o projeto numa **worktree de integração destacada** (`createIntegrationWorktree`, `git worktree add --detach`, pasta `team-<id8>`); a pasta em que o Host programa nunca recebe arquivos de colegas. A sessão só lê o git (nunca commit/push/checkout).
+- Arquivos: `shared/teamSync.ts` (protocolo, convite `osvacode-team:<base64url>`, regras puras); `main/teamSyncLocal.ts` (coleta via `git diff <base>` + não rastreados sem ignorados, `git cat-file --batch`; checagem = scripts typecheck/lint/test do package.json); `teamSyncApply.ts` (`SyncApplier`: conflito por autor, aprovação, histórico de 50, reverter); `teamSyncWire.ts` (desafio + hello cifrado com a chave da sala → canal NaCl do acesso remoto); `teamSyncHost.ts` (WS próprio, porta 47821, caminho `/team-sync`, túnel opcional para WS e prévia); `teamSyncClient.ts` (reconecta a cada 5 s, envio guardado enquanto offline); `teamSyncSender.ts` (usado pelo participante e pelo Host para as próprias alterações); `teamSyncService.ts` (IPC `team-sync:*`). Tela: `TeamSyncPanel.tsx` (aba Equipe) e `TeamSyncBar.tsx` (barra acima da conversa); estado em `renderer/src/teamSyncStore.ts`.
+- Conflito: o Host aceita o arquivo se o conteúdo atual = último que ESSE autor gravou, senão o `baseHash`. Hash normaliza CRLF→LF em texto (autocrlf diferente não é conflito). Caminho absoluto, `..` ou `.git` recusa o envio inteiro. `package.json`, lockfiles, `*.config.*`, `tsconfig*`, `.npmrc` e `scripts/` esperam aprovação do Host.
+- Commit base diferente do Host → entrada recusada. Autor do envio = identidade da conexão. Envio automático (participante) no `done` da conversa cuja pasta é a da sessão.
+- Testes: `npm test` (vitest 2 — o vitest mais novo exige vite ≥6). Os testes de rede sobem Host e participante reais com repositórios git temporários (~75 s no total).
+
 ## Plugins
 - O app lê o catálogo em `GET <servidor>/plugins` (`src/main/plugins.ts`), formato `{ plugins: PluginItem[] }`; plugin = servidor MCP (`mcp.command` + `args`). Servidor configurado no painel Plugins.
 - Site de plugins em `plugins-site/` (Node puro, sem dependências, porta 8788, README com deploy igual ao relay): página pública com busca e envio, `/admin` com moderação (`ADMIN_TOKEN`), dados em `data/store.json`. Todo envio fica pendente; versão nova do mesmo id exige a chave de edição (só o hash é guardado). JS/CSS em arquivos separados por causa da CSP `script-src 'self'`; dados de usuário só via `textContent`.
@@ -98,7 +106,7 @@
 - Ao voltar a um ponto anterior, editar ou fazer fork, `cliSessions` é limpo para o CLI recomeçar com o histórico que ficou.
 
 ## Comandos
-- `npm run typecheck` (tsc nos dois tsconfig), `npm run build` (electron-vite build).
+- `npm run typecheck` (tsc nos dois tsconfig), `npm run build` (electron-vite build), `npm test` (vitest, `src/**/*.test.ts`).
 
 ## Mostrar no Finder / Abrir pasta
 - Botão direito em arquivo/pasta abre menu nativo (`src/main/revealItem.ts`, IPC `workspace:item-menu`): Mostrar no Finder (Explorador no Windows), Abrir pasta (do arquivo) e Copiar caminho. Nunca abre o arquivo em si (um .app/script citado no chat rodaria). `workspace:reveal-item` faz o mesmo direto pelos botões.
