@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { rmSync } from 'fs'
 import { join } from 'path'
-import { collectChanges, detectGateCommands, hashContent, headCommit, runGate } from './teamSyncLocal'
+import { changedPathsAsync, collectChanges, detectGateCommands, hashContent, headCommit, runGate } from './teamSyncLocal'
 import { tempDir, tempRepo, writeFile } from './teamSyncTestUtils'
 
 const ABC_SHA256 = 'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad'
@@ -113,5 +113,21 @@ describe('runGate', () => {
   it('tudo passando', async () => {
     const result = await runGate(tempDir('gate'), [{ label: 'ok', command: 'node -e "0"' }])
     expect(result).toMatchObject({ ok: true, failed: null })
+  })
+})
+
+describe('changedPathsAsync', () => {
+  it('dá o mesmo que a versão síncrona, sem travar o processo', async () => {
+    const dir = tempRepo({ 'a.txt': 'abc', '.gitignore': 'node_modules/\n' })
+    const base = headCommit(dir)
+    if (!base) throw new Error('sem HEAD')
+    writeFile(dir, 'a.txt', 'mudou')
+    writeFile(dir, 'novo/b.txt', 'b')
+    writeFile(dir, 'node_modules/x.js', 'x')
+    expect(await changedPathsAsync(dir, base)).toEqual(['a.txt', 'novo/b.txt'])
+  })
+
+  it('pasta sem git devolve lista vazia', async () => {
+    expect(await changedPathsAsync(tempDir('nogit'), 'HEAD')).toEqual([])
   })
 })

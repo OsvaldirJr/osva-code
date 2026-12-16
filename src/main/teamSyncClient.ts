@@ -327,8 +327,11 @@ export class TeamSyncClient {
   }
 
   private sendPresence(): void {
-    if (!this.sender) return
-    this.send({ t: 'presence', status: this.current.myStatus, files: this.sender.changedFiles() })
+    const sender = this.sender
+    if (!sender) return
+    void sender.changedFiles().then((files) => {
+      if (this.sender === sender) this.send({ t: 'presence', status: this.current.myStatus, files })
+    })
   }
 
   private send(msg: TeamSyncClientMsg): boolean {

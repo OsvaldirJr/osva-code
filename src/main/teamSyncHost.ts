@@ -31,6 +31,7 @@ import { createIntegrationWorktree, removeIntegrationWorktree } from './workspac
 const MAX_FRAME = Math.ceil(TEAM_SYNC_MAX_BYTES * 3) // conteúdo em base64, cifrado e em base64 de novo
 const HELLO_TIMEOUT_MS = 15_000
 const DEV_LOG_LIMIT = 200
+const SELF_PRESENCE_MS = 10_000
 
 export interface TeamSyncHostOptions {
   folder: string
@@ -92,6 +93,7 @@ export class TeamSyncHost {
   /** Lote → código do autor, para avisar o resultado de aprovação e reversão. */
   private readonly batchAuthor = new Map<string, string>()
   private selfSender: LocalSender | null = null
+  private presenceTimer: ReturnType<typeof setInterval> | null = null
 
   constructor(
     private readonly onChange: (state: TeamSyncHostState) => void,
@@ -115,7 +117,7 @@ export class TeamSyncHost {
       code: this.self.code,
       name: this.self.name,
       status: 'coding',
-      files: this.selfSender.changedFiles(),
+      files: [],
       lastSyncAt: null
     })
 
@@ -141,11 +143,15 @@ export class TeamSyncHost {
         .then(() => this.emit())
         .catch((err: unknown) => this.log(err instanceof Error ? err.message : String(err)))
     }
+    this.refreshSelfPresence()
+    this.presenceTimer = setInterval(() => this.refreshSelfPresence(), SELF_PRESENCE_MS)
     this.emit()
     return this.state()
   }
 
   stop(opts: { removeWorktree: boolean }): void {
+    if (this.presenceTimer) clearInterval(this.presenceTimer)
+    this.presenceTimer = null
     for (const peer of this.peers.values()) peer.ws.close()
     this.peers.clear()
     this.wss?.close()
@@ -230,10 +236,15 @@ export class TeamSyncHost {
 
   /** Atualiza os arquivos que o Host está mexendo na própria pasta (presença). */
   refreshSelfPresence(): void {
-    const entry = this.presence.get(this.self.code)
-    if (!entry || !this.selfSender) return
-    entry.files = this.selfSender.changedFiles()
-    this.broadcastPresence()
+    const sender = this.selfSender
+    if (!sender) return
+    void sender.changedFiles().then((files) => {
+      const entry = this.presence.get(this.self.code)
+      if (!entry || this.selfSender !== sender) return
+      if (entry.files.join('\n') === files.join('\n')) return
+      entry.files = files
+      this.broadcastPresence()
+    })
   }
 
   state(): TeamSyncHostState {
@@ -455,8 +466,8 @@ export class TeamSyncHost {
     if (!entry) return
     entry.status = status
     if (synced) entry.lastSyncAt = new Date().toISOString()
-    if (this.selfSender) entry.files = this.selfSender.changedFiles()
     this.broadcastPresence()
+    this.refreshSelfPresence()
   }
 
   private sendTo(code: string, msg: TeamSyncHostMsg): void {

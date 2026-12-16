@@ -3,7 +3,7 @@
 
 import { randomUUID } from 'crypto'
 import { TEAM_SYNC_NO_GATE, type SyncAuthor, type SyncBatch, type TeamSyncGateState } from '../shared/teamSync'
-import { changedPaths, collectChanges, gateCommandsFor, hashContent, runGate } from './teamSyncLocal'
+import { changedPathsAsync, collectChanges, gateCommandsFor, hashContent, runGate } from './teamSyncLocal'
 
 export type PrepareResult =
   | { kind: 'batch'; batch: SyncBatch; gate: TeamSyncGateState }
@@ -23,12 +23,8 @@ export class LocalSender {
   ) {}
 
   /** Arquivos alterados em relação ao commit base, para a presença. */
-  changedFiles(): string[] {
-    try {
-      return changedPaths(this.folder, this.baseCommit)
-    } catch {
-      return []
-    }
+  changedFiles(): Promise<string[]> {
+    return changedPathsAsync(this.folder, this.baseCommit)
   }
 
   /**

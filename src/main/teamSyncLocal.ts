@@ -55,6 +55,29 @@ export function changedPaths(folder: string, baseCommit: string): string[] {
 }
 
 /** Conteúdo de cada caminho no commit base (null = não existia), numa só chamada ao git. */
+function gitTextAsync(folder: string, args: string[]): Promise<string | null> {
+  return new Promise((resolvePromise) => {
+    const child = spawn('git', args, { cwd: folder, windowsHide: true })
+    const chunks: Buffer[] = []
+    child.stdout.on('data', (chunk: Buffer) => chunks.push(chunk))
+    child.on('error', () => resolvePromise(null))
+    child.on('close', (code) => resolvePromise(code === 0 ? Buffer.concat(chunks).toString('utf8') : null))
+  })
+}
+
+/**
+ * Igual a changedPaths, sem bloquear o processo principal: é a que roda periodicamente (presença).
+ * Erro do git (pasta sem repositório, commit sumiu) vira lista vazia.
+ */
+export async function changedPathsAsync(folder: string, baseCommit: string): Promise<string[]> {
+  const [diff, untracked] = await Promise.all([
+    gitTextAsync(folder, ['diff', '--name-only', '--no-renames', '-z', baseCommit]),
+    gitTextAsync(folder, ['ls-files', '--others', '--exclude-standard', '-z'])
+  ])
+  if (diff === null || untracked === null) return []
+  return [...new Set([...diff.split('\0'), ...untracked.split('\0')].filter(Boolean))].sort()
+}
+
 function baseBlobs(folder: string, baseCommit: string, paths: string[]): Map<string, Buffer | null> {
   const blobs = new Map<string, Buffer | null>()
   if (paths.length === 0) return blobs
