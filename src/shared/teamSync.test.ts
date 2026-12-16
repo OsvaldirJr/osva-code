@@ -98,5 +98,7 @@ describe('validação das mensagens', () => {
     expect(isTeamSyncHostMsg({ t: 'batch-result', id: 'l1', result: 'applied', message: '' })).toBe(true)
     expect(isTeamSyncHostMsg({ t: 'batch-result', id: 'l1', result: 'talvez', message: '' })).toBe(false)
     expect(isTeamSyncHostMsg({ t: 'welcome', previewUrl: null, presence: [] })).toBe(true)
+    expect(isTeamSyncHostMsg({ t: 'reverted', id: 'l1', paths: ['a.ts'] })).toBe(true)
+    expect(isTeamSyncHostMsg({ t: 'reverted', id: 'l1' })).toBe(false)
   })
 })

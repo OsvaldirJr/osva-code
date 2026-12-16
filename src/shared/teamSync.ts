@@ -75,6 +75,8 @@ export type TeamSyncHostMsg =
   | { t: 'presence'; presence: PresenceEntry[] }
   | { t: 'preview'; url: string | null }
   | { t: 'batch-result'; id: string; result: BatchResultKind; message: string }
+  /** O Host reverteu um envio deste participante: esses arquivos voltam a ser enviados. */
+  | { t: 'reverted'; id: string; paths: string[] }
 
 /** Um envio aplicado no Host, com o conteúdo anterior de cada arquivo para reverter. */
 export interface SyncHistoryEntry {
@@ -283,6 +285,8 @@ export function isTeamSyncHostMsg(value: unknown): value is TeamSyncHostMsg {
         typeof value.result === 'string' &&
         BATCH_RESULTS.some((kind) => kind === value.result)
       )
+    case 'reverted':
+      return typeof value.id === 'string' && isStringArray(value.paths)
     default:
       return false
   }
