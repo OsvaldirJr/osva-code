@@ -57,6 +57,7 @@ import {
 } from './cliAgents'
 import { listCliUpdates, startCliAutoUpdates, updateCli } from './cliUpdates'
 import { addTeamMember, getTeam, removeTeamMember, renameTeamMember } from './team'
+import { TeamSyncService } from './teamSyncService'
 import {
   createCliProfile,
   deleteCliProfile,
@@ -202,6 +203,11 @@ const pendingPermissions = new Map<string, (decision: PermissionDecision, edited
 /** Modo de permissão de cada geração em andamento; a tela pode trocá-lo no meio. */
 const requestModes = new Map<string, { channel: ReturnType<typeof createModeChannel>; folder: string | null }>()
 let session: AuthSession | null = null
+// Sessão ao vivo em equipe (Live Team Sync): Host ou participante, com o código pessoal da Equipe.
+const teamSync = new TeamSyncService(
+  () => ({ code: getTeam(session).code, name: session?.user.name?.trim() || 'Sem nome' }),
+  (state) => mainWindow?.webContents.send('team-sync:state', state)
+)
 let hookPort = AUTOMATION_HOOK_PORT
 let tray: Tray | null = null
 let quitting = false
@@ -1259,6 +1265,31 @@ function registerIpc(): void {
     renameTeamMember(session, String(code ?? ''), String(name ?? ''))
   )
   ipcMain.handle('team:remove', (_event, code: unknown) => removeTeamMember(session, String(code ?? '')))
+  ipcMain.handle('team-sync:state', () => teamSync.state())
+  ipcMain.handle('team-sync:host-start', (_event, opts: unknown) => {
+    const input = typeof opts === 'object' && opts !== null ? opts : {}
+    const folder = 'folder' in input && typeof input.folder === 'string' ? input.folder : ''
+    if (!folder) throw new Error('Abra uma pasta de projeto antes de iniciar a sessão.')
+    const devCommand = 'devCommand' in input && typeof input.devCommand === 'string' ? input.devCommand : ''
+    const port = 'port' in input && typeof input.port === 'number' ? input.port : undefined
+    const useTunnel = 'useTunnel' in input && input.useTunnel === true
+    return teamSync.hostStart({ folder, devCommand, port, useTunnel })
+  })
+  ipcMain.handle('team-sync:host-stop', (_event, removeWorktree: unknown) => teamSync.hostStop(removeWorktree === true))
+  ipcMain.handle('team-sync:host-approve', (_event, id: unknown) => teamSync.hostApprove(String(id ?? '')))
+  ipcMain.handle('team-sync:host-discard', (_event, id: unknown) => teamSync.hostDiscard(String(id ?? '')))
+  ipcMain.handle('team-sync:host-revert', () => teamSync.hostRevert())
+  ipcMain.handle('team-sync:host-preview', (_event, url: unknown) =>
+    teamSync.hostSetPreview(typeof url === 'string' ? url : null)
+  )
+  ipcMain.handle('team-sync:join', (_event, invite: unknown, folder: unknown) =>
+    teamSync.join(String(invite ?? ''), String(folder ?? ''))
+  )
+  ipcMain.handle('team-sync:leave', () => teamSync.leave())
+  ipcMain.handle('team-sync:sync', (_event, auto: unknown, allowNoGate: unknown) =>
+    teamSync.sync({ auto: auto === true, allowNoGate: allowNoGate === true })
+  )
+  ipcMain.handle('team-sync:set-auto', (_event, on: unknown) => teamSync.setAutoSync(on === true))
   ipcMain.handle('cli:limits', (_event, fresh?: boolean) => readCliLimits(settings.terminal, fresh === true))
   ipcMain.handle('cli:auth', async (_event, agent: CliAgentId, profileId?: string | null) => {
     const status = await cliAuthStatus(agent, settings.terminal, profileId)
@@ -1614,6 +1645,7 @@ app.on('before-quit', () => {
   stopTunnel()
   remoteHost?.shutdown()
   remoteClient.shutdown()
+  teamSync.shutdown()
   closeAllTerminals()
   closeAllCliAgents()
   stopBrowserMcp()

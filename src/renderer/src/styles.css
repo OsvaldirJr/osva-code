@@ -11682,3 +11682,149 @@ button.danger.small {
 .media-panel > * {
   flex-shrink: 0;
 }
+
+/* Sessão ao vivo em equipe (Live Team Sync) */
+.team-sync-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 6px 14px;
+  border-bottom: 1px solid var(--border);
+  background: var(--bg-sunken);
+  font-size: 12px;
+}
+.team-sync-bar-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  border: none;
+  background: none;
+  color: var(--text);
+  font-weight: 600;
+  cursor: pointer;
+  padding: 0;
+}
+.team-sync-bar-people {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  flex: 1;
+  min-width: 0;
+}
+.team-sync-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 8px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  color: var(--text);
+}
+.team-sync-bar-note {
+  max-width: 320px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.team-sync-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--text-dim);
+  flex: none;
+}
+.team-sync-dot.coding {
+  background: var(--accent);
+}
+.team-sync-dot.validating {
+  background: var(--warn);
+}
+.team-sync-dot.synced {
+  background: var(--ok);
+}
+.team-sync-dot.blocked {
+  background: var(--err);
+}
+.team-sync-dot.offline {
+  background: var(--border-strong);
+}
+.team-sync-muted {
+  color: var(--text-dim);
+}
+.team-sync-warn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--warn);
+}
+.team-sync-ok {
+  color: var(--ok);
+}
+.team-sync-bad {
+  color: var(--err);
+}
+.team-sync-presence {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin: 8px 0 12px;
+}
+.team-sync-member-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.team-sync-files {
+  margin: 4px 0 0 14px;
+  padding: 0;
+  list-style: none;
+  font-size: 12px;
+}
+.team-sync-files li {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+.team-sync-files li.overlap code {
+  color: var(--warn);
+}
+.team-sync-url {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding: 6px 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  font-size: 12px;
+}
+.team-sync-check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 8px 0;
+  font-size: 13px;
+  color: var(--text);
+}
+.team-sync-message {
+  white-space: pre-wrap;
+}
+.team-sync-log {
+  max-height: 260px;
+  overflow: auto;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: var(--bg-sunken);
+  font-size: 11px;
+  white-space: pre-wrap;
+}
+.team-sync-reverted {
+  opacity: 0.55;
+}
+.team-sync-gate summary {
+  cursor: pointer;
+  color: var(--err);
+}

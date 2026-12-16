@@ -49,6 +49,7 @@ import type {
   TerminalToolStatus
 } from './types'
 import type { TeamState } from './team'
+import type { TeamSyncState } from './teamSync'
 import type {
   MiniAppCallMethod,
   MiniAppImportPreview,
@@ -264,6 +265,21 @@ export interface OsvaCodeApi {
   teamAdd: (code: string, name: string) => Promise<TeamState>
   teamRename: (code: string, name: string) => Promise<TeamState>
   teamRemove: (code: string) => Promise<TeamState>
+  /** Sessão ao vivo em equipe: Host roda o projeto e recebe os envios validados dos participantes. */
+  teamSyncGetState: () => Promise<TeamSyncState>
+  teamSyncHostStart: (opts: { folder: string; devCommand: string; port?: number; useTunnel: boolean }) => Promise<TeamSyncState>
+  /** Encerra a sessão; removeWorktree apaga a worktree de integração. */
+  teamSyncHostStop: (removeWorktree: boolean) => Promise<void>
+  teamSyncHostApprove: (batchId: string) => Promise<void>
+  teamSyncHostDiscard: (batchId: string) => Promise<void>
+  teamSyncHostRevert: () => Promise<{ result: string; message: string }>
+  teamSyncHostSetPreview: (url: string | null) => Promise<void>
+  teamSyncJoin: (invite: string, folder: string) => Promise<TeamSyncState>
+  teamSyncLeave: () => Promise<void>
+  /** Checa e envia ao Host (no Host: da pasta dele para a worktree de integração). */
+  teamSyncSync: (auto: boolean, allowNoGate: boolean) => Promise<{ state: TeamSyncState; message: string | null }>
+  teamSyncSetAuto: (on: boolean) => Promise<void>
+  onTeamSyncState: (callback: (state: TeamSyncState) => void) => () => void
   terminalStart: (input: {
     sessionId: string
     target: TerminalTarget
