@@ -2,7 +2,7 @@
 // do que já foi aceito. O transporte (WebSocket ou chamada direta) fica com quem usa.
 
 import { randomUUID } from 'crypto'
-import type { SyncAuthor, SyncBatch, TeamSyncGateState } from '../shared/teamSync'
+import { TEAM_SYNC_NO_GATE, type SyncAuthor, type SyncBatch, type TeamSyncGateState } from '../shared/teamSync'
 import { changedPaths, collectChanges, gateCommandsFor, hashContent, runGate } from './teamSyncLocal'
 
 export type PrepareResult =
@@ -11,9 +11,6 @@ export type PrepareResult =
   | { kind: 'empty'; message: string }
   | { kind: 'nogate'; message: string }
   | { kind: 'error'; message: string }
-
-export const NO_GATE_MESSAGE =
-  'Este projeto não tem typecheck, lint nem test no package.json: o envio vai sem checagem.'
 
 export class LocalSender {
   /** Caminho → hash do último conteúdo aceito pelo Host (null = apagado). */
@@ -49,7 +46,7 @@ export class LocalSender {
     const commands = gateCommandsFor(this.folder)
     let gate: TeamSyncGateState = { running: false, failed: null, output: '' }
     if (commands.length === 0) {
-      if (opts.auto || !opts.allowNoGate) return { kind: 'nogate', message: NO_GATE_MESSAGE }
+      if (opts.auto || !opts.allowNoGate) return { kind: 'nogate', message: TEAM_SYNC_NO_GATE }
     } else {
       opts.onGate?.({ running: true, failed: null, output: '' })
       const result = await runGate(this.folder, commands, signal)

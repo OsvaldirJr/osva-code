@@ -12,6 +12,9 @@ export const TEAM_SYNC_MAX_FILES = 200
 export const TEAM_SYNC_MAX_BYTES = 8 * 1024 * 1024
 export const TEAM_SYNC_WS_PATH = '/team-sync'
 export const TEAM_SYNC_DEFAULT_PORT = 47821
+/** Projeto sem typecheck/lint/test: o automático não envia e o manual pede confirmação. */
+export const TEAM_SYNC_NO_GATE =
+  'Este projeto não tem typecheck, lint nem test no package.json: o envio vai sem checagem.'
 export const TEAM_SYNC_BASE_MISMATCH =
   'Seu commit é diferente do Host. Atualize a branch (git pull) e entre de novo.'
 
@@ -95,6 +98,8 @@ export interface TeamSyncHostState {
   tunnelUrl: string | null
   previewUrl: string | null
   worktree: string | null
+  /** Pasta em que o Host programa (de onde saem os envios dele). */
+  folder: string | null
   presence: PresenceEntry[]
   history: SyncHistoryEntry[]
   pending: SyncBatch[]

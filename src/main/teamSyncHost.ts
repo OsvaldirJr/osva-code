@@ -246,6 +246,7 @@ export class TeamSyncHost {
       tunnelUrl: this.sessionTunnel.url(),
       previewUrl: this.previewUrl(),
       worktree: this.worktree,
+      folder: running ? this.folder : null,
       presence: [...this.presence.values()],
       history: this.applier?.history() ?? [],
       pending: this.applier?.pending() ?? [],

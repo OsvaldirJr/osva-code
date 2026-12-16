@@ -25,6 +25,7 @@ import {
 import { Plus, Brain, Plug, MessageSquare, Search, Key, Sparkles, X, Cloud, Users, Workflow, TerminalSquare, Scale, Bot, LogOut, Smartphone, Info, Palette, Check, Pencil, Trash2, RefreshCw, LogIn, UserRound } from 'lucide-react'
 import { AgentTeamsPanel } from './AgentTeamsPanel'
 import { PeopleTeamPanel } from './PeopleTeamPanel'
+import { TeamSyncPanel } from './TeamSyncPanel'
 import { CliUpdatesPanel } from './CliUpdatesPanel'
 import { ModelFlowsPanel } from './ModelFlowsPanel'
 import { DecisionsPanel } from './DecisionsPanel'
@@ -104,6 +105,7 @@ export function SettingsModal({
   onSave,
   onTerminalConfigSync,
   onCliAuthAction,
+  projectFolder = null,
   initialTab = 'modelos'
 }: {
   user: AuthUser
@@ -115,6 +117,8 @@ export function SettingsModal({
   onSave: (settings: AppSettings) => Promise<void>
   onTerminalConfigSync?: (terminal: TerminalCliConfig) => void
   onCliAuthAction?: (agent: CliAgentId, action: CliAuthAction) => void
+  /** Pasta da conversa aberta: sugestão para a sessão ao vivo. */
+  projectFolder?: string | null
 }): JSX.Element {
   // rascunho de uma edição anterior que não foi salva
   const [restored] = useState<FlowDraft | null>(() => {
@@ -811,6 +815,7 @@ export function SettingsModal({
 
           {tab === 'equipes' && (
             <>
+              <TeamSyncPanel projectFolder={projectFolder} />
               <PeopleTeamPanel />
               <h3 className="settings-section-title">Equipes de agentes (IA)</h3>
               <AgentTeamsPanel draft={draft} setDraft={setDraft} />

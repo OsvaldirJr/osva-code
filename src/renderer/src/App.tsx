@@ -67,6 +67,8 @@ import { GitBranchBadge } from './components/GitBranchBadge'
 import { PLAN_APPROVED_MESSAGE, PlanApproval } from './components/PlanApproval'
 import { ErrorBubble } from './components/ErrorBubble'
 import { SettingsModal, type SettingsTab } from './components/SettingsModal'
+import { TeamSyncBar } from './components/TeamSyncBar'
+import { getTeamSyncSnapshot, samePath } from './teamSyncStore'
 import { applyAppearance } from './appearance'
 import { UpdateBanner } from './components/Updates'
 import { BotsPanel } from './components/BotsPanel'
@@ -2579,6 +2581,12 @@ export default function App(): JSX.Element {
             }
           }
           autoResumeCount.current.delete(conversationId) // sucesso: zera as tentativas automáticas
+          // sessão ao vivo: tarefa da IA terminou na pasta da sessão → checa e envia ao Host
+          const team = getTeamSyncSnapshot().client
+          const doneFolder = conversationsRef.current.find((item) => item.id === conversationId)?.folder
+          if (team?.autoSync && team.status === 'connected' && samePath(team.folder, doneFolder)) {
+            void window.api.teamSyncSync(true, false).catch(() => undefined)
+          }
           // adia para o estado da conversa terminar de atualizar antes de enviar
           setTimeout(() => pushToOwui(conversationId), 150)
         }
@@ -4408,6 +4416,14 @@ export default function App(): JSX.Element {
           </div>
         )}
         {section === 'chats' && (
+          <TeamSyncBar
+            onOpen={() => {
+              setSettingsTab('equipes')
+              setSettingsOpen(true)
+            }}
+          />
+        )}
+        {section === 'chats' && (
         <>
         {agentStage ? (
           <div className="chat-terminal-stage">
@@ -5384,6 +5400,7 @@ export default function App(): JSX.Element {
           initialTab={settingsTab}
           settings={settings}
           mcpStatus={mcpStatus}
+          projectFolder={active?.folder ?? null}
           onClose={() => {
             setSettingsOpen(false)
             setSettingsTab('modelos')
