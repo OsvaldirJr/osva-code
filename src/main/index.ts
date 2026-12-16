@@ -68,7 +68,6 @@ import {
   withConversationProfile
 } from './cliProfiles'
 import { McpManager } from './mcp'
-import { runTeam } from './agents'
 import { runFlow } from './flows'
 import { listModels, runChat, runSimplify, type PermissionRequest } from './chat'
 import { runDecision, testDecisionProvider } from './decisions'
@@ -190,7 +189,6 @@ let settings: AppSettings = {
   userName: '',
   toolPermissions: {},
   openWebUi: { url: '', apiKey: '', enabled: false },
-  teams: [],
   flows: [],
   activeFlowId: null,
   automations: [],
@@ -845,14 +843,10 @@ function registerIpc(): void {
       const provider = options?.providerId
         ? (settings.providers.find((item) => item.id === options.providerId) ?? activeProvider())
         : activeProvider()
-      const team = options?.teamId
-        ? (settings.teams ?? []).find((item) => item.id === options.teamId)
-        : undefined
       const flow = options?.flowId
         ? (settings.flows ?? []).find((item) => item.id === options.flowId)
         : undefined
       const useFlow = !!options?.flowId && !options?.design && !options?.cliAgent
-      const useTeam = !!team && team.steps.length > 0
       if (useFlow && !flow) {
         emitTo(requestId, {
           type: 'error',
@@ -861,7 +855,7 @@ function registerIpc(): void {
         return
       }
       const cliAgent = options?.design ? null : (options?.cliAgent ?? null)
-      if (!cliAgent && !useFlow && (!useTeam || options?.design) && !provider) {
+      if (!cliAgent && !useFlow && !provider) {
         emitTo(requestId, {
           type: 'error',
           message: 'Nenhum provedor de modelo configurado. Abra as Configurações.'
@@ -997,19 +991,7 @@ function registerIpc(): void {
             decisionProviders: settings.decisions?.providers ?? [],
             decide: (request) => runDecision(settings, request)
           })
-        : useTeam && !options?.design
-          ? runTeam({
-              team: team!,
-              providers: settings.providers,
-              systemPrompt,
-              history,
-              mcp: scope,
-              emit,
-              requestPermission,
-              signal: controller.signal,
-              allowFileWrites: mode !== 'plan'
-            })
-          : runChat({
+        : runChat({
             provider: provider!,
             systemPrompt,
             history,
