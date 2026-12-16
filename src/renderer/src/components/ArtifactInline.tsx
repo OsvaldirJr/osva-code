@@ -1,7 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { AppWindow, ChartNoAxesColumn, Check, Code2, Copy, Eye, Loader2 } from 'lucide-react'
 import type { ArtifactDraft } from '../artifacts'
-import { chatDocument, isFullPage, useViewTheme } from '../artifactView'
+import { chatDocument, isFullPage } from '../../../shared/artifactView'
+import { effectiveTheme } from '../appearance'
+import { useViewTheme } from '../artifactView'
 
 const MIN_HEIGHT = 48
 const START_HEIGHT = 220
@@ -30,7 +32,7 @@ export function ArtifactInline({
   const kind = draft.kind === 'svg' ? 'svg' : 'html'
   const fullPage = kind === 'html' && isFullPage(draft.content)
   const doc = useMemo(
-    () => (near ? chatDocument(kind, draft.content, theme) : ''),
+    () => (near ? chatDocument(kind, draft.content, theme, effectiveTheme()) : ''),
     [near, kind, draft.content, theme]
   )
 

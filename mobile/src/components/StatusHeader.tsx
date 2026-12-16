@@ -1,24 +1,13 @@
+import { useState } from 'react'
 import { Pressable, StyleSheet, Text, View } from 'react-native'
 import { useRemote, useRemoteStore } from '../connection/RemoteContext'
 import type { ConnectionState } from '../connection/RemoteConnection'
 import { shortPath } from '../format'
 import { colors, mono, radius } from '../theme'
 import { BrandLogo } from './BrandLogo'
-
-const LABELS: Record<ConnectionState, string> = {
-  idle: 'Desconectado',
-  connecting: 'Conectando…',
-  online: 'Online',
-  offline: 'Offline',
-  paused: 'Pausado'
-}
-
-export function dotColor(state: ConnectionState): string {
-  if (state === 'online') return colors.online
-  if (state === 'connecting') return colors.connecting
-  if (state === 'paused') return colors.warning
-  return colors.offline
-}
+import { CONNECTION_LABEL, dotColor } from './connectionStatus'
+import { HostSwitcher, useOtherHostWaiting } from './HostSwitcher'
+import { ChevronIcon } from './Icons'
 
 function statusPillBg(state: ConnectionState): string {
   if (state === 'online') return colors.onlineSoft
@@ -26,30 +15,36 @@ function statusPillBg(state: ConnectionState): string {
   return colors.dangerSoft
 }
 
-/** Barra superior com o computador, status da conexão em pill e pasta ativa. */
+/** Barra superior com o computador (toque para trocar), status da conexão em pill e pasta ativa. */
 export function StatusHeader() {
   const store = useRemoteStore()
   const { host, status, connection, connectionDetail, latencyMs } = useRemote()
   const name = status?.hostName || host?.hostName || 'Computador'
+  const [switching, setSwitching] = useState(false)
+  const otherWaiting = useOtherHostWaiting()
   const canRetry = connection === 'offline'
   const dot = dotColor(connection)
 
   return (
     <Pressable
-      onPress={canRetry ? () => store.connection.retryNow() : undefined}
+      onPress={() => setSwitching(true)}
       style={styles.wrap}
-      accessibilityHint={canRetry ? 'Toque para tentar de novo' : undefined}
+      accessibilityRole="button"
+      accessibilityLabel={`${name}. Trocar de computador`}
     >
       <View style={styles.row}>
         <BrandLogo size={38} />
         <View style={styles.titleCol}>
-          <Text style={styles.name} numberOfLines={1}>
-            {name}
-          </Text>
+          <View style={styles.nameRow}>
+            <Text style={styles.name} numberOfLines={1}>
+              {name}
+            </Text>
+            <ChevronIcon size={13} direction="down" />
+            {otherWaiting ? <View style={styles.badge} accessibilityLabel="Outro computador aguarda aprovação" /> : null}
+          </View>
           {connection !== 'online' && connectionDetail ? (
             <Text style={styles.detail} numberOfLines={1}>
               {connectionDetail}
-              {canRetry ? ' · Tentar' : ''}
             </Text>
           ) : status?.cwd ? (
             <Text style={styles.cwd} numberOfLines={1} ellipsizeMode="head">
@@ -57,13 +52,19 @@ export function StatusHeader() {
             </Text>
           ) : null}
         </View>
-        <View style={[styles.statusPill, { backgroundColor: statusPillBg(connection) }]}>
+        <Pressable
+          onPress={canRetry ? () => store.connection.retryNow() : () => setSwitching(true)}
+          hitSlop={8}
+          accessibilityHint={canRetry ? 'Toque para tentar de novo' : undefined}
+          style={[styles.statusPill, { backgroundColor: statusPillBg(connection) }]}
+        >
           <View style={[styles.dot, { backgroundColor: dot }]} />
           <Text style={[styles.state, { color: dot }]}>
-            {connection === 'online' && latencyMs !== null ? `${latencyMs} ms` : LABELS[connection]}
+            {connection === 'online' && latencyMs !== null ? `${latencyMs} ms` : canRetry ? 'Reconectar' : CONNECTION_LABEL[connection]}
           </Text>
-        </View>
+        </Pressable>
       </View>
+      <HostSwitcher visible={switching} onClose={() => setSwitching(false)} />
     </Pressable>
   )
 }
@@ -78,7 +79,9 @@ const styles = StyleSheet.create({
   },
   row: { flexDirection: 'row', alignItems: 'center', gap: 11 },
   titleCol: { flex: 1, gap: 1 },
-  name: { color: colors.text, fontSize: 16, fontWeight: '700', letterSpacing: -0.2 },
+  nameRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  name: { flexShrink: 1, color: colors.text, fontSize: 16, fontWeight: '700', letterSpacing: -0.2 },
+  badge: { width: 8, height: 8, borderRadius: 4, backgroundColor: colors.warning },
   cwd: { color: colors.muted, fontSize: 11.5, fontFamily: mono },
   detail: { color: colors.offline, fontSize: 11.5, fontWeight: '500' },
   statusPill: {

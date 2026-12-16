@@ -7,10 +7,9 @@ import type { UiMessage } from '../App'
 import {
   artifactFromMessage,
   draftFromFence,
-  isPreviewFence,
-  parseInfo,
   type ArtifactDraft
 } from '../artifacts'
+import { isPreviewFence, parseInfo } from '../../../shared/artifactView'
 import { ArtifactInline, ArtifactPending } from './ArtifactInline'
 import { splitQuote } from '../replySuggestions'
 

@@ -68,7 +68,7 @@ export function ConversationScreen({
   const list = useRef<FlatList<MobileChatItem>>(null)
 
   useEffect(() => {
-    store.connection.send({ type: 'subscribe', conversationId: session.id })
+    store.connection.send({ type: 'subscribe', conversationId: session.id, views: true })
     return () => {
       store.connection.send({ type: 'subscribe', conversationId: null })
       store.clearConversation()

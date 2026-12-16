@@ -178,7 +178,12 @@ export type RemoteClientMessage =
   /** O app mede a latência com o eco do `at`. */
   | { type: 'ping'; at: number }
   /** Passa a receber as mensagens desta conversa (null = nenhuma). */
-  | { type: 'subscribe'; conversationId: string | null }
+  | {
+      type: 'subscribe'
+      conversationId: string | null
+      /** Este app desenha as visualizações do chat; sem isso o host manda um aviso no lugar do HTML. */
+      views?: boolean
+    }
   /** `text` pode vir vazio quando há imagem ou áudio. */
   | { type: 'prompt'; conversationId: string; text: string; images?: RemoteImage[]; audio?: RemoteAudio }
   /**

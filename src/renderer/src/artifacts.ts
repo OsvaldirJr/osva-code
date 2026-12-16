@@ -1,7 +1,7 @@
 import type { FileChange } from '../../shared/types'
 import type { CanvaDesign } from '../../shared/canva'
 import { ARTIFACT_CONTEXT_MARKER } from '../../shared/artifactPrompt'
-import { isFullPage } from './artifactView'
+import { isFullPage, parseInfo, type FenceMeta } from '../../shared/artifactView'
 
 export { ARTIFACT_CONTEXT_MARKER }
 
@@ -47,26 +47,6 @@ export interface ArtifactDraft {
 const FENCE = /```([^\n`]*)\n([\s\S]*?)```/g
 
 const PREVIEW_LANG = /^(html|htm|svg|xml|markdown|md)$/i
-
-export interface FenceMeta {
-  language: string
-  id?: string
-  title?: string
-  artifact: boolean
-}
-
-export function parseInfo(info: string): FenceMeta {
-  const trimmed = info.trim()
-  const language = (trimmed.split(/\s+/)[0] ?? '').toLowerCase()
-  const attr = (name: string): string | undefined =>
-    trimmed.match(new RegExp(`${name}=(?:"([^"]*)"|'([^']*)'|(\\S+))`))?.slice(1).find((v) => v !== undefined)
-  return {
-    language,
-    id: attr('id')?.trim() || undefined,
-    title: attr('title')?.trim() || undefined,
-    artifact: /\bartifact\b/i.test(trimmed.slice(language.length))
-  }
-}
 
 /**
  * Bloco cercado da resposta que vira artefato. Prefere o marcado com "artifact",
@@ -131,26 +111,10 @@ export function draftFromFence(messageId: string, meta: FenceMeta, body: string,
   }
 }
 
-/** Bloco que o chat mostra já desenhado. Trecho solto de HTML, sem marcação, continua como código. */
-export function isPreviewFence(meta: FenceMeta, body: string): boolean {
-  const kind = kindOf(meta.language)
-  if (kind === 'svg') return true
-  return kind === 'html' && meta.language !== 'xml' && (meta.artifact || isFullPage(body))
-}
-
 /** Visualização que vive no chat: não abre o painel sozinha, ao contrário de páginas e protótipos. */
 export function isChatView(draft: ArtifactDraft): boolean {
   if (!draft.explicit) return false
   return draft.kind === 'svg' || (draft.kind === 'html' && !isFullPage(draft.content))
-}
-
-/** Texto para telas que não desenham HTML (celular): a visualização vira um aviso curto. */
-export function withoutChatViews(content: string): string {
-  return content.replace(/```([^\n`]*)\n([\s\S]*?)(?:```|$)/g, (whole, info: string, body: string) => {
-    const meta = parseInfo(info)
-    if (!isChatView(draftFromFence('', meta, body))) return whole
-    return `**Visualização: ${meta.title ?? 'sem título'}** (abra a conversa no computador para ver)`
-  })
 }
 
 export function artifactFromChange(change: FileChange): ArtifactDraft | null {

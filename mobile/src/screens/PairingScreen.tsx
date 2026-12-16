@@ -1,17 +1,19 @@
-import { useCallback, useRef, useState } from 'react'
-import { ActivityIndicator, KeyboardAvoidingView, Linking, Platform, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { ActivityIndicator, BackHandler, KeyboardAvoidingView, Linking, Platform, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native'
 import { CameraView, useCameraPermissions, type BarcodeScanningResult } from 'expo-camera'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { decodePairingLink } from '../../../src/shared/remoteCrypto'
-import { useRemote, useRemoteStore } from '../connection/RemoteContext'
+import { useHosts, useHostsStore } from '../connection/RemoteContext'
 import { BrandLogo } from '../components/BrandLogo'
 import { Button } from '../components/Button'
 import { colors, radius } from '../theme'
 
 /** Lê o QR (ou o link colado) e inicia o pareamento. */
 export function PairingScreen() {
-  const store = useRemoteStore()
-  const { pairingHost, pairMessage, relayUrl } = useRemote()
+  const store = useHostsStore()
+  const { pairingHost, pairMessage, relayUrl, active } = useHosts()
+  /** Já há computador pareado: dá para desistir e voltar. */
+  const canLeave = active !== null
   const insets = useSafeAreaInsets()
   const [permission, requestPermission] = useCameraPermissions()
   const [link, setLink] = useState('')
@@ -19,6 +21,16 @@ export function PairingScreen() {
   const [localError, setLocalError] = useState<string | null>(null)
   const lastScan = useRef<{ data: string; at: number } | null>(null)
   const relayText = relayDraft ?? relayUrl
+
+  useEffect(() => {
+    if (!canLeave) return
+    const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+      if (pairingHost) store.cancelPairing()
+      else store.setAdding(false)
+      return true
+    })
+    return () => sub.remove()
+  }, [canLeave, pairingHost, store])
 
   const saveRelay = (): void => {
     if (relayDraft === null) return
@@ -91,11 +103,13 @@ export function PairingScreen() {
       >
         <View style={styles.hero}>
           <BrandLogo size={48} />
-          <Text style={styles.title}>Parear com o computador</Text>
+          <Text style={styles.title}>{canLeave ? 'Parear outro computador' : 'Parear com o computador'}</Text>
           <Text style={styles.muted}>
             No OsvaCode do computador, abra Configurações → Acesso remoto → Parear e aponte a câmera para o QR, ou informe o código abaixo.
           </Text>
         </View>
+
+        {canLeave ? <Button label="Voltar" variant="secondary" onPress={() => store.setAdding(false)} /> : null}
 
         {error ? (
           <View style={styles.error}>

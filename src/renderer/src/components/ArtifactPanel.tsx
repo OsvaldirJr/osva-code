@@ -20,7 +20,8 @@ import {
   Save
 } from 'lucide-react'
 import { currentVersion, fileNameFor, type Artifact, type ArtifactSource } from '../artifacts'
-import { isFullPage, standaloneView, useViewTheme, viewDocument } from '../artifactView'
+import { isFullPage, viewDocument } from '../../../shared/artifactView'
+import { standaloneView, useViewTheme } from '../artifactView'
 import { CANVA_EXPORT_FORMATS, type CanvaDesign, type CanvaExportFormat } from '../../../shared/canva'
 
 type ViewMode = 'preview' | 'code' | 'split'

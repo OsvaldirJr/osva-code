@@ -9,8 +9,8 @@ import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-cont
 import type { RemoteSessionSummary } from '../src/shared/remote'
 import { REMOTE_PAIR_URL_PREFIX } from '../src/shared/remote'
 import { decodePairingLink } from '../src/shared/remoteCrypto'
-import { RemoteProvider, useRemote, useRemoteStore } from './src/connection/RemoteContext'
-import { RemoteStore } from './src/connection/RemoteStore'
+import { HostsStore } from './src/connection/HostsStore'
+import { HostsProvider, RemoteProvider, useHosts, useHostsStore, useRemote } from './src/connection/RemoteContext'
 import { StatusHeader } from './src/components/StatusHeader'
 import { TabBar, type TabKey } from './src/components/TabBar'
 import { Toasts } from './src/components/Toasts'
@@ -23,7 +23,7 @@ import { TerminalScreen } from './src/screens/TerminalScreen'
 import { TerminalsScreen } from './src/screens/TerminalsScreen'
 import { colors } from './src/theme'
 
-const store = new RemoteStore()
+const store = new HostsStore()
 
 type Route =
   | { name: 'conversation'; session: RemoteSessionSummary; firstMessage?: string }
@@ -32,14 +32,14 @@ type Route =
 
 /** Liga a conexão ao ciclo de vida do app e aos links osvacode://pair. */
 function useAppLifecycle() {
-  const remote = useRemoteStore()
+  const remote = useHostsStore()
   const url = Linking.useURL()
   const handled = useRef<string | null>(null)
 
   useEffect(() => {
     void remote.init()
     const sub = AppState.addEventListener('change', (state) => {
-      remote.connection.setActive(state === 'active')
+      remote.setForeground(state === 'active')
     })
     return () => sub.remove()
   }, [remote])
@@ -111,21 +111,25 @@ function MainTabs() {
 
 function Root() {
   useAppLifecycle()
-  const phase = useRemote((s) => s.phase)
-  const pairingHost = useRemote((s) => s.pairingHost)
+  const { loading, active, adding, pairingHost } = useHosts()
 
   let content
-  if (phase === 'loading') {
+  if (loading) {
     content = (
       <View style={[styles.flex, styles.center]}>
         <ActivityIndicator color={colors.accent} />
         <Text style={styles.loading}>OsvaCode</Text>
       </View>
     )
-  } else if (phase === 'unpaired' || pairingHost) {
+  } else if (!active || adding || pairingHost) {
     content = <PairingScreen />
   } else {
-    content = <MainTabs />
+    // a chave refaz as telas ao trocar: nada do computador anterior fica aberto
+    content = (
+      <RemoteProvider key={active.id} store={active}>
+        <MainTabs />
+      </RemoteProvider>
+    )
   }
 
   return (
@@ -139,10 +143,10 @@ function Root() {
 export default function App() {
   return (
     <SafeAreaProvider>
-      <RemoteProvider store={store}>
+      <HostsProvider store={store}>
         <StatusBar style="light" />
         <Root />
-      </RemoteProvider>
+      </HostsProvider>
     </SafeAreaProvider>
   )
 }

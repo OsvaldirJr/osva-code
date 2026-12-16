@@ -1,11 +1,16 @@
 import { memo, useEffect, useState } from 'react'
 import { ScrollView, StyleSheet, Text, View } from 'react-native'
 import type { RemoteMessage, RemotePermissionDecision } from '../../../src/shared/remote'
+import { isPreviewFence, parseInfo, type FenceMeta } from '../../../src/shared/artifactView'
 import { colors, mono, radius } from '../theme'
+import { ArtifactPending, ArtifactView } from './ArtifactView'
 import { Button } from './Button'
 import { extractToolTarget, ToolActivityGroup, type MobileChatItem } from './ToolActivityGroup'
 
-type CodeSegment = { kind: 'code'; lang: string; text: string } | { kind: 'text'; text: string }
+type CodeSegment =
+  | { kind: 'code'; lang: string; text: string }
+  | { kind: 'preview'; meta: FenceMeta; text: string; closed: boolean }
+  | { kind: 'text'; text: string }
 
 /** Separa blocos ``` do texto comum preservando o nome da linguagem quando presente. */
 function splitCodeBlocks(content: string): CodeSegment[] {
@@ -13,6 +18,11 @@ function splitCodeBlocks(content: string): CodeSegment[] {
   return parts
     .map((part, index): CodeSegment => {
       if (index % 2 === 1) {
+        const line = part.indexOf('\n')
+        const meta = parseInfo(line < 0 ? '' : part.slice(0, line))
+        const body = line < 0 ? '' : part.slice(line + 1).replace(/\s+$/, '')
+        // a última parte ímpar ainda não recebeu o ``` de fechamento
+        if (isPreviewFence(meta, body)) return { kind: 'preview', meta, text: body, closed: index < parts.length - 1 }
         const langMatch = /^([\w.+-]+)\n/.exec(part)
         const lang = langMatch?.[1] ?? ''
         const text = (langMatch ? part.slice(langMatch[0].length) : part.replace(/^\n/, '')).replace(/\n$/, '')
@@ -20,7 +30,7 @@ function splitCodeBlocks(content: string): CodeSegment[] {
       }
       return { kind: 'text', text: part.trim() }
     })
-    .filter((segment) => segment.text.length > 0)
+    .filter((segment) => segment.kind === 'preview' || segment.text.length > 0)
 }
 
 /** Renderiza negrito (**texto**) e código inline (`texto`) dentro de um parágrafo. */
@@ -49,26 +59,47 @@ function InlineMarkdown({ text, color }: { text: string; color: string }) {
   )
 }
 
-function RichText({ content, color }: { content: string; color: string }) {
+function CodeBlock({ lang, text }: { lang: string; text: string }) {
+  return (
+    <View style={styles.codeBlock}>
+      {lang ? (
+        <View style={styles.codeHeader}>
+          <Text style={styles.codeLang}>{lang}</Text>
+        </View>
+      ) : null}
+      <ScrollView horizontal showsHorizontalScrollIndicator={false}>
+        <Text style={styles.codeText} selectable>
+          {text}
+        </Text>
+      </ScrollView>
+    </View>
+  )
+}
+
+function RichText({ content, color, streaming = false }: { content: string; color: string; streaming?: boolean }) {
   const segments = splitCodeBlocks(content)
   return (
     <View style={styles.rich}>
       {segments.map((segment, index) => {
+        if (segment.kind === 'preview') {
+          const { meta } = segment
+          if (segment.closed && segment.text) {
+            const kind = meta.language === 'svg' ? 'svg' : 'html'
+            return (
+              <ArtifactView
+                key={index}
+                kind={kind}
+                title={meta.title ?? (kind === 'svg' ? 'Imagem SVG' : 'Página HTML')}
+                content={segment.text}
+              />
+            )
+          }
+          if (streaming) return <ArtifactPending key={index} title={meta.title} />
+          // resposta cortada no meio: mostra o código que chegou
+          return <CodeBlock key={index} lang={meta.language} text={segment.text} />
+        }
         if (segment.kind === 'code') {
-          return (
-            <View key={index} style={styles.codeBlock}>
-              {segment.lang ? (
-                <View style={styles.codeHeader}>
-                  <Text style={styles.codeLang}>{segment.lang}</Text>
-                </View>
-              ) : null}
-              <ScrollView horizontal showsHorizontalScrollIndicator={false}>
-                <Text style={styles.codeText} selectable>
-                  {segment.text}
-                </Text>
-              </ScrollView>
-            </View>
-          )
+          return <CodeBlock key={index} lang={segment.lang} text={segment.text} />
         }
         const lines = segment.text.split('\n')
         return (
@@ -134,7 +165,7 @@ export const MessageView = memo(function MessageView({ item, onPermission, disab
     case 'assistant':
       return (
         <View style={styles.assistantRow}>
-          {item.content ? <RichText content={item.content} color={colors.text} /> : null}
+          {item.content ? <RichText content={item.content} color={colors.text} streaming={item.streaming} /> : null}
           {item.streaming ? <Cursor /> : null}
         </View>
       )
