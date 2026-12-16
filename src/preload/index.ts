@@ -15,6 +15,7 @@ import type {
   RemoteRendererCommand
 } from '../shared/remote'
 import type { UpdateStatus } from '../shared/updates'
+import type { TeamSyncState } from '../shared/teamSync'
 
 const api: OsvaCodeApi = {
   getSettings: () => ipcRenderer.invoke('settings:get'),
@@ -181,6 +182,22 @@ const api: OsvaCodeApi = {
   teamAdd: (code, name) => ipcRenderer.invoke('team:add', code, name),
   teamRename: (code, name) => ipcRenderer.invoke('team:rename', code, name),
   teamRemove: (code) => ipcRenderer.invoke('team:remove', code),
+  teamSyncGetState: () => ipcRenderer.invoke('team-sync:state'),
+  teamSyncHostStart: (opts) => ipcRenderer.invoke('team-sync:host-start', opts),
+  teamSyncHostStop: (removeWorktree) => ipcRenderer.invoke('team-sync:host-stop', removeWorktree),
+  teamSyncHostApprove: (batchId) => ipcRenderer.invoke('team-sync:host-approve', batchId),
+  teamSyncHostDiscard: (batchId) => ipcRenderer.invoke('team-sync:host-discard', batchId),
+  teamSyncHostRevert: () => ipcRenderer.invoke('team-sync:host-revert'),
+  teamSyncHostSetPreview: (url) => ipcRenderer.invoke('team-sync:host-preview', url),
+  teamSyncJoin: (invite, folder) => ipcRenderer.invoke('team-sync:join', invite, folder),
+  teamSyncLeave: () => ipcRenderer.invoke('team-sync:leave'),
+  teamSyncSync: (auto, allowNoGate) => ipcRenderer.invoke('team-sync:sync', auto, allowNoGate),
+  teamSyncSetAuto: (on) => ipcRenderer.invoke('team-sync:set-auto', on),
+  onTeamSyncState: (callback) => {
+    const listener = (_event: Electron.IpcRendererEvent, state: TeamSyncState): void => callback(state)
+    ipcRenderer.on('team-sync:state', listener)
+    return () => ipcRenderer.removeListener('team-sync:state', listener)
+  },
   terminalStart: (input) => ipcRenderer.invoke('terminal:start', input),
   terminalWrite: (sessionId, data) => ipcRenderer.invoke('terminal:write', sessionId, data),
   terminalSendLine: (sessionId, text) => ipcRenderer.invoke('terminal:send-line', sessionId, text),
