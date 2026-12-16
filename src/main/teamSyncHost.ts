@@ -199,6 +199,11 @@ export class TeamSyncHost {
     return result
   }
 
+  /** Derruba a conexão de um participante (ele tenta voltar sozinho). */
+  disconnect(code: string): void {
+    this.peers.get(code)?.ws.close()
+  }
+
   setPreviewUrl(url: string | null): void {
     this.previewOverride = url?.trim() || null
     this.broadcast({ t: 'preview', url: this.previewUrl() })

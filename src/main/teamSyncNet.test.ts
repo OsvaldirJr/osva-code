@@ -9,9 +9,10 @@ import {
   type TeamSyncHostMsg,
   type TeamSyncInvite
 } from '../shared/teamSync'
+import { TeamSyncClient } from './teamSyncClient'
 import { TeamSyncHost } from './teamSyncHost'
 import { hashContent } from './teamSyncLocal'
-import { tempDir, tempRepo } from './teamSyncTestUtils'
+import { git, tempDir, tempRepo, writeFile } from './teamSyncTestUtils'
 import { decodeKey, isEncFrame, makeHello, parseFrame } from './teamSyncWire'
 
 const hosts: TeamSyncHost[] = []
@@ -141,11 +142,110 @@ describe('TeamSyncHost', () => {
     client.ws.close()
   })
 
+  it('disconnect derruba o participante e marca offline', async () => {
+    const { host, invite } = await startHost()
+    const client = await rawClient(invite, invite.baseCommit)
+    await waitFor(() => client.messages.find((msg) => msg.t === 'welcome'))
+    host.disconnect('ANA00-00000')
+    await client.closed
+    const entry = await waitFor(() => host.state().presence.find((item) => item.code === 'ANA00-00000' && item.status === 'offline'))
+    expect(entry.files).toEqual([])
+  })
+
   it('chave errada derruba só a conexão', async () => {
     const { host, invite } = await startHost()
     const client = await rawClient(invite, invite.baseCommit, new Uint8Array(32))
     await client.closed
     expect(host.state().running).toBe(true)
     expect(host.state().presence.map((item) => item.code)).toEqual(['HOST1-00000'])
+  })
+})
+
+// ---------------------------------------------------------------------------
+// Participante de verdade (TeamSyncClient) contra o Host
+// ---------------------------------------------------------------------------
+
+const clients: TeamSyncClient[] = []
+afterEach(() => {
+  for (const client of clients.splice(0)) client.leave()
+})
+
+/** Origem com checagem (npm run test → node check.js) e um clone do participante no mesmo commit. */
+async function startPair(): Promise<{ host: TeamSyncHost; client: TeamSyncClient; invite: string; clone: string; worktree: string }> {
+  const origin = tempRepo({
+    'a.txt': '1',
+    'check.js': 'process.exit(0)\n',
+    'package.json': JSON.stringify({ name: 'x', scripts: { test: 'node check.js' } })
+  })
+  const clone = tempDir('clone')
+  git(clone, 'clone', '-q', origin, '.')
+  const host = new TeamSyncHost(() => {}, { code: 'HOST1-00000', name: 'Hugo' })
+  hosts.push(host)
+  const state = await host.start({ folder: origin, devCommand: '', port: 0, useTunnel: false, worktreeRoot: tempDir('wt') })
+  if (!state.invite || !state.worktree) throw new Error('sessão sem convite')
+  const client = new TeamSyncClient(() => {}, { code: 'ANA00-00000', name: 'Ana' })
+  clients.push(client)
+  return { host, client, invite: state.invite, clone, worktree: state.worktree }
+}
+
+describe('TeamSyncClient', () => {
+  it('pasta em outro commit nem chega a conectar', async () => {
+    const { client, invite, clone } = await startPair()
+    writeFile(clone, 'z.txt', 'z')
+    git(clone, 'add', '-A')
+    git(clone, '-c', 'user.email=a@b', '-c', 'user.name=A', 'commit', '-q', '-m', 'outro')
+    const state = await client.join(invite, clone)
+    expect(state.status).toBe('denied')
+    expect(state.message).toBe(TEAM_SYNC_BASE_MISMATCH)
+  })
+
+  it('envio com checagem passando chega no Host', async () => {
+    const { client, invite, clone, worktree } = await startPair()
+    expect((await client.join(invite, clone)).status).toBe('connected')
+    writeFile(clone, 'a.txt', '2')
+    const state = await client.sync({ auto: false, allowNoGate: false })
+    expect(state.lastResult?.result).toBe('applied')
+    expect(state.myStatus).toBe('synced')
+    expect(readFileSync(join(worktree, 'a.txt'), 'utf8')).toBe('2')
+    const again = await client.sync({ auto: false, allowNoGate: false })
+    expect(again.message).toBe('Nada novo para enviar.')
+  })
+
+  it('checagem falhando bloqueia e o Host fica igual', async () => {
+    const { client, invite, clone, worktree } = await startPair()
+    await client.join(invite, clone)
+    writeFile(clone, 'a.txt', 'quebrado')
+    writeFile(clone, 'check.js', 'console.log("erro de tipo"); process.exit(1)\n')
+    const state = await client.sync({ auto: true, allowNoGate: false })
+    expect(state.myStatus).toBe('blocked')
+    expect(state.gate?.failed).toBe('test')
+    expect(state.gate?.output).toContain('erro de tipo')
+    expect(readFileSync(join(worktree, 'a.txt'), 'utf8')).toBe('1')
+  })
+
+  it('cai, reconecta sozinho e manda o envio guardado', async () => {
+    const { host, client, invite, clone, worktree } = await startPair()
+    await client.join(invite, clone)
+    host.disconnect('ANA00-00000')
+    await waitFor(() => client.state().status === 'offline')
+    writeFile(clone, 'a.txt', '3')
+    const queued = await client.sync({ auto: false, allowNoGate: false })
+    expect(queued.message).toContain('Sem conexão')
+    await waitFor(() => client.state().status === 'connected', 8000)
+    await waitFor(() => client.state().lastResult?.result === 'applied', 15_000)
+    expect(readFileSync(join(worktree, 'a.txt'), 'utf8')).toBe('3')
+  })
+
+  it('reverter no Host faz o arquivo voltar a ser enviado', async () => {
+    const { host, client, invite, clone, worktree } = await startPair()
+    await client.join(invite, clone)
+    writeFile(clone, 'a.txt', '2')
+    await client.sync({ auto: false, allowNoGate: false })
+    host.revertLast()
+    await waitFor(() => readFileSync(join(worktree, 'a.txt'), 'utf8') === '1')
+    await new Promise((resolvePromise) => setTimeout(resolvePromise, 200))
+    const state = await client.sync({ auto: false, allowNoGate: false })
+    expect(state.lastResult?.result).toBe('applied')
+    expect(readFileSync(join(worktree, 'a.txt'), 'utf8')).toBe('2')
   })
 })
