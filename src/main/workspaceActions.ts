@@ -94,6 +94,45 @@ export function createWorkspaceWorktree(
 }
 
 /**
+ * Worktree de integração da sessão ao vivo: cópia destacada (sem branch) do commit atual, onde o
+ * Host roda o projeto e recebe os envios. A pasta em que o Host programa não é tocada.
+ */
+export function createIntegrationWorktree(
+  folder: string,
+  sessionId: string,
+  root: string = osvaWorktreesRoot()
+): { path: string; baseCommit: string; branch: string | null } {
+  const top = spawnSync('git', ['rev-parse', '--show-toplevel'], { cwd: folder, encoding: 'utf8', windowsHide: true })
+  if (top.status !== 0) {
+    throw new Error('Esta pasta não é um repositório git, então não dá para criar a worktree da sessão.')
+  }
+  const repo = top.stdout.trim()
+  const head = spawnSync('git', ['rev-parse', 'HEAD'], { cwd: repo, encoding: 'utf8', windowsHide: true })
+  if (head.status !== 0) throw new Error('O repositório ainda não tem nenhum commit.')
+  const branch = spawnSync('git', ['branch', '--show-current'], { cwd: repo, encoding: 'utf8', windowsHide: true })
+  const project = mainRepoRoot(repo) ?? repo
+  const hash = createHash('sha1').update(project).digest('hex').slice(0, 6)
+  const destParent = join(root, `${basename(project)}-${hash}`)
+  mkdirSync(destParent, { recursive: true })
+  const safe = sessionId.replace(/[^a-zA-Z0-9]/g, '').slice(0, 8) || 'sessao'
+  const dest = resolve(destParent, `team-${safe}`)
+  if (existsSync(dest)) throw new Error('Já existe uma worktree para esta sessão.')
+  const created = spawnSync('git', ['worktree', 'add', '--detach', dest, 'HEAD'], {
+    cwd: repo,
+    encoding: 'utf8',
+    windowsHide: true
+  })
+  if (created.status !== 0) {
+    throw new Error((created.stderr || created.stdout || 'Não consegui criar a worktree da sessão.').trim())
+  }
+  return { path: dest, baseCommit: head.stdout.trim(), branch: branch.stdout.trim() || null }
+}
+
+export function removeIntegrationWorktree(folder: string, path: string): void {
+  spawnSync('git', ['worktree', 'remove', '--force', path], { cwd: folder, encoding: 'utf8', windowsHide: true })
+}
+
+/**
  * Worktrees que o app criou em ~/.osvacode/worktrees e o projeto de cada uma, lido do arquivo
  * `.git` da worktree ("gitdir: /projeto/.git/worktrees/nome").
  */
