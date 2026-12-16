@@ -2538,6 +2538,7 @@ export default function App(): JSX.Element {
             // retomar sozinho ou mostrar o botão é feita no bloco abaixo
             return settleIncompleteMessages(next, 'Conexão interrompida durante a execução.')
           case 'design-update':
+          case 'dev-server':
             return next
           case 'canva-design':
             return next.map((m) =>

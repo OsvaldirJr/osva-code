@@ -897,6 +897,8 @@ export type StreamEvent =
   | { type: 'canva-design'; callId: string; design: import('./canva').CanvaDesign }
   /** Saída de um comando rodado na pasta de trabalho. */
   | { type: 'command-output'; command: string; output: string; ok: boolean }
+  /** Servidor local percebido no resultado de uma ferramenta (só o main usa; não vai à janela). */
+  | { type: 'dev-server'; url: string }
   /** Geração interrompida por algo externo (computador dormiu, conexão caiu): é retomável. */
   | { type: 'interrupted'; message: string }
 
