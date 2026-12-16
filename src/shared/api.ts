@@ -18,6 +18,7 @@ import type {
   CliAuthStatus,
   CliLimits,
   CliProfile,
+  CliUpdateInfo,
   CliUsageStatus,
   FileChange,
   PickedAttachment,
@@ -47,6 +48,7 @@ import type {
   TerminalTarget,
   TerminalToolStatus
 } from './types'
+import type { TeamState } from './team'
 import type {
   MiniAppCallMethod,
   MiniAppImportPreview,
@@ -251,6 +253,17 @@ export interface OsvaCodeApi {
   onGameState: (callback: (state: GameState) => void) => () => void
   onGameLogs: (callback: (logs: GameLogEntry[]) => void) => () => void
   terminalTools: () => Promise<TerminalToolStatus>
+  /** Versão instalada e última publicada de cada CLI; `fresh` consulta o npm de novo. */
+  cliUpdates: (fresh?: boolean) => Promise<CliUpdateInfo[]>
+  /** Atualiza um CLI (comando dele ou npm) e devolve a situação nova. */
+  cliUpdate: (agent: CliAgentId) => Promise<CliUpdateInfo>
+  /** Avisa quando uma atualização (manual ou automática) começa ou termina. */
+  onCliUpdatesChanged: (callback: () => void) => () => void
+  /** Equipe de pessoas: código pessoal fixo deste usuário e colegas adicionados. */
+  teamGet: () => Promise<TeamState>
+  teamAdd: (code: string, name: string) => Promise<TeamState>
+  teamRename: (code: string, name: string) => Promise<TeamState>
+  teamRemove: (code: string) => Promise<TeamState>
   terminalStart: (input: {
     sessionId: string
     target: TerminalTarget

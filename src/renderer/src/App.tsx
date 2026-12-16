@@ -4364,7 +4364,7 @@ export default function App(): JSX.Element {
               )}
               {!activeAgent && !activeFlow && (settings?.teams?.length ?? 0) > 0 && (
                 <label className="team-select">
-                  Equipe
+                  Equipe de IA
                   <select
                     value={active.teamId ?? ''}
                     onChange={(e) => setConversationTeam(e.target.value || null)}
