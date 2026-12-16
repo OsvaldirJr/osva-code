@@ -33,6 +33,12 @@
 
 ---
 
+### Task 0: Remover a equipe de agentes (pedido do usuário)
+
+**Files:** Delete `src/main/agents.ts`, `src/renderer/src/components/AgentTeamsPanel.tsx`; Modify `src/main/index.ts` (ramo `useTeam`/`runTeam`, `teams: []`), `src/main/config.ts` (para de ler/gravar `teams`), `src/shared/types.ts` (`AgentStep`, `AgentTeam`, `AppSettings.teams`, `ChatSendOptions.teamId`), `src/renderer/src/App.tsx` (seletor de equipe, `teamId` da conversa, `activeTeam`), `SettingsModal.tsx` (aba "Equipe" sem o bloco de agentes).
+- [ ] **Step 1:** Remover. Conversas antigas com `teamId` continuam abrindo (campo ignorado).
+- [ ] **Step 2:** `npm run typecheck`, `npm test`, `npm run build`. **Step 3: Commit.**
+
 ### Task 1: Hub `/team` no relay
 
 **Files:** Create `relay/team.js`, `relay/team.test.ts`; Modify `relay/server.js` (rota `/team`), `relay/README.md` (seção curta), `vitest.config.ts` (include `relay/**/*.test.ts`).
@@ -87,7 +93,9 @@ export function teamMembers(session: AuthSession | null): TeamMember[]
 export function pinTeamKey(session: AuthSession | null, code: string, pub: string): 'pinned' | 'match' | 'mismatch' | 'unknown'
 ```
 Remover o colega apaga a chave guardada (re-adicionar libera chave nova).
-- [ ] **Step 1: Testes que falham** (puros): membro sem chave → `pinned` e a chave aparece; mesma chave → `match`; outra → `mismatch` e lista inalterada; código fora da lista → `unknown`.
+
+**Relay da equipe (pedido do usuário):** `team.json` guarda por usuário `relay: { enabled: boolean; url: string }` (padrão desligado, `REMOTE_DEFAULT_RELAY_URL`), separado do acesso remoto por código. `TeamState` ganha `relay`; API `teamSetRelay(enabled: boolean, url?: string): Promise<TeamState>`. `addTeamMember` com relay desligado lança "Ligue o relay da equipe para adicionar pessoas.". Na tela (`PeopleTeamPanel`), adicionar com relay desligado abre a pergunta "A equipe usa o relay para achar seus colegas, na mesma rede ou de qualquer lugar. Ligar agora?" [Ligar e adicionar] [Cancelar]; o cartão "Meu código" mostra o estado do relay com [Ligar]/[Desligar]. A presença (Task 4) só conecta com relay ligado.
+- [ ] **Step 1: Testes que falham** (puros): `normalizeTeamRelay(undefined)` → `{enabled:false,url:REMOTE_DEFAULT_RELAY_URL}`; membro sem chave → `pinned` e a chave aparece; mesma chave → `match`; outra → `mismatch` e lista inalterada; código fora da lista → `unknown`.
 - [ ] **Step 2–4:** FAIL → implementar → PASS; `npm run typecheck`. **Step 5: Commit.**
 
 ### Task 4: Presença no main
