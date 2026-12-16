@@ -51,7 +51,7 @@ export async function runTeam(options: {
         type: 'error',
         message:
           `A etapa “${step.name || i + 1}” da equipe “${team.name}” aponta para um modelo que não existe mais. ` +
-          'Abra Configurações → Equipes e escolha outro modelo.'
+          'Abra Configurações → Equipe (Equipes de agentes) e escolha outro modelo.'
       })
       return
     }

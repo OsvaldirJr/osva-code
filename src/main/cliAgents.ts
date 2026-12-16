@@ -112,6 +112,11 @@ export function findCliAgent(agent: CliAgentId, config?: TerminalCliConfig): str
 /** Saída de um comando curto do CLI (`--version`, `--help`), guardada por binário e data de modificação. */
 const probeCache = new Map<string, string>()
 
+/** Depois de atualizar um CLI: o binário pode ser o mesmo arquivo com outra versão por trás. */
+export function clearCliProbeCache(): void {
+  probeCache.clear()
+}
+
 function probeCli(command: string[], flag: string): string {
   const [file, ...rest] = command
   let stamp = ''
@@ -141,12 +146,12 @@ function probeCli(command: string[], flag: string): string {
   return out
 }
 
-function parseVersion(text: string): number[] | null {
+export function parseVersion(text: string): number[] | null {
   const match = /(\d+)\.(\d+)\.(\d+)/.exec(text)
   return match ? match.slice(1).map(Number) : null
 }
 
-function compareVersions(a: number[] | null, b: number[] | null): number {
+export function compareVersions(a: number[] | null, b: number[] | null): number {
   if (!a || !b) return a ? 1 : b ? -1 : 0
   for (let i = 0; i < 3; i++) if (a[i] !== b[i]) return a[i] - b[i]
   return 0
@@ -242,7 +247,7 @@ function friendlyCliError(agent: CliAgentId, raw: string): string {
   return `O ${label} encerrou com erro: ${raw.trim().slice(-600) || 'sem detalhes'}`
 }
 
-function launch(
+export function launch(
   command: string[],
   cwd: string,
   extraEnv?: Record<string, string>
@@ -264,7 +269,7 @@ function launch(
   return spawn(file, args, { cwd, env, windowsHide: true, detached: process.platform !== 'win32' })
 }
 
-function killTree(child: ChildProcessWithoutNullStreams): void {
+export function killTree(child: ChildProcessWithoutNullStreams): void {
   if (child.exitCode !== null || child.signalCode !== null || !child.pid) return
   if (process.platform === 'win32') {
     execFile('taskkill', ['/PID', String(child.pid), '/T', '/F'], () => {})

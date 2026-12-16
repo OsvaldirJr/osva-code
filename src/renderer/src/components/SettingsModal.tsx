@@ -24,6 +24,8 @@ import {
 } from '../../../shared/types'
 import { Plus, Brain, Plug, MessageSquare, Search, Key, Sparkles, X, Cloud, Users, Workflow, TerminalSquare, Scale, Bot, LogOut, Smartphone, Info, Palette, Check, Pencil, Trash2, RefreshCw, LogIn, UserRound } from 'lucide-react'
 import { AgentTeamsPanel } from './AgentTeamsPanel'
+import { PeopleTeamPanel } from './PeopleTeamPanel'
+import { CliUpdatesPanel } from './CliUpdatesPanel'
 import { ModelFlowsPanel } from './ModelFlowsPanel'
 import { DecisionsPanel } from './DecisionsPanel'
 import { BotsSettingsPanel } from './BotsSettingsPanel'
@@ -77,7 +79,7 @@ const SETTINGS_TABS: { id: Tab; label: string; Icon: typeof Brain }[] = [
   { id: 'comportamento', label: 'Comportamento', Icon: MessageSquare },
   { id: 'aparencia', label: 'Aparência', Icon: Palette },
   { id: 'sync', label: 'Sincronizar', Icon: Cloud },
-  { id: 'equipes', label: 'Equipes', Icon: Users },
+  { id: 'equipes', label: 'Equipe', Icon: Users },
   { id: 'fluxos', label: 'Orquestração', Icon: Workflow },
   { id: 'terminal', label: 'Terminal', Icon: TerminalSquare },
   { id: 'remoto', label: 'Acesso remoto', Icon: Smartphone },
@@ -137,7 +139,8 @@ export function SettingsModal({
       copilotCommand: settings.terminal?.copilotCommand ?? '',
       shellCommand: settings.terminal?.shellCommand ?? '',
       profiles: settings.terminal?.profiles ?? [],
-      activeProfiles: settings.terminal?.activeProfiles ?? {}
+      activeProfiles: settings.terminal?.activeProfiles ?? {},
+      cliAutoUpdate: settings.terminal?.cliAutoUpdate === true
     },
     decisions: {
       providers: settings.decisions?.providers ?? [],
@@ -806,7 +809,13 @@ export function SettingsModal({
             />
           )}
 
-          {tab === 'equipes' && <AgentTeamsPanel draft={draft} setDraft={setDraft} />}
+          {tab === 'equipes' && (
+            <>
+              <PeopleTeamPanel />
+              <h3 className="settings-section-title">Equipes de agentes (IA)</h3>
+              <AgentTeamsPanel draft={draft} setDraft={setDraft} />
+            </>
+          )}
           {tab === 'fluxos' && (
             <ModelFlowsPanel
               draft={draft}
@@ -953,6 +962,22 @@ export function SettingsModal({
                   />
                 </label>
               </div>
+
+              <CliUpdatesPanel
+                autoUpdate={draft.terminal?.cliAutoUpdate === true}
+                onAutoUpdateChange={(value) =>
+                  setDraft((current) => ({
+                    ...current,
+                    terminal: {
+                      ...current.terminal,
+                      claudeCommand: current.terminal?.claudeCommand ?? 'claude',
+                      copilotCommand: current.terminal?.copilotCommand ?? '',
+                      shellCommand: current.terminal?.shellCommand ?? '',
+                      cliAutoUpdate: value
+                    }
+                  }))
+                }
+              />
 
               <div className="card">
                 <h3>Contas dos agentes</h3>

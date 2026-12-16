@@ -10419,6 +10419,47 @@ pre.perm-preview,
   white-space: nowrap;
 }
 
+/* resultado da atualização de um CLI: pode ter várias linhas */
+.cli-update-message {
+  padding: 2px 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+/* ---------- equipe de pessoas ---------- */
+.settings-section-title {
+  margin: 18px 0 6px;
+}
+
+.team-code-box {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 6px 0;
+}
+
+.team-code {
+  padding: 8px 14px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  font-size: 20px;
+  font-weight: 600;
+  letter-spacing: 0.12em;
+  user-select: all;
+}
+
+.team-add-form {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  margin: 6px 0;
+}
+
+.team-add-form input {
+  flex: 1;
+  min-width: 0;
+}
+
 .cli-profile-row-actions {
   display: inline-flex;
   align-items: center;

@@ -110,6 +110,10 @@ export function cliChoiceValue(agent: CliAgentId, model?: string | null): string
   return model ? `${CLI_PREFIX}${agent}:${model}` : `${CLI_PREFIX}${agent}`
 }
 
+export function isCliAgentId(value: unknown): value is CliAgentId {
+  return typeof value === 'string' && Object.hasOwn(CLI_AGENT_LABEL, value)
+}
+
 export function parseCliChoice(value: string): CliAgentId | null {
   const id = value.startsWith(CLI_PREFIX) ? value.slice(CLI_PREFIX.length).split(':')[0] : ''
   return Object.hasOwn(CLI_AGENT_LABEL, id) ? (id as CliAgentId) : null
@@ -170,6 +174,29 @@ export interface TerminalCliConfig {
   profiles?: CliProfile[]
   /** Perfil ativo por agente. Ausente ou null = perfil padrão do sistema. */
   activeProfiles?: Partial<Record<CliAgentId, string | null>>
+  /** Atualiza sozinho os CLIs instalados quando sai versão nova (só os que não estão em uso). */
+  cliAutoUpdate?: boolean
+}
+
+/** Situação de atualização de um CLI. */
+export interface CliUpdateInfo {
+  agent: CliAgentId
+  installed: boolean
+  /** Versão instalada, quando o CLI informa. */
+  current: string | null
+  /** Última versão publicada; null quando não dá para saber (ex.: Cursor). */
+  latest: string | null
+  /** Há versão mais nova publicada. */
+  outdated: boolean
+  /** Como o app atualiza: o comando do próprio CLI, o npm, ou null = instalado por outro meio. */
+  method: 'self' | 'npm' | null
+  /** Comando que roda (ou que a pessoa deve rodar, se `method` for null). */
+  command: string
+  status: 'idle' | 'updating' | 'done' | 'failed'
+  /** Resultado da última atualização. */
+  message?: string
+  /** Quando terminou a última atualização (ms). */
+  finishedAt?: number
 }
 
 export function cliProfilesFor(agent: CliAgentId, config?: TerminalCliConfig): CliProfile[] {

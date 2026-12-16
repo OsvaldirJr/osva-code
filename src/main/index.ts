@@ -55,6 +55,8 @@ import {
   readCliLimits,
   runCliAgent
 } from './cliAgents'
+import { listCliUpdates, startCliAutoUpdates, updateCli } from './cliUpdates'
+import { addTeamMember, getTeam, removeTeamMember, renameTeamMember } from './team'
 import {
   createCliProfile,
   deleteCliProfile,
@@ -145,7 +147,7 @@ import {
   stopTerminalSession,
   writeTerminalSession
 } from './terminal'
-import { AUTOMATION_HOOK_PORT } from '../shared/types'
+import { AUTOMATION_HOOK_PORT, isCliAgentId } from '../shared/types'
 import { designInstructions } from '../shared/design'
 import { ARTIFACT_INSTRUCTIONS } from '../shared/artifactPrompt'
 import type {
@@ -1244,6 +1246,19 @@ function registerIpc(): void {
     sendToWindow('terminal:event', event)
   })
   ipcMain.handle('terminal:tools', () => detectTerminalTools())
+  ipcMain.handle('cli:updates', (_event, fresh?: boolean) => listCliUpdates(settings.terminal, fresh === true))
+  ipcMain.handle('cli:update', (_event, agent: unknown) => {
+    if (!isCliAgentId(agent)) throw new Error('CLI desconhecido.')
+    return updateCli(agent, settings.terminal)
+  })
+  ipcMain.handle('team:get', () => getTeam(session))
+  ipcMain.handle('team:add', (_event, code: unknown, name: unknown) =>
+    addTeamMember(session, String(code ?? ''), String(name ?? ''))
+  )
+  ipcMain.handle('team:rename', (_event, code: unknown, name: unknown) =>
+    renameTeamMember(session, String(code ?? ''), String(name ?? ''))
+  )
+  ipcMain.handle('team:remove', (_event, code: unknown) => removeTeamMember(session, String(code ?? '')))
   ipcMain.handle('cli:limits', (_event, fresh?: boolean) => readCliLimits(settings.terminal, fresh === true))
   ipcMain.handle('cli:auth', async (_event, agent: CliAgentId, profileId?: string | null) => {
     const status = await cliAuthStatus(agent, settings.terminal, profileId)
@@ -1568,6 +1583,10 @@ app.whenReady().then(async () => {
   // Aberto pelo login do sistema: a janela carrega (as conversas e o celular dependem dela), mas fica escondida.
   createWindow(!startedHidden())
   initUpdater((status) => mainWindow?.webContents.send('update:status', status))
+  startCliAutoUpdates(
+    () => settings.terminal,
+    () => sendToWindow('cli:updates-changed', null)
+  )
   // o navegador interno fica pronto para o Claude antes da primeira mensagem
   void ensureBrowserMcp()
   if (handlesDeepLinks) {

@@ -170,6 +170,17 @@ const api: OsvaCodeApi = {
   cliLogout: (agent, profileId) => ipcRenderer.invoke('cli:logout', agent, profileId),
   listSubagents: (folder) => ipcRenderer.invoke('cli:subagents', folder),
   terminalTools: () => ipcRenderer.invoke('terminal:tools'),
+  cliUpdates: (fresh) => ipcRenderer.invoke('cli:updates', fresh),
+  cliUpdate: (agent) => ipcRenderer.invoke('cli:update', agent),
+  onCliUpdatesChanged: (callback) => {
+    const listener = (): void => callback()
+    ipcRenderer.on('cli:updates-changed', listener)
+    return () => ipcRenderer.removeListener('cli:updates-changed', listener)
+  },
+  teamGet: () => ipcRenderer.invoke('team:get'),
+  teamAdd: (code, name) => ipcRenderer.invoke('team:add', code, name),
+  teamRename: (code, name) => ipcRenderer.invoke('team:rename', code, name),
+  teamRemove: (code) => ipcRenderer.invoke('team:remove', code),
   terminalStart: (input) => ipcRenderer.invoke('terminal:start', input),
   terminalWrite: (sessionId, data) => ipcRenderer.invoke('terminal:write', sessionId, data),
   terminalSendLine: (sessionId, text) => ipcRenderer.invoke('terminal:send-line', sessionId, text),
