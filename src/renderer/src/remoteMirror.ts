@@ -14,7 +14,7 @@ import type {
   RemoteSnapshot
 } from '../../shared/remote'
 import type { Conversation, UiMessage } from './App'
-import { withoutChatViews } from './artifacts'
+import { withoutChatViews } from '../../shared/artifactView'
 import { transcribeMedia } from './media/whisper'
 
 /** Intervalo mínimo entre dois envios (o primeiro sai na hora, o último nunca se perde). */
@@ -89,7 +89,7 @@ function toRemoteMessage(message: UiMessage): RemoteMessage {
     case 'user':
       return { kind: 'user', id: message.id, content: message.content, images: message.images?.length ?? 0 }
     case 'assistant':
-      return { kind: 'assistant', id: message.id, content: withoutChatViews(message.content), streaming: message.streaming }
+      return { kind: 'assistant', id: message.id, content: message.content, streaming: message.streaming }
     case 'tool':
       return {
         kind: 'tool',

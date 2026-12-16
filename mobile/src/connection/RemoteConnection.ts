@@ -70,6 +70,8 @@ const PING_INTERVAL_MS = 5_000
 const STALE_AFTER_MS = 20_000
 const BACKOFF_MS = [1_000, 2_000, 5_000, 10_000]
 const PAUSED_RETRY_MS = 30_000
+/** Computador fora da tela e desligado: insiste menos, para poupar bateria. */
+const BACKGROUND_RETRY_MS = 30_000
 
 const PAUSED_MESSAGE = 'Acesso remoto pausado no computador'
 const EXPIRED_MESSAGE = 'QR vencido, gere outro no computador'
@@ -84,6 +86,8 @@ export class RemoteConnection extends Emitter<ConnectionEvents> {
 
   private mode: Mode = { kind: 'idle' }
   private active = true
+  /** É o computador que está na tela. */
+  private focused = true
   private gen = 0
   private ws: NativeSocket | null = null
   private pendingWs: NativeSocket | null = null
@@ -134,6 +138,12 @@ export class RemoteConnection extends Emitter<ConnectionEvents> {
       this.attempt = 0
       this.restart()
     }
+  }
+
+  /** O computador entrou (true) ou saiu (false) da tela. A conexão continua aberta nos dois casos. */
+  setFocused(focused: boolean): void {
+    this.focused = focused
+    if (focused && this.retryTimer) this.retryNow()
   }
 
   /** Tenta de novo agora, sem esperar o próximo intervalo. */
@@ -328,7 +338,8 @@ export class RemoteConnection extends Emitter<ConnectionEvents> {
       return
     }
     if (this.mode.kind !== 'host') return
-    const delay = BACKOFF_MS[Math.min(this.attempt, BACKOFF_MS.length - 1)]
+    const last = this.attempt >= BACKOFF_MS.length - 1
+    const delay = last && !this.focused ? BACKGROUND_RETRY_MS : BACKOFF_MS[Math.min(this.attempt, BACKOFF_MS.length - 1)]
     this.attempt += 1
     this.setState('offline', reason)
     this.scheduleRetry(delay)
@@ -529,7 +540,7 @@ export class RemoteConnection extends Emitter<ConnectionEvents> {
       this.send({ type: 'ping', at: Date.now() })
     }, PING_INTERVAL_MS)
     // Restaura o que a tela estava acompanhando antes de cair.
-    if (this.subscription) this.send({ type: 'subscribe', conversationId: this.subscription })
+    if (this.subscription) this.send({ type: 'subscribe', conversationId: this.subscription, views: true })
     for (const sessionId of this.attached) this.send({ type: 'term-attach', sessionId })
   }
 

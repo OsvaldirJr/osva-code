@@ -3,7 +3,7 @@ export const ARTIFACT_CONTEXT_MARKER = '--- Artefato ativo'
 
 /**
  * Instruções ao modelo: visualizações desenhadas no chat e artefatos que o painel abre.
- * As classes e variáveis citadas ficam em renderer/src/artifactView.ts.
+ * As classes e variáveis citadas ficam em shared/artifactView.ts.
  */
 export const ARTIFACT_INSTRUCTIONS =
   'Visualizações no chat: quando a resposta ganhar com isso (comparação com vários números, evolução no tempo, ' +

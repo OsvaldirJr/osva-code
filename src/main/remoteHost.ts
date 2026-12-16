@@ -11,6 +11,7 @@ import type { Duplex } from 'stream'
 import nacl from 'tweetnacl'
 import QRCode from 'qrcode'
 import { WebSocketServer, WebSocket, type RawData } from 'ws'
+import { withoutChatViews } from '../shared/artifactView'
 import {
   REMOTE_DEFAULT_PORT,
   REMOTE_MAX_AUDIO_CHARS,
@@ -151,6 +152,8 @@ interface Client {
   deviceId: string | null
   channel: RemoteChannel | null
   subscribed: string | null
+  /** O app deste aparelho desenha as visualizações do chat. */
+  views: boolean
   attached: Set<string>
   lastConversation: string
   lastSessions: string
@@ -642,6 +645,7 @@ export class RemoteHost {
       deviceId: null,
       channel: null,
       subscribed: null,
+      views: false,
       attached: new Set(),
       lastConversation: '',
       lastSessions: '',
@@ -923,6 +927,7 @@ export class RemoteHost {
       case 'subscribe': {
         const id = typeof message.conversationId === 'string' ? message.conversationId : null
         client.subscribed = id
+        client.views = message.views === true
         client.lastConversation = ''
         this.syncWatch()
         this.pushConversation(client)
@@ -1103,10 +1108,16 @@ export class RemoteHost {
 
   private pushConversation(client: Client): void {
     if (!client.subscribed) return
-    const conversation: RemoteConversation | undefined = this.snapshot.conversations.find(
-      (item) => item.id === client.subscribed
-    )
-    if (!conversation) return
+    const found = this.snapshot.conversations.find((item) => item.id === client.subscribed)
+    if (!found) return
+    const conversation: RemoteConversation = client.views
+      ? found
+      : {
+          ...found,
+          messages: found.messages.map((item) =>
+            item.kind === 'assistant' ? { ...item, content: withoutChatViews(item.content) } : item
+          )
+        }
     const key = JSON.stringify(conversation)
     if (key === client.lastConversation) return
     client.lastConversation = key
