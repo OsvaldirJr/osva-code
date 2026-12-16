@@ -2,8 +2,20 @@ import { app } from 'electron'
 import { createHash, randomBytes } from 'crypto'
 import { existsSync, readFileSync, renameSync, writeFileSync } from 'fs'
 import { join } from 'path'
+import nacl from 'tweetnacl'
 import type { AuthSession } from '../shared/types'
-import { normalizeTeamCode, normalizeTeamMembers, teamCodeFromBytes, type TeamMember, type TeamState } from '../shared/team'
+import { fromBase64, toBase64 } from '../shared/remoteCrypto'
+import {
+  normalizeTeamCode,
+  normalizeTeamMembers,
+  normalizeTeamRelay,
+  pinMemberKey,
+  teamCodeFromBytes,
+  type KeyVerdict,
+  type TeamMember,
+  type TeamRelay,
+  type TeamState
+} from '../shared/team'
 
 /**
  * Equipe de pessoas, guardada em `<userData>/team.json`, uma entrada por usuário.
@@ -17,6 +29,18 @@ import { normalizeTeamCode, normalizeTeamMembers, teamCodeFromBytes, type TeamMe
 interface TeamEntry {
   code: string
   members: TeamMember[]
+  relay: TeamRelay
+  /** Par de chaves nacl.box da presença da equipe (base64), gerado na primeira vez. */
+  keys?: { publicKey: string; secretKey: string }
+}
+
+export const TEAM_RELAY_REQUIRED = 'Ligue o relay da equipe para adicionar pessoas.'
+
+function readKeys(raw: unknown): TeamEntry['keys'] {
+  if (typeof raw !== 'object' || raw === null) return undefined
+  const publicKey = 'publicKey' in raw && typeof raw.publicKey === 'string' ? raw.publicKey : ''
+  const secretKey = 'secretKey' in raw && typeof raw.secretKey === 'string' ? raw.secretKey : ''
+  return publicKey && secretKey ? { publicKey, secretKey } : undefined
 }
 
 interface TeamFile {
@@ -36,9 +60,17 @@ function readFile(): TeamFile {
       if (raw.users && typeof raw.users === 'object') {
         const users: Record<string, TeamEntry> = {}
         for (const [key, value] of Object.entries(raw.users as Record<string, unknown>)) {
-          const entry = value as { code?: unknown; members?: unknown } | null
+          const entry = value as { code?: unknown; members?: unknown; relay?: unknown; keys?: unknown } | null
           const code = typeof entry?.code === 'string' ? normalizeTeamCode(entry.code) : null
-          if (code) users[key] = { code, members: normalizeTeamMembers(entry?.members) }
+          const keys = readKeys(entry?.keys)
+          if (code) {
+            users[key] = {
+              code,
+              members: normalizeTeamMembers(entry?.members),
+              relay: normalizeTeamRelay(entry?.relay),
+              ...(keys ? { keys } : {})
+            }
+          }
         }
         return { users }
       }
@@ -78,7 +110,7 @@ function entryFor(session: AuthSession | null): { data: TeamFile; key: string; e
   const key = userKey(session)
   let entry = data.users[key]
   if (!entry) {
-    entry = { code: newCode(session), members: [] }
+    entry = { code: newCode(session), members: [], relay: normalizeTeamRelay(undefined) }
     data.users[key] = entry
     writeFile(data)
   }
@@ -86,7 +118,7 @@ function entryFor(session: AuthSession | null): { data: TeamFile; key: string; e
 }
 
 function toState(session: AuthSession | null, entry: TeamEntry): TeamState {
-  return { code: entry.code, linkedToAccount: isLinked(session), members: entry.members }
+  return { code: entry.code, linkedToAccount: isLinked(session), members: entry.members, relay: entry.relay }
 }
 
 export function getTeam(session: AuthSession | null): TeamState {
@@ -97,6 +129,7 @@ export function getTeam(session: AuthSession | null): TeamState {
 export function addTeamMember(session: AuthSession | null, rawCode: string, rawName: string): TeamState {
   const { data, key, entry } = entryFor(session)
   const code = normalizeTeamCode(rawCode)
+  if (!entry.relay.enabled) throw new Error(TEAM_RELAY_REQUIRED)
   if (!code) throw new Error('Código inválido. Confira se digitou os 10 caracteres certinho.')
   if (code === entry.code) throw new Error('Esse é o seu próprio código.')
   if (entry.members.some((member) => member.code === code)) throw new Error('Essa pessoa já está na sua equipe.')
@@ -131,4 +164,45 @@ export function removeTeamMember(session: AuthSession | null, rawCode: string): 
   data.users[key] = next
   writeFile(data)
   return toState(session, next)
+}
+
+/** Liga/desliga o relay da equipe e troca o endereço (vazio = o da VPS). */
+export function setTeamRelay(session: AuthSession | null, enabled: boolean, url?: string): TeamState {
+  const { data, key, entry } = entryFor(session)
+  const relay = normalizeTeamRelay({ enabled, url: url ?? entry.relay.url })
+  const next: TeamEntry = { ...entry, relay }
+  data.users[key] = next
+  writeFile(data)
+  return toState(session, next)
+}
+
+/** Par de chaves da presença da equipe; gera e grava na primeira vez. */
+export function teamKeyPair(session: AuthSession | null): { publicKey: Uint8Array; secretKey: Uint8Array } {
+  const { data, key, entry } = entryFor(session)
+  if (entry.keys) return { publicKey: fromBase64(entry.keys.publicKey), secretKey: fromBase64(entry.keys.secretKey) }
+  const pair = nacl.box.keyPair()
+  data.users[key] = { ...entry, keys: { publicKey: toBase64(pair.publicKey), secretKey: toBase64(pair.secretKey) } }
+  writeFile(data)
+  return pair
+}
+
+export function teamMembers(session: AuthSession | null): TeamMember[] {
+  return entryFor(session).entry.members
+}
+
+export function teamRelay(session: AuthSession | null): TeamRelay {
+  return entryFor(session).entry.relay
+}
+
+/** Guarda a chave do colega na primeira vez; depois só confere. Remover o colega apaga a chave. */
+export function pinTeamKey(session: AuthSession | null, rawCode: string, publicKey: string): KeyVerdict {
+  const { data, key, entry } = entryFor(session)
+  const code = normalizeTeamCode(rawCode)
+  if (!code) return 'unknown'
+  const result = pinMemberKey(entry.members, code, publicKey)
+  if (result.verdict === 'pinned') {
+    data.users[key] = { ...entry, members: result.members }
+    writeFile(data)
+  }
+  return result.verdict
 }

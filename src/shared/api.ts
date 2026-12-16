@@ -265,6 +265,8 @@ export interface OsvaCodeApi {
   teamAdd: (code: string, name: string) => Promise<TeamState>
   teamRename: (code: string, name: string) => Promise<TeamState>
   teamRemove: (code: string) => Promise<TeamState>
+  /** Liga/desliga o relay da equipe (obrigatório para adicionar pessoas); url vazia = o da VPS. */
+  teamSetRelay: (enabled: boolean, url?: string) => Promise<TeamState>
   /** Sessão ao vivo em equipe: Host roda o projeto e recebe os envios validados dos participantes. */
   teamSyncGetState: () => Promise<TeamSyncState>
   teamSyncHostStart: (opts: { folder: string; devCommand: string; port?: number; useTunnel: boolean }) => Promise<TeamSyncState>

@@ -7,6 +7,8 @@
  * Funções puras: o main gera e guarda o código; a tela só valida e formata.
  */
 
+import { REMOTE_DEFAULT_RELAY_URL } from './remote'
+
 const ALPHABET = '0123456789ABCDEFGHJKMNPQRSTVWXYZ'
 const DATA_LENGTH = 9
 
@@ -15,6 +17,35 @@ export interface TeamMember {
   code: string
   name: string
   addedAt: string
+  /** Chave pública (nacl.box, base64) guardada na primeira vez que o colega apareceu no relay. */
+  publicKey?: string
+}
+
+/** Relay da equipe: por onde os colegas se acham (separado do acesso remoto por código). */
+export interface TeamRelay {
+  enabled: boolean
+  url: string
+}
+
+export function normalizeTeamRelay(raw: unknown): TeamRelay {
+  const item = typeof raw === 'object' && raw !== null ? raw : {}
+  const enabled = 'enabled' in item && item.enabled === true
+  const url = 'url' in item && typeof item.url === 'string' && item.url.trim() ? item.url.trim() : REMOTE_DEFAULT_RELAY_URL
+  return { enabled, url }
+}
+
+export type KeyVerdict = 'pinned' | 'match' | 'mismatch' | 'unknown'
+
+/** Confiança na primeira vez: guarda a chave do colega; depois só aceita a mesma. */
+export function pinMemberKey(members: TeamMember[], code: string, publicKey: string): { members: TeamMember[]; verdict: KeyVerdict } {
+  const member = members.find((item) => item.code === code)
+  if (!member) return { members, verdict: 'unknown' }
+  if (member.publicKey === publicKey) return { members, verdict: 'match' }
+  if (member.publicKey) return { members, verdict: 'mismatch' }
+  return {
+    members: members.map((item) => (item.code === code ? { ...item, publicKey } : item)),
+    verdict: 'pinned'
+  }
 }
 
 /** O que a tela Equipe mostra. */
@@ -24,6 +55,7 @@ export interface TeamState {
   /** true = código ligado à conta (o mesmo em qualquer computador); false = modo sem conta. */
   linkedToAccount: boolean
   members: TeamMember[]
+  relay: TeamRelay
 }
 
 function checkChar(values: number[]): string {
@@ -87,7 +119,8 @@ export function normalizeTeamMembers(raw: unknown): TeamMember[] {
     const code = normalizeTeamCode(item.code)
     if (!code || seen.has(code)) continue
     seen.add(code)
-    members.push({ code, name: item.name.trim() || code, addedAt: item.addedAt })
+    const publicKey = 'publicKey' in item && typeof item.publicKey === 'string' ? item.publicKey : undefined
+    members.push({ code, name: item.name.trim() || code, addedAt: item.addedAt, ...(publicKey ? { publicKey } : {}) })
   }
   return members
 }

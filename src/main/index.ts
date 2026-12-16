@@ -56,7 +56,7 @@ import {
   runCliAgent
 } from './cliAgents'
 import { listCliUpdates, startCliAutoUpdates, updateCli } from './cliUpdates'
-import { addTeamMember, getTeam, removeTeamMember, renameTeamMember } from './team'
+import { addTeamMember, getTeam, removeTeamMember, renameTeamMember, setTeamRelay } from './team'
 import { TeamSyncService } from './teamSyncService'
 import {
   createCliProfile,
@@ -1247,6 +1247,9 @@ function registerIpc(): void {
     renameTeamMember(session, String(code ?? ''), String(name ?? ''))
   )
   ipcMain.handle('team:remove', (_event, code: unknown) => removeTeamMember(session, String(code ?? '')))
+  ipcMain.handle('team:set-relay', (_event, enabled: unknown, url: unknown) =>
+    setTeamRelay(session, enabled === true, typeof url === 'string' ? url : undefined)
+  )
   ipcMain.handle('team-sync:state', () => teamSync.state())
   ipcMain.handle('team-sync:host-start', (_event, opts: unknown) => {
     const input = typeof opts === 'object' && opts !== null ? opts : {}
