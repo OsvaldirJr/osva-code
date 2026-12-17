@@ -56,7 +56,18 @@ import {
   runCliAgent
 } from './cliAgents'
 import { listCliUpdates, startCliAutoUpdates, updateCli } from './cliUpdates'
-import { addTeamMember, getTeam, removeTeamMember, renameTeamMember, setTeamRelay } from './team'
+import {
+  addTeamMember,
+  getTeam,
+  pinTeamKey,
+  removeTeamMember,
+  renameTeamMember,
+  setTeamRelay,
+  teamKeyPair,
+  teamMembers,
+  teamRelay
+} from './team'
+import { DevServerSeen } from './devServerSeen'
 import { TeamSyncService } from './teamSyncService'
 import {
   createCliProfile,
@@ -202,10 +213,28 @@ const pendingPermissions = new Map<string, (decision: PermissionDecision, edited
 const requestModes = new Map<string, { channel: ReturnType<typeof createModeChannel>; folder: string | null }>()
 let session: AuthSession | null = null
 // Sessão ao vivo em equipe (Live Team Sync): Host ou participante, com o código pessoal da Equipe.
+const teamSyncIdentity = (): { code: string; name: string } => ({
+  code: getTeam(session).code,
+  name: session?.user.name?.trim() || 'Sem nome'
+})
 const teamSync = new TeamSyncService(
-  () => ({ code: getTeam(session).code, name: session?.user.name?.trim() || 'Sem nome' }),
-  (state) => mainWindow?.webContents.send('team-sync:state', state)
+  teamSyncIdentity,
+  (state) => mainWindow?.webContents.send('team-sync:state', state),
+  {
+    relayUrl: () => {
+      const relay = teamRelay(session)
+      return session && relay.enabled ? relay.url : null
+    },
+    me: teamSyncIdentity,
+    keys: () => teamKeyPair(session),
+    members: () => (session ? teamMembers(session) : []),
+    pin: (code, publicKey) => pinTeamKey(session, code, publicKey)
+  }
 )
+// Servidor local subindo no terminal ou numa ferramenta do agente: vira pergunta no chat.
+const devServerSeen = new DevServerSeen(({ folder, url }) => void teamSync.devSeen(folder, url))
+/** Pasta de cada terminal aberto (a saída chega só com o id da sessão). */
+const terminalFolders = new Map<string, string>()
 let hookPort = AUTOMATION_HOOK_PORT
 let tray: Tray | null = null
 let quitting = false
@@ -917,7 +946,14 @@ function registerIpc(): void {
       activeRequests.set(requestId, controller)
       const modeChannel = createModeChannel(mode)
       requestModes.set(requestId, { channel: modeChannel, folder })
-      const emit = (event: Parameters<typeof emitTo>[1]): void => emitTo(requestId, event)
+      const emit = (event: Parameters<typeof emitTo>[1]): void => {
+        // servidor local que o agente subiu: vira pergunta no chat, não evento da resposta
+        if (event.type === 'dev-server') {
+          if (folder) devServerSeen.feedText(folder, event.url)
+          return
+        }
+        emitTo(requestId, event)
+      }
       const requestPermission = (
         request: PermissionRequest,
         via?: (event: StreamEvent) => void
@@ -1131,6 +1167,7 @@ function registerIpc(): void {
       session = result
       saveSessionFile(session)
       rememberServerUrl(url)
+      teamSync.restartPresence()
       return session
     }
   )
@@ -1145,6 +1182,7 @@ function registerIpc(): void {
       if (result.user.role !== 'pending') {
         session = result
         saveSessionFile(session)
+        teamSync.restartPresence()
       }
       return result
     }
@@ -1164,12 +1202,14 @@ function registerIpc(): void {
       }
     }
     saveSessionFile(session)
+    teamSync.restartPresence()
     return session
   })
 
   ipcMain.handle('auth:logout', () => {
     session = null
     clearSessionFile()
+    teamSync.restartPresence()
   })
 
   ipcMain.handle('conversations:load', (_event, userId: unknown) =>
@@ -1230,6 +1270,12 @@ function registerIpc(): void {
   })
 
   setTerminalEventSink((event) => {
+    if (event.type === 'status') terminalFolders.set(event.sessionId, event.session.cwd)
+    else if (event.type === 'exit') terminalFolders.delete(event.sessionId)
+    else if (event.type === 'data') {
+      const folder = terminalFolders.get(event.sessionId)
+      if (folder) devServerSeen.feed(folder, event.data)
+    }
     remoteHost?.onTerminalEvent(event)
     sendToWindow('terminal:event', event)
   })
@@ -1240,16 +1286,40 @@ function registerIpc(): void {
     return updateCli(agent, settings.terminal)
   })
   ipcMain.handle('team:get', () => getTeam(session))
-  ipcMain.handle('team:add', (_event, code: unknown, name: unknown) =>
-    addTeamMember(session, String(code ?? ''), String(name ?? ''))
-  )
+  ipcMain.handle('team:add', (_event, code: unknown, name: unknown) => {
+    const state = addTeamMember(session, String(code ?? ''), String(name ?? ''))
+    teamSync.restartPresence()
+    return state
+  })
   ipcMain.handle('team:rename', (_event, code: unknown, name: unknown) =>
     renameTeamMember(session, String(code ?? ''), String(name ?? ''))
   )
-  ipcMain.handle('team:remove', (_event, code: unknown) => removeTeamMember(session, String(code ?? '')))
-  ipcMain.handle('team:set-relay', (_event, enabled: unknown, url: unknown) =>
-    setTeamRelay(session, enabled === true, typeof url === 'string' ? url : undefined)
+  ipcMain.handle('team:remove', (_event, code: unknown) => {
+    const state = removeTeamMember(session, String(code ?? ''))
+    teamSync.restartPresence()
+    return state
+  })
+  ipcMain.handle('team:set-relay', (_event, enabled: unknown, url: unknown) => {
+    const state = setTeamRelay(session, enabled === true, typeof url === 'string' ? url : undefined)
+    teamSync.restartPresence()
+    return state
+  })
+  ipcMain.handle('team-sync:focus', (_event, folder: unknown) =>
+    teamSync.focus(typeof folder === 'string' && folder ? folder : null)
   )
+  ipcMain.handle('team-sync:dismiss', (_event, id: unknown) => teamSync.dismiss(String(id ?? '')))
+  ipcMain.handle('team-sync:serve', (_event, folder: unknown, devCommand: unknown) => {
+    if (typeof folder !== 'string' || !folder) throw new Error('Abra uma pasta de projeto antes.')
+    return teamSync.serve(folder, typeof devCommand === 'string' ? devCommand : '')
+  })
+  ipcMain.handle('team-sync:use-peer', (_event, folder: unknown, peerCode: unknown) => {
+    if (typeof folder !== 'string' || !folder) throw new Error('Abra uma pasta de projeto antes.')
+    return teamSync.usePeer(folder, String(peerCode ?? ''))
+  })
+  ipcMain.handle('team-sync:pull', (_event, folder: unknown) => {
+    if (typeof folder !== 'string' || !folder) throw new Error('Abra uma pasta de projeto antes.')
+    return teamSync.pull(folder)
+  })
   ipcMain.handle('team-sync:state', () => teamSync.state())
   ipcMain.handle('team-sync:host-start', (_event, opts: unknown) => {
     const input = typeof opts === 'object' && opts !== null ? opts : {}
@@ -1584,6 +1654,7 @@ app.whenReady().then(async () => {
   protocol.handle(MEDIA_SCHEME, (request) => handleMediaRequest(request))
   protocol.handle(MODELS_SCHEME, (request) => handleModelRequest(request))
   registerIpc()
+  teamSync.restartPresence()
   try {
     hookPort = await startAutomationHooks(() => settings, deliverHook)
   } catch (err) {

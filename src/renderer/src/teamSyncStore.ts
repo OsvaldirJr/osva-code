@@ -3,7 +3,7 @@
 import { useSyncExternalStore } from 'react'
 import type { TeamSyncState } from '../../shared/teamSync'
 
-let snapshot: TeamSyncState = { host: null, client: null }
+let snapshot: TeamSyncState = { host: null, client: null, peers: [], events: [] }
 const listeners = new Set<() => void>()
 let started = false
 

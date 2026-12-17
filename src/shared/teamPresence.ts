@@ -13,6 +13,18 @@ export interface PresenceServing {
   previewUrl: string | null
 }
 
+/** Colega da Equipe online, com o projeto que está aberto no app dele. */
+export interface TeamPeer {
+  code: string
+  name: string
+  project: string
+  repo: string
+  branch: string | null
+  head: string
+  serving: PresenceServing | null
+  at: string
+}
+
 export interface PresenceNote {
   v: 1
   name: string

@@ -5,8 +5,18 @@
 import { spawn } from 'child_process'
 import { WebSocket, type RawData } from 'ws'
 import type { KeyVerdict, TeamMember } from '../shared/team'
-import { normalizeRemote, openNote, projectId, sealNote, type PresenceNote, type PresenceServing } from '../shared/teamPresence'
+import {
+  normalizeRemote,
+  openNote,
+  projectId,
+  sealNote,
+  type PresenceNote,
+  type PresenceServing,
+  type TeamPeer
+} from '../shared/teamPresence'
 import { fromBase64, toBase64 } from '../shared/remoteCrypto'
+
+export type { TeamPeer }
 
 const RECONNECT_MS = 30_000
 const ANNOUNCE_MS = 60_000
@@ -16,17 +26,6 @@ export interface ProjectInfo {
   repo: string
   branch: string | null
   head: string
-}
-
-export interface TeamPeer {
-  code: string
-  name: string
-  project: string
-  repo: string
-  branch: string | null
-  head: string
-  serving: PresenceServing | null
-  at: string
 }
 
 export interface TeamPresenceDeps {
@@ -88,6 +87,7 @@ export class TeamPresence {
   private focusFolder: string | null = null
   private info: ProjectInfo | null = null
   private serving: PresenceServing | null = null
+  private servingInfo: ProjectInfo | null = null
   /** Chave pública (base64) de cada colega online. */
   private readonly keysOnline = new Map<string, string>()
   private readonly notes = new Map<string, PresenceNote>()
@@ -127,8 +127,11 @@ export class TeamPresence {
     this.announce()
   }
 
-  setServing(serving: PresenceServing | null): void {
+  /** Servindo uma pasta: enquanto durar, o recado fala do projeto dela, mesmo com outra conversa aberta. */
+  async setServing(serving: PresenceServing | null, folder: string | null = null): Promise<void> {
     this.serving = serving
+    this.servingInfo = serving && folder ? await readProjectInfo(folder) : null
+    if (this.serving !== serving) return
     this.announce()
   }
 
@@ -151,6 +154,11 @@ export class TeamPresence {
       })
     }
     return list.sort((a, b) => b.at.localeCompare(a.at))
+  }
+
+  /** Pasta em foco e o projeto dela (null sem git/origin). */
+  focus(): { folder: string | null; info: ProjectInfo | null } {
+    return { folder: this.focusFolder, info: this.info }
   }
 
   peersOn(project: string): TeamPeer[] {
@@ -251,7 +259,7 @@ export class TeamPresence {
   }
 
   private note(): PresenceNote {
-    const info = this.info
+    const info = (this.serving ? this.servingInfo : null) ?? this.info
     return {
       v: 1,
       name: this.deps.me().name,

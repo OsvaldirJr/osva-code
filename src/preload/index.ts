@@ -194,6 +194,11 @@ const api: OsvaCodeApi = {
   teamSyncLeave: () => ipcRenderer.invoke('team-sync:leave'),
   teamSyncSync: (auto, allowNoGate) => ipcRenderer.invoke('team-sync:sync', auto, allowNoGate),
   teamSyncSetAuto: (on) => ipcRenderer.invoke('team-sync:set-auto', on),
+  teamSyncFocus: (folder) => ipcRenderer.invoke('team-sync:focus', folder),
+  teamSyncDismiss: (eventId) => ipcRenderer.invoke('team-sync:dismiss', eventId),
+  teamSyncServe: (folder, devCommand) => ipcRenderer.invoke('team-sync:serve', folder, devCommand),
+  teamSyncUsePeer: (folder, peerCode) => ipcRenderer.invoke('team-sync:use-peer', folder, peerCode),
+  teamSyncPull: (folder) => ipcRenderer.invoke('team-sync:pull', folder),
   onTeamSyncState: (callback) => {
     const listener = (_event: Electron.IpcRendererEvent, state: TeamSyncState): void => callback(state)
     ipcRenderer.on('team-sync:state', listener)

@@ -281,6 +281,16 @@ export interface OsvaCodeApi {
   /** Checa e envia ao Host (no Host: da pasta dele para a worktree de integração). */
   teamSyncSync: (auto: boolean, allowNoGate: boolean) => Promise<{ state: TeamSyncState; message: string | null }>
   teamSyncSetAuto: (on: boolean) => Promise<void>
+  /** Pasta da conversa aberta: a presença da Equipe anuncia e procura colegas nesse projeto. */
+  teamSyncFocus: (folder: string | null) => Promise<void>
+  /** Some com um cartão da sessão no chat. */
+  teamSyncDismiss: (eventId: string) => Promise<void>
+  /** "Disponibilizar para o time": abre a sessão como Host (com túnel) e anuncia aos colegas. */
+  teamSyncServe: (folder: string, devCommand?: string) => Promise<TeamSyncState>
+  /** "Usar o do time": entra na sessão que o colega está disponibilizando. */
+  teamSyncUsePeer: (folder: string, peerCode: string) => Promise<TeamSyncState>
+  /** git pull --ff-only na pasta, para ficar no mesmo commit do colega. */
+  teamSyncPull: (folder: string) => Promise<{ ok: boolean; output: string }>
   onTeamSyncState: (callback: (state: TeamSyncState) => void) => () => void
   terminalStart: (input: {
     sessionId: string

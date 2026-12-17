@@ -7,6 +7,8 @@
  */
 
 import { fromBase64, toBase64Url, utf8Decode, utf8Encode } from './remoteCrypto'
+import type { TeamPeer } from './teamPresence'
+import type { TeamChatEvent } from './teamSyncFeed'
 
 export const TEAM_SYNC_MAX_FILES = 200
 export const TEAM_SYNC_MAX_BYTES = 8 * 1024 * 1024
@@ -128,6 +130,10 @@ export interface TeamSyncClientState {
 export interface TeamSyncState {
   host: TeamSyncHostState | null
   client: TeamSyncClientState | null
+  /** Colegas da Equipe no mesmo projeto da conversa em foco. */
+  peers: TeamPeer[]
+  /** Acontecimentos para o chat (cartões efêmeros). */
+  events: TeamChatEvent[]
 }
 
 // ---------------------------------------------------------------------------
