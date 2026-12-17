@@ -1512,26 +1512,6 @@ body {
   justify-content: flex-end;
 }
 
-.team-select {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  color: var(--text-dim);
-  font-size: 12px;
-  font-weight: 600;
-}
-
-.team-select select {
-  background: var(--bg-input);
-  color: var(--text);
-  border: 1px solid var(--border-strong);
-  border-radius: 999px;
-  padding: 6px 10px;
-  font: inherit;
-  font-size: 12px;
-}
-
-.team-step select,
 .card select {
   width: 100%;
   min-width: 0;
@@ -1544,8 +1524,6 @@ body {
   font-size: 13px;
 }
 
-.team-select select:focus,
-.team-step select:focus,
 .card select:focus {
   outline: none;
   border-color: var(--accent);
@@ -1557,16 +1535,6 @@ body {
   flex-wrap: wrap;
   gap: 4px;
   max-width: min(520px, 46vw);
-}
-
-.team-path-step {
-  color: var(--text-dim);
-  font-size: 11.5px;
-}
-
-.team-path-arrow {
-  margin-right: 4px;
-  color: var(--accent);
 }
 
 .agent-card {
@@ -1638,97 +1606,6 @@ body {
   overflow: auto;
   color: var(--text);
   line-height: 1.5;
-}
-
-.team-card-head {
-  display: flex;
-  align-items: flex-end;
-  justify-content: space-between;
-  gap: 12px;
-}
-
-.team-card-head label {
-  flex: 1;
-}
-
-.team-steps {
-  list-style: none;
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  padding: 0;
-}
-
-.team-step {
-  display: flex;
-  gap: 10px;
-  align-items: flex-start;
-  background: rgba(var(--overlay-rgb), 0.02);
-  border: 1px solid var(--border);
-  border-radius: 12px;
-  padding: 10px;
-}
-
-.team-step-index {
-  width: 26px;
-  height: 26px;
-  border-radius: 8px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  background: var(--accent-soft);
-  color: var(--accent);
-  font-size: 12px;
-  font-weight: 700;
-  flex-shrink: 0;
-}
-
-.team-step-fields {
-  flex: 1;
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-
-.team-step-fields textarea {
-  width: 100%;
-  resize: vertical;
-  background: var(--bg-input);
-  color: var(--text);
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  padding: 7px 10px;
-  font: inherit;
-  font-size: 13px;
-}
-
-.team-step-fields textarea:focus {
-  outline: none;
-  border-color: var(--accent);
-}
-
-.team-step-actions {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-}
-
-.team-insert {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  margin: 8px 0 0 36px;
-  background: none;
-  border: none;
-  color: var(--accent);
-  font-size: 12px;
-  font-weight: 600;
-  padding: 0;
-}
-
-.team-insert:hover {
-  text-decoration: underline;
 }
 
 .team-card .add-row .add,
@@ -7024,7 +6901,6 @@ body.docs-resizing {
   opacity: 1;
 }
 
-
 .bots-add-select {
   width: auto !important;
   min-height: 44px;
@@ -11827,4 +11703,109 @@ button.danger.small {
 .team-sync-gate summary {
   cursor: pointer;
   color: var(--err);
+}
+
+.team-relay-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 8px;
+  font-size: 12.5px;
+  color: var(--text-dim);
+}
+.team-relay-ask {
+  margin: 8px 0;
+  padding: 10px 12px;
+  border: 1px solid var(--accent);
+  border-radius: 8px;
+  font-size: 13px;
+}
+.team-relay-ask p {
+  margin: 0 0 8px;
+}
+
+/* Equipe no chat: quem está no projeto (topo) e cartões da sessão (acima do campo) */
+.team-chat-strip {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 14px;
+  border-bottom: 1px solid var(--border);
+  background: var(--bg-sunken);
+  color: var(--text-dim);
+  font-size: 12px;
+}
+.team-chat-cards {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-bottom: 8px;
+}
+.team-chat-card {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--bg-sunken);
+  font-size: 13px;
+}
+.team-chat-card.warn {
+  border-color: var(--warn);
+}
+.team-chat-card.dev-seen,
+.team-chat-card.peer-serving,
+.team-chat-card.pending {
+  border-color: var(--accent);
+}
+.team-chat-icon {
+  display: flex;
+  padding-top: 2px;
+  color: var(--accent);
+}
+.team-chat-card.warn .team-chat-icon {
+  color: var(--warn);
+}
+.team-chat-body {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+.team-chat-body code {
+  font-size: 12px;
+}
+.team-chat-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.team-chat-note {
+  color: var(--text-dim);
+  font-size: 12px;
+}
+.team-chat-ok {
+  color: var(--ok);
+  vertical-align: -2px;
+}
+.team-chat-error {
+  max-height: 160px;
+  margin: 0;
+  overflow: auto;
+  color: var(--err);
+  font-size: 11px;
+  white-space: pre-wrap;
+}
+.team-chat-close {
+  display: flex;
+  padding: 2px;
+  border: none;
+  background: none;
+  color: var(--text-dim);
+  cursor: pointer;
+}
+.team-chat-close:hover {
+  color: var(--text);
 }

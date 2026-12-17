@@ -67,7 +67,8 @@ import { GitBranchBadge } from './components/GitBranchBadge'
 import { PLAN_APPROVED_MESSAGE, PlanApproval } from './components/PlanApproval'
 import { ErrorBubble } from './components/ErrorBubble'
 import { SettingsModal, type SettingsTab } from './components/SettingsModal'
-import { TeamSyncBar } from './components/TeamSyncBar'
+import { TeamChatStrip } from './components/TeamChatStrip'
+import { TeamChatCards } from './components/TeamChatCards'
 import { getTeamSyncSnapshot, samePath } from './teamSyncStore'
 import { applyAppearance } from './appearance'
 import { UpdateBanner } from './components/Updates'
@@ -253,7 +254,6 @@ function chatOptionsFor(
   return {
     folder: conversation.folder,
     mode,
-    teamId: flowId || agent ? null : conversation.teamId,
     providerId: agent || flowId ? undefined : choice.providerId,
     flowId,
     cliAgent: agent,
@@ -314,8 +314,6 @@ export interface Conversation {
   cliSessions?: Partial<Record<CliAgentId, { sessionId: string; seen: number }>>
   /** Conta do CLI desta conversa. Ausente = a conta ativa global; null = a conta padrão do sistema. */
   cliProfileId?: string | null
-  /** Equipe usada nesta conversa. Ausente = só o modelo ativo. */
-  teamId?: string | null
   /** Modelo ou orquestração escolhido nesta conversa (valor da lista de modelos). Ausente = o do app. */
   modelChoice?: string
   /** id da conversa correspondente no Open WebUI, quando sincronizada */
@@ -1752,6 +1750,15 @@ export default function App(): JSX.Element {
 
   const active = conversations.find((c) => c.id === activeId) ?? null
   const activeKind = active ? conversationKind(active) : null
+  const activeFolder = active?.folder ?? null
+  // a presença da Equipe acompanha a pasta da conversa aberta (efeito externo: anuncia no relay)
+  useEffect(() => {
+    void window.api.teamSyncFocus(activeFolder)
+  }, [activeFolder])
+  const openTeamSettings = (): void => {
+    setSettingsTab('equipes')
+    setSettingsOpen(true)
+  }
   /** Modo de permissão de uma conversa: o dela, ou o padrão das Configurações. */
   const modeOf = (conversation: Conversation | null | undefined): PermissionMode =>
     normalizePermissionMode(conversation?.permissionMode, settingsRef.current?.defaultPermissionMode ?? 'ask')
@@ -2541,6 +2548,7 @@ export default function App(): JSX.Element {
             // retomar sozinho ou mostrar o botão é feita no bloco abaixo
             return settleIncompleteMessages(next, 'Conexão interrompida durante a execução.')
           case 'design-update':
+          case 'dev-server':
             return next
           case 'canva-design':
             return next.map((m) =>
@@ -3368,14 +3376,6 @@ export default function App(): JSX.Element {
     )
   }, [activeId])
 
-  const setConversationTeam = useCallback(
-    (teamId: string | null) => {
-      if (!activeId) return
-      setConversations((prev) => prev.map((c) => (c.id === activeId ? { ...c, teamId } : c)))
-    },
-    [activeId]
-  )
-
   // Título escolhido pelo usuário: autoTitle false para a primeira mensagem não sobrescrever.
   // updatedAt fica como está, senão renomear jogaria a conversa para o topo da lista.
   const renameConversation = useCallback((id: string, title: string) => {
@@ -3954,7 +3954,6 @@ export default function App(): JSX.Element {
     : activeFlow
     ? activeFlow.name.trim() || 'Orquestração sem nome'
     : activeProvider?.name || 'Modelo'
-  const activeTeam = settings?.teams?.find((t) => t.id === active?.teamId) ?? null
   const messages = active?.messages ?? []
   const activeWaitingModel = isWaitingForModel(messages, busy)
   const activeCompacting = activeId !== null && compactingIds.includes(activeId)
@@ -4370,36 +4369,6 @@ export default function App(): JSX.Element {
                   Orquestração · {activeFlow.name.trim() || 'Orquestração sem nome'}
                 </span>
               )}
-              {!activeAgent && !activeFlow && (settings?.teams?.length ?? 0) > 0 && (
-                <label className="team-select">
-                  Equipe de IA
-                  <select
-                    value={active.teamId ?? ''}
-                    onChange={(e) => setConversationTeam(e.target.value || null)}
-                  >
-                    <option value="">Modelo único</option>
-                    {settings?.teams.map((team) => (
-                      <option key={team.id} value={team.id}>
-                        {team.name}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-              )}
-              {!activeAgent && !activeFlow && activeTeam && activeTeam.steps.length > 0 && (
-                <span className="team-path" title="Ordem dos modelos nesta tarefa">
-                  {activeTeam.steps.map((step, index) => {
-                    const provider = settings?.providers.find((p) => p.id === step.providerId)
-                    return (
-                      <span key={step.id} className="team-path-step">
-                        {index > 0 && <span className="team-path-arrow">→</span>}
-                        {step.name}
-                        {provider ? ` · ${provider.model}` : ''}
-                      </span>
-                    )
-                  })}
-                </span>
-              )}
             {activeKind === 'dev' && <DeviceMenu folder={active.folder ?? null} />}
             {activeKind === 'dev' && active.folder && (
               <button
@@ -4415,14 +4384,7 @@ export default function App(): JSX.Element {
             </div>
           </div>
         )}
-        {section === 'chats' && (
-          <TeamSyncBar
-            onOpen={() => {
-              setSettingsTab('equipes')
-              setSettingsOpen(true)
-            }}
-          />
-        )}
+        {section === 'chats' && <TeamChatStrip onOpen={openTeamSettings} />}
         {section === 'chats' && (
         <>
         {agentStage ? (
@@ -4668,6 +4630,7 @@ export default function App(): JSX.Element {
         )}
 
         <footer className="composer-area" hidden={agentStage !== null}>
+          {section === 'chats' && <TeamChatCards folder={active?.folder ?? null} onOpen={openTeamSettings} />}
           {(() => {
             const changes = activeId ? fileChanges[activeId] ?? [] : []
             const additions = changes.reduce((sum, change) => sum + change.additions, 0)

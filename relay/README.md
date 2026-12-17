@@ -145,3 +145,14 @@ e gere novas versões do app e do mobile.
 
 Só o `data/hosts.json` importa. Se for perdido, o próximo registro de cada computador
 recria a entrada (os códigos continuam os mesmos).
+
+## Equipe (`/team`)
+
+O mesmo relay também serve para a **sessão ao vivo em equipe**: cada OsvaCode abre `/team`, se
+apresenta com o código pessoal e a chave pública, diz de quais colegas quer saber (`watch`) e
+manda a cada um um recado cifrado (`nacl.box`) dizendo em que projeto está e se está servindo o
+projeto para o time. O relay só entrega: não abre os recados, não sabe o projeto de ninguém e
+não guarda nada em disco (os recados somem quando o remetente desconecta). Código em `team.js`.
+
+Atualizar uma VPS que já roda o relay: copie `server.js` e `team.js` e reinicie o serviço
+(`sudo systemctl restart osvacode-relay`). Não há dependência nova.

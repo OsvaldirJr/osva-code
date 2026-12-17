@@ -244,21 +244,6 @@ export type TerminalEvent =
   | { sessionId: string; type: 'status'; session: TerminalSessionInfo }
 
 
-/** Uma etapa de uma equipe: qual modelo entra e o que ele faz. */
-export interface AgentStep {
-  id: string
-  name: string
-  /** Instrução desta etapa. O modelo mais capaz pode ficar no meio do caminho. */
-  role: string
-  providerId: string
-}
-
-/** Equipe ordenada. A ordem é o caminho da tarefa. */
-export interface AgentTeam {
-  id: string
-  name: string
-  steps: AgentStep[]
-}
 
 /** Prefixo na lista de modelos quando o valor escolhido é um fluxo, não um provedor. */
 export const FLOW_PREFIX = 'flow:'
@@ -459,8 +444,6 @@ export interface AppSettings {
   toolPermissions: Record<string, 'always'>
   /** Sincronização de conversas com o Open WebUI. */
   openWebUi: OpenWebUiConfig
-  /** Equipes de agentes para tarefas que precisam de mais de um modelo. */
-  teams: AgentTeam[]
   /** Fluxos visuais. Cada um escolhe o modelo conforme o pedido. */
   flows: ModelFlow[]
   /** Fluxo ativo. Quando preenchido, vale no lugar do modelo único. */
@@ -821,8 +804,6 @@ export interface ChatSendOptions {
   folder?: string | null
   /** Modo de permissão da geração (aceita os antigos 'edit' e 'propose'). Padrão: 'ask'. */
   mode?: PermissionMode | 'edit' | 'propose'
-  /** Equipe desta mensagem. Vazio = só o modelo ativo. */
-  teamId?: string | null
   /** Modelo desta mensagem. Vazio = o modelo ativo do app. */
   providerId?: string | null
   /** Fluxo desta mensagem. Quando preenchido, o caminho visual escolhe o modelo. */
@@ -916,6 +897,8 @@ export type StreamEvent =
   | { type: 'canva-design'; callId: string; design: import('./canva').CanvaDesign }
   /** Saída de um comando rodado na pasta de trabalho. */
   | { type: 'command-output'; command: string; output: string; ok: boolean }
+  /** Servidor local percebido no resultado de uma ferramenta (só o main usa; não vai à janela). */
+  | { type: 'dev-server'; url: string }
   /** Geração interrompida por algo externo (computador dormiu, conexão caiu): é retomável. */
   | { type: 'interrupted'; message: string }
 

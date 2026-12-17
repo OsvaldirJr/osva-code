@@ -182,6 +182,7 @@ const api: OsvaCodeApi = {
   teamAdd: (code, name) => ipcRenderer.invoke('team:add', code, name),
   teamRename: (code, name) => ipcRenderer.invoke('team:rename', code, name),
   teamRemove: (code) => ipcRenderer.invoke('team:remove', code),
+  teamSetRelay: (enabled, url) => ipcRenderer.invoke('team:set-relay', enabled, url),
   teamSyncGetState: () => ipcRenderer.invoke('team-sync:state'),
   teamSyncHostStart: (opts) => ipcRenderer.invoke('team-sync:host-start', opts),
   teamSyncHostStop: (removeWorktree) => ipcRenderer.invoke('team-sync:host-stop', removeWorktree),
@@ -193,6 +194,11 @@ const api: OsvaCodeApi = {
   teamSyncLeave: () => ipcRenderer.invoke('team-sync:leave'),
   teamSyncSync: (auto, allowNoGate) => ipcRenderer.invoke('team-sync:sync', auto, allowNoGate),
   teamSyncSetAuto: (on) => ipcRenderer.invoke('team-sync:set-auto', on),
+  teamSyncFocus: (folder) => ipcRenderer.invoke('team-sync:focus', folder),
+  teamSyncDismiss: (eventId) => ipcRenderer.invoke('team-sync:dismiss', eventId),
+  teamSyncServe: (folder, devCommand) => ipcRenderer.invoke('team-sync:serve', folder, devCommand),
+  teamSyncUsePeer: (folder, peerCode) => ipcRenderer.invoke('team-sync:use-peer', folder, peerCode),
+  teamSyncPull: (folder) => ipcRenderer.invoke('team-sync:pull', folder),
   onTeamSyncState: (callback) => {
     const listener = (_event: Electron.IpcRendererEvent, state: TeamSyncState): void => callback(state)
     ipcRenderer.on('team-sync:state', listener)

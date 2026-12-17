@@ -43,7 +43,6 @@ const DEFAULT_SETTINGS: AppSettings = {
     apiKey: '',
     enabled: false
   },
-  teams: [],
   flows: [],
   activeFlowId: null,
   automations: [],
@@ -84,7 +83,6 @@ export function loadSettings(): AppSettings {
       return {
         ...DEFAULT_SETTINGS,
         ...raw,
-        teams: Array.isArray(raw.teams) ? raw.teams : [],
         flows: Array.isArray(raw.flows) ? raw.flows : [],
         activeFlowId: typeof raw.activeFlowId === 'string' ? raw.activeFlowId : null,
         automations: Array.isArray(raw.automations) ? raw.automations : [],

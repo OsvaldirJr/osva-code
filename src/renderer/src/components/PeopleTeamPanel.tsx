@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { Check, Copy, Pencil, Plus, Trash2, UserRound, X } from 'lucide-react'
+import { Check, Copy, Pencil, Plus, Radio, Trash2, UserRound, X } from 'lucide-react'
 import { normalizeTeamCode, type TeamState } from '../../../shared/team'
 
 function errorText(err: unknown, fallback: string): string {
@@ -20,6 +20,7 @@ export function PeopleTeamPanel(): JSX.Element {
   const [editingCode, setEditingCode] = useState<string | null>(null)
   const [editingName, setEditingName] = useState('')
   const [confirmRemove, setConfirmRemove] = useState<string | null>(null)
+  const [askRelay, setAskRelay] = useState(false)
 
   useEffect(() => {
     window.api
@@ -56,8 +57,13 @@ export function PeopleTeamPanel(): JSX.Element {
     }
   }
 
-  const addMember = async (): Promise<void> => {
-    if (!typedCode) return
+  const addMember = async (relayJustEnabled = false): Promise<void> => {
+    if (!typedCode || !team) return
+    // a equipe usa o relay para achar os colegas: sem ele, pergunta antes
+    if (!relayJustEnabled && !team.relay.enabled) {
+      setAskRelay(true)
+      return
+    }
     const ok = await act(() => window.api.teamAdd(typedCode, name), 'Não deu para adicionar.')
     if (ok) {
       setCode('')
@@ -93,6 +99,22 @@ export function PeopleTeamPanel(): JSX.Element {
             ? 'Ligado à sua conta: é o mesmo em qualquer computador em que você entrar.'
             : 'Você está sem conta, então o código vale só neste computador. Entre com sua conta para ter um código que acompanha você.'}
         </p>
+        <div className="team-relay-row">
+          <Radio size={13} />
+          <span>
+            {team.relay.enabled
+              ? 'Relay da equipe ligado: seus colegas veem quando você está no mesmo projeto.'
+              : 'Relay da equipe desligado: seus colegas não veem você e você não pode adicionar pessoas.'}
+          </span>
+          <button
+            type="button"
+            className="ghost small"
+            disabled={busy}
+            onClick={() => void act(() => window.api.teamSetRelay(!team.relay.enabled), 'Não deu para mudar o relay.')}
+          >
+            {team.relay.enabled ? 'Desligar' : 'Ligar'}
+          </button>
+        </div>
         {loadError && <p className="cli-account-error">{loadError}</p>}
       </div>
 
@@ -121,6 +143,30 @@ export function PeopleTeamPanel(): JSX.Element {
             <span>Adicionar</span>
           </button>
         </form>
+        {askRelay && (
+          <div className="team-relay-ask">
+            <p>A equipe usa o relay para achar seus colegas, na mesma rede ou de qualquer lugar. Ligar agora?</p>
+            <div className="cli-profile-row-actions">
+              <button
+                type="button"
+                className="send small"
+                disabled={busy}
+                onClick={() => {
+                  setAskRelay(false)
+                  void (async () => {
+                    const on = await act(() => window.api.teamSetRelay(true), 'Não deu para ligar o relay.')
+                    if (on) await addMember(true)
+                  })()
+                }}
+              >
+                Ligar e adicionar
+              </button>
+              <button type="button" className="ghost small" onClick={() => setAskRelay(false)}>
+                Cancelar
+              </button>
+            </div>
+          </div>
+        )}
         {(codeHint || formError) && <p className="cli-account-error">{formError || codeHint}</p>}
 
         <div className="cli-profiles-list">

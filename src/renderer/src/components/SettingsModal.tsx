@@ -23,7 +23,6 @@ import {
   PERMISSION_MODE_LABEL
 } from '../../../shared/types'
 import { Plus, Brain, Plug, MessageSquare, Search, Key, Sparkles, X, Cloud, Users, Workflow, TerminalSquare, Scale, Bot, LogOut, Smartphone, Info, Palette, Check, Pencil, Trash2, RefreshCw, LogIn, UserRound } from 'lucide-react'
-import { AgentTeamsPanel } from './AgentTeamsPanel'
 import { PeopleTeamPanel } from './PeopleTeamPanel'
 import { TeamSyncPanel } from './TeamSyncPanel'
 import { CliUpdatesPanel } from './CliUpdatesPanel'
@@ -817,8 +816,6 @@ export function SettingsModal({
             <>
               <TeamSyncPanel projectFolder={projectFolder} />
               <PeopleTeamPanel />
-              <h3 className="settings-section-title">Equipes de agentes (IA)</h3>
-              <AgentTeamsPanel draft={draft} setDraft={setDraft} />
             </>
           )}
           {tab === 'fluxos' && (

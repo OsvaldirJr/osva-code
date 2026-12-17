@@ -20,6 +20,7 @@ import type {
 } from '../shared/types'
 import { CLI_AGENT_LABEL } from '../shared/types'
 import { beginFileChange } from './changes'
+import { detectDevServerUrl } from './teamSyncDevServer'
 import type { PermissionRequest } from './chat'
 import {
   clearLocalProfileAuth,
@@ -1177,6 +1178,11 @@ class ToolCards {
       return
     }
     if (ok && finish) for (const change of finish()) this.options.emit({ type: 'file-change', change })
+    if (ok) {
+      // servidor local subiu por um comando do agente: o main pergunta se é para usar o do time
+      const url = text.split(/\r?\n/).map(detectDevServerUrl).find((item) => item !== null)
+      if (url) this.options.emit({ type: 'dev-server', url })
+    }
     this.options.emit({
       type: 'tool-end',
       callId,
