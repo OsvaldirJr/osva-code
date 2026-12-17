@@ -67,7 +67,8 @@ import { GitBranchBadge } from './components/GitBranchBadge'
 import { PLAN_APPROVED_MESSAGE, PlanApproval } from './components/PlanApproval'
 import { ErrorBubble } from './components/ErrorBubble'
 import { SettingsModal, type SettingsTab } from './components/SettingsModal'
-import { TeamSyncBar } from './components/TeamSyncBar'
+import { TeamChatStrip } from './components/TeamChatStrip'
+import { TeamChatCards } from './components/TeamChatCards'
 import { getTeamSyncSnapshot, samePath } from './teamSyncStore'
 import { applyAppearance } from './appearance'
 import { UpdateBanner } from './components/Updates'
@@ -1749,6 +1750,15 @@ export default function App(): JSX.Element {
 
   const active = conversations.find((c) => c.id === activeId) ?? null
   const activeKind = active ? conversationKind(active) : null
+  const activeFolder = active?.folder ?? null
+  // a presença da Equipe acompanha a pasta da conversa aberta (efeito externo: anuncia no relay)
+  useEffect(() => {
+    void window.api.teamSyncFocus(activeFolder)
+  }, [activeFolder])
+  const openTeamSettings = (): void => {
+    setSettingsTab('equipes')
+    setSettingsOpen(true)
+  }
   /** Modo de permissão de uma conversa: o dela, ou o padrão das Configurações. */
   const modeOf = (conversation: Conversation | null | undefined): PermissionMode =>
     normalizePermissionMode(conversation?.permissionMode, settingsRef.current?.defaultPermissionMode ?? 'ask')
@@ -4374,14 +4384,7 @@ export default function App(): JSX.Element {
             </div>
           </div>
         )}
-        {section === 'chats' && (
-          <TeamSyncBar
-            onOpen={() => {
-              setSettingsTab('equipes')
-              setSettingsOpen(true)
-            }}
-          />
-        )}
+        {section === 'chats' && <TeamChatStrip onOpen={openTeamSettings} />}
         {section === 'chats' && (
         <>
         {agentStage ? (
@@ -4627,6 +4630,7 @@ export default function App(): JSX.Element {
         )}
 
         <footer className="composer-area" hidden={agentStage !== null}>
+          {section === 'chats' && <TeamChatCards folder={active?.folder ?? null} onOpen={openTeamSettings} />}
           {(() => {
             const changes = activeId ? fileChanges[activeId] ?? [] : []
             const additions = changes.reduce((sum, change) => sum + change.additions, 0)

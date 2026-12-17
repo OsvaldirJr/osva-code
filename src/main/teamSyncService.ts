@@ -12,6 +12,8 @@ import { readProjectInfo, TeamPresence, type TeamPresenceDeps } from './teamPres
 
 const BUSY = 'Saia da sessão atual antes.'
 const PULL_TIMEOUT_MS = 120_000
+/** Servidor que o Host sobe na worktree de integração quando não há comando detectado. */
+const DEFAULT_DEV_COMMAND = 'npm run dev'
 
 export type PresenceSource = Omit<TeamPresenceDeps, 'onChange' | 'onWarn'>
 
@@ -50,6 +52,8 @@ export class TeamSyncService {
   private lastClientResult: TeamSyncClientState['lastResult'] = null
   private lastClientStatus: TeamSyncClientState['myStatus'] | null = null
   private servingKey = ''
+  /** Servidores (pasta|endereço) com "Agora não": não perguntam de novo nesta execução. */
+  private readonly muted = new Set<string>()
 
   constructor(
     private readonly identity: () => SyncAuthor,
@@ -96,7 +100,7 @@ export class TeamSyncService {
   async devSeen(folder: string, url: string): Promise<void> {
     if (!this.teamReady()) return
     // já em sessão: o servidor é do próprio Host ou o participante já usa o do time
-    if (this.host || this.client) return
+    if (this.host || this.client || this.muted.has(`${folder}|${url}`)) return
     const info = await readProjectInfo(folder)
     if (!info) return
     const serving = this.presence?.peersOn(info.project).find((peer) => peer.serving) ?? null
@@ -109,16 +113,20 @@ export class TeamSyncService {
   }
 
   dismiss(eventId: string): void {
-    const next = this.events.filter((event) => event.id !== eventId)
-    if (next.length === this.events.length) return
-    this.events = next
+    const event = this.events.find((item) => item.id === eventId)
+    if (!event) return
+    // "Agora não" vale até reiniciar o app para esse servidor
+    if (event.kind === 'dev-seen') this.muted.add(`${event.folder}|${event.url}`)
+    this.events = this.events.filter((item) => item.id !== eventId)
     this.emit()
   }
 
   /** "Disponibilizar para o time": abre a sessão como Host, com túnel, e anuncia aos colegas. */
   async serve(folder: string, devCommand = ''): Promise<TeamSyncState> {
+    const state = await this.hostStart({ folder, devCommand: devCommand.trim() || DEFAULT_DEV_COMMAND, useTunnel: true })
     this.dropFolderCards(folder)
-    return this.hostStart({ folder, devCommand, useTunnel: true })
+    this.emit()
+    return state
   }
 
   /** "Usar o do time": entra na sessão do colega com o convite do recado dele. */
