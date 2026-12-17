@@ -70,6 +70,9 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           CSC_IDENTITY_AUTO_DISCOVERY: 'false' # macOS sem assinatura
+          # Um job que espera horas por máquina (Mac) ou é repetido depois chegaria com a release
+          # publicada há mais de 2 h, e o electron-builder pularia o envio sem dar erro.
+          EP_GH_IGNORE_TIME: 'true'
       - name: Anexar instaladores à execução
         uses: actions/upload-artifact@v4
         with:
