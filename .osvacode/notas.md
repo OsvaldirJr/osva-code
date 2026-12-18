@@ -13,12 +13,12 @@
 
 ## Worktrees e menu lateral
 - O app cria worktrees em `<pai>/<projeto>-worktrees/<id8>` (`src/main/workspaceActions.ts`).
-- O menu lateral agrupa por `projectFolder()` (`App.tsx`): worktrees (`-worktrees/`, `.claude/worktrees/`, `.worktrees/`) caem no grupo do projeto principal e ganham um selo com o nome da worktree. A detecção é só pelo caminho, sem chamar o git.
+- O menu lateral agrupa por `projectFolder()` (`App.tsx`): worktrees (`-worktrees/`, `.claude/worktrees/`, `.worktrees/`) caem no grupo do projeto principal e ganham um selo com o nome da worktree. A detecção é só pelo caminho, sem chamar o git. O "+" do título do grupo (`onNewInFolder` → `createConversation`) abre conversa nova na pasta principal do projeto, sem o seletor de pasta.
 - O "+" das abas (`newAgentTab` em `App.tsx`) tem dois modos, lembrados em localStorage: "Nova worktree" (conversa vazia numa worktree nova) e "Handoff" (mesma pasta/branch, com cópia das mensagens via `handoffMessages`). Sem `cliSessions`, o CLI da conversa nova recebe o histórico inteiro na primeira mensagem.
 
 ## Contas dos CLIs
 - Contas extras ficam em `settings.terminal.profiles` (pasta isolada em `~/.osvacode/cli-profiles/<agente>/<id>`, `src/main/cliProfiles.ts`); "Padrão" é a conta do sistema. `activeProfiles` é a conta ativa global.
-- Cada conversa pode fixar a sua em `Conversation.cliProfileId` (ausente = global; null = Padrão), escolhida no "+" das abas. Vai em `ChatSendOptions.cliProfileId` e o main aplica com `withConversationProfile()` antes do `runCliAgent`. O terminal integrado e os indicadores de uso continuam na conta global.
+- Cada conversa pode fixar a sua em `Conversation.cliProfileId` (ausente = global; null = Padrão), escolhida no "+" das abas ou trocada na bolinha de uso (`UsageOrb` → `changeConversationProfile`, que apaga a `cliSessions` do agente: a sessão é da conta antiga). Vai em `ChatSendOptions.cliProfileId` e o main aplica com `withConversationProfile()` antes do `runCliAgent`. O terminal integrado e os indicadores de uso continuam na conta global.
 
 ## Automatizações
 - `Automation` escolhe UM executor: `cliAgent`/`cliModel` (CLI deste computador) > `flowId` > `providerId`. Escolher um limpa os outros (`AutomationsPanel.tsx`). `runAutomation` (`App.tsx`) manda `cliAgent`/`cliModel` no `sendChat`; sem pasta, o main roda o CLI em `<userData>/cli-chat` (`cliCwd`).

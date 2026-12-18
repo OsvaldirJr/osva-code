@@ -1172,6 +1172,53 @@ body {
   background: var(--bg-hover);
 }
 
+/* Título do grupo + botão de nova conversa na pasta, que aparece ao passar o mouse. */
+.conversation-group-head {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+.conversation-group-head .conversation-group-title {
+  flex: 1;
+  min-width: 0;
+}
+
+.conversation-group-new {
+  position: absolute;
+  right: 4px;
+  top: 50%;
+  transform: translateY(-50%);
+  display: none;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: none;
+  border-radius: 6px;
+  background: var(--bg-input);
+  color: var(--text-dim);
+}
+
+.conversation-group-head:hover .conversation-group-new,
+.conversation-group-new:focus-visible {
+  display: flex;
+}
+
+.conversation-group-new:hover {
+  background: var(--bg-hover);
+  color: var(--text);
+}
+
+.conversation-group-new:active {
+  transform: translateY(-50%);
+}
+
+.conversation-group-head:hover .conversation-group-count {
+  visibility: hidden;
+}
+
 .conversation-group-title:active {
   transform: none;
 }
@@ -10854,6 +10901,52 @@ button.danger.small {
   background: rgba(var(--overlay-rgb), 0.08);
   color: var(--text-dim);
   font-size: 11px;
+}
+
+/* Trocar a conta do CLI só nesta conversa (dentro da bolinha de uso) */
+.usage-profiles {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: -4px 0 10px;
+}
+
+.usage-profiles-label {
+  color: var(--text-dim);
+  font-size: 11px;
+}
+
+.usage-profiles-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.usage-profile-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 9px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: none;
+  color: var(--text);
+  font-size: 11px;
+}
+
+.usage-profile-chip:hover:not(:disabled) {
+  background: var(--bg-hover);
+}
+
+.usage-profile-chip.selected {
+  border-color: var(--accent);
+  color: var(--accent);
+  opacity: 1;
+  cursor: default;
+}
+
+.usage-profile-chip:disabled:not(.selected) {
+  opacity: 0.5;
 }
 
 /* Responder a uma resposta do modelo */

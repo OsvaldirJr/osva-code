@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import type { AppSettings, RemoteChatStub } from '../../../shared/types'
 import { cliAgentLabel } from '../../../shared/types'
 import { folderKey, folderLabel, projectFolder, shortPath, worktreeInfo, type Conversation } from '../App'
-import { SquarePen, Folder, GitBranch, Pencil, Trash2, Plug, Settings, Globe, Download, PanelLeftClose, PanelLeftOpen, ChevronDown, ChevronRight, Palette, TerminalSquare, Bot, LayoutGrid, Monitor } from 'lucide-react'
+import { SquarePen, Folder, GitBranch, Pencil, Trash2, Plug, Settings, Globe, Download, PanelLeftClose, PanelLeftOpen, ChevronDown, ChevronRight, Palette, TerminalSquare, Bot, LayoutGrid, Monitor, Plus } from 'lucide-react'
 import { BrandIcon } from './BrandIcon'
 
 /** Seções do menu lateral; 'computers' é o acesso a outro OsvaCode desktop. */
@@ -44,6 +44,8 @@ interface ConversationGroup {
   label: string
   title: string
   path: string
+  /** Pasta principal do projeto (vazia no grupo "Sem pasta"). */
+  folder: string
   items: Conversation[]
 }
 
@@ -54,7 +56,7 @@ interface ConversationGroup {
 function groupConversations(list: Conversation[]): ConversationGroup[] {
   const sorted = [...list].sort((a, b) => b.updatedAt - a.updatedAt)
   if (!sorted.some((conversation) => conversation.folder)) {
-    return [{ key: 'all', label: '', title: '', path: '', items: sorted }]
+    return [{ key: 'all', label: '', title: '', path: '', folder: '', items: sorted }]
   }
 
   const groups = new Map<string, ConversationGroup>()
@@ -70,6 +72,7 @@ function groupConversations(list: Conversation[]): ConversationGroup[] {
         label,
         title: project || 'Sem pasta de trabalho',
         path: path !== label ? path : '',
+        folder: project,
         items: []
       }
       groups.set(key, group)
@@ -144,6 +147,7 @@ export function Sidebar({
   onImportRemote,
   onSelect,
   onNew,
+  onNewInFolder,
   onDelete,
   onRename,
   onOpenSettings,
@@ -163,6 +167,8 @@ export function Sidebar({
   onImportRemote: (remote: RemoteChatStub) => void
   onSelect: (id: string) => void
   onNew: () => void
+  /** Nova conversa direto na pasta do projeto (o "+" do grupo). */
+  onNewInFolder?: (folder: string) => void
   onDelete: (id: string) => void
   onRename: (id: string, title: string) => void
   onOpenSettings: () => void
@@ -322,21 +328,37 @@ export function Sidebar({
           return (
           <div key={group.key} className={`conversation-group${group.label ? ' grouped' : ''}`}>
             {group.label && (
-              <button
-                type="button"
-                className="conversation-group-title"
-                title={group.title}
-                aria-expanded={!folded}
-                onClick={() => toggleGroup(group.key)}
-              >
-                {folded ? <ChevronRight size={14} /> : <ChevronDown size={14} />}
-                <Folder size={12} />
-                <span className="conversation-group-text">
-                  <span className="conversation-group-label">{group.label}</span>
-                  {group.path && <span className="conversation-group-path">{group.path}</span>}
-                </span>
-                <span className="conversation-group-count">{group.items.length}</span>
-              </button>
+              <div className="conversation-group-head">
+                <button
+                  type="button"
+                  className="conversation-group-title"
+                  title={group.title}
+                  aria-expanded={!folded}
+                  onClick={() => toggleGroup(group.key)}
+                >
+                  {folded ? <ChevronRight size={14} /> : <ChevronDown size={14} />}
+                  <Folder size={12} />
+                  <span className="conversation-group-text">
+                    <span className="conversation-group-label">{group.label}</span>
+                    {group.path && <span className="conversation-group-path">{group.path}</span>}
+                  </span>
+                  <span className="conversation-group-count">{group.items.length}</span>
+                </button>
+                {group.folder && onNewInFolder && (
+                  <button
+                    type="button"
+                    className="conversation-group-new"
+                    title={`Nova conversa em ${group.title}`}
+                    aria-label={`Nova conversa em ${group.label}`}
+                    onClick={() => {
+                      onSectionChange('chats')
+                      onNewInFolder(group.folder)
+                    }}
+                  >
+                    <Plus size={14} />
+                  </button>
+                )}
+              </div>
             )}
             {!folded && group.items.map((c) => {
               const cliRunning = c.cliTarget ? runningTerminals?.includes(`${c.id}:${c.cliTarget}`) : false
