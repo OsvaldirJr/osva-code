@@ -110,7 +110,7 @@ import type { MediaInfo } from '../../shared/media'
 import { MediaEditor, type MediaOutput } from './media/MediaEditor'
 import {
   Plus, Settings, AlertTriangle, Folder, Image, FileText, Mic, Square, ArrowUp, ChevronDown, ChevronRight, X, NotebookPen, PanelLeft, Columns2, RefreshCw, Sparkles, TerminalSquare, Bot, Clock, UserRound, Reply,
-  Clapperboard
+  Clapperboard, Check
 } from 'lucide-react'
 
 export type UiMessage =
@@ -1039,6 +1039,9 @@ function UsageOrb({
   agent,
   profileId,
   profileName,
+  profiles,
+  onSelectProfile,
+  profileLocked,
   appAccount
 }: {
   usage?: ConversationUsage
@@ -1049,6 +1052,11 @@ function UsageOrb({
   agent: CliAgentId | null
   profileId?: string | null
   profileName?: string
+  /** Contas do CLI desta conversa ("Padrão" tem id null); com duas ou mais, dá para trocar aqui. */
+  profiles?: { id: string | null; name: string }[]
+  onSelectProfile?: (id: string | null) => void
+  /** Bloqueia a troca enquanto a conversa gera uma resposta. */
+  profileLocked?: boolean
   /** Conta do app (fora dos CLIs), quando há login. */
   appAccount?: string | null
   modelName: string
@@ -1130,6 +1138,33 @@ function UsageOrb({
                 {account.loading && !account.text ? 'Verificando conta…' : account.text}
               </span>
               {agent && profileName ? <span className="usage-account-profile">{profileName}</span> : null}
+            </div>
+          )}
+          {agent && onSelectProfile && profiles && profiles.length >= 2 && (
+            <div className="usage-profiles" role="radiogroup" aria-label="Conta do CLI nesta conversa">
+              <span className="usage-profiles-label">
+                {profileLocked ? 'Espere a resposta terminar para trocar de conta' : 'Trocar a conta nesta conversa'}
+              </span>
+              <div className="usage-profiles-list">
+                {profiles.map((profile) => {
+                  const selected = profile.id === (profileId ?? null)
+                  return (
+                    <button
+                      key={profile.id ?? 'default'}
+                      type="button"
+                      role="radio"
+                      aria-checked={selected}
+                      className={`usage-profile-chip${selected ? ' selected' : ''}`}
+                      disabled={profileLocked || selected}
+                      title={selected ? 'Conta em uso nesta conversa' : `Usar a conta ${profile.name} nesta conversa`}
+                      onClick={() => onSelectProfile(profile.id)}
+                    >
+                      {selected && <Check size={11} />}
+                      {profile.name}
+                    </button>
+                  )
+                })}
+              </div>
             </div>
           )}
           {planLimits.length > 0 && (
@@ -3271,6 +3306,25 @@ export default function App(): JSX.Element {
     [composerDestination, workbenchOpen, workbenchTab]
   )
 
+  /**
+   * Troca a conta do CLI só desta conversa. A sessão guardada pertence à conta antiga,
+   * então é descartada: na próxima mensagem a conta nova recebe o histórico inteiro.
+   */
+  const changeConversationProfile = useCallback((conversationId: string, profileId: string | null): void => {
+    const nextConversations = conversationsRef.current.map((c) => {
+      if (c.id !== conversationId || !c.cliAgent) return c
+      const { [c.cliAgent]: _dropped, ...otherSessions } = c.cliSessions ?? {}
+      return {
+        ...c,
+        cliProfileId: profileId,
+        cliSessions: Object.keys(otherSessions).length > 0 ? otherSessions : undefined,
+        updatedAt: Date.now()
+      }
+    })
+    conversationsRef.current = nextConversations
+    setConversations(nextConversations)
+  }, [])
+
   const newAgentTab = useCallback(
     /**
      * `profileId`: conta do CLI escolhida no menu. Ausente = a conta ativa global
@@ -4051,6 +4105,12 @@ export default function App(): JSX.Element {
             setAgentTerminal(null)
             setAgentAuthRequest(null)
             void startNewConversation()
+          }}
+          onNewInFolder={(folder) => {
+            setComposerDestination('model')
+            setAgentTerminal(null)
+            setAgentAuthRequest(null)
+            createConversation(folderKey(folder))
           }}
           onDelete={deleteConversation}
           onRename={renameConversation}
@@ -5120,6 +5180,18 @@ export default function App(): JSX.Element {
                       })()
                     : undefined
                 }
+                profiles={
+                  activeAgent
+                    ? [
+                        { id: null, name: 'Padrão' },
+                        ...cliProfilesFor(activeAgent, settings?.terminal).map((p) => ({ id: p.id, name: p.name }))
+                      ]
+                    : undefined
+                }
+                onSelectProfile={
+                  active?.cliAgent ? (id) => changeConversationProfile(active.id, id) : undefined
+                }
+                profileLocked={busy}
                 appAccount={session && session.user.id !== 'local' ? session.user.email || session.user.name : null}
               />
             </div>
