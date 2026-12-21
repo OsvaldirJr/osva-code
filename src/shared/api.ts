@@ -52,6 +52,9 @@ import type {
 import type { TeamState } from './team'
 import type { WorkItem, WorkItemRef } from './workItems'
 import type { TeamSyncState } from './teamSync'
+import type { TeamWatchState } from './teamWatch'
+import type { RemoteMessage } from './remote'
+
 import type {
   MiniAppCallMethod,
   MiniAppImportPreview,
@@ -68,6 +71,15 @@ import type {
   RemoteSnapshot
 } from './remote'
 import type { UpdateStatus } from './updates'
+
+/** O que a tela manda da conversa compartilhada. */
+export interface TeamWatchContent {
+  conversationId: string
+  title: string
+  workItem: WorkItemRef | null
+  running: boolean
+  messages: RemoteMessage[]
+}
 
 /** API exposta pelo preload em window.api. */
 export interface OsvaCodeApi {
@@ -308,6 +320,18 @@ export interface OsvaCodeApi {
   /** git pull --ff-only na pasta, para ficar no mesmo commit do colega. */
   teamSyncPull: (folder: string) => Promise<{ ok: boolean; output: string }>
   onTeamSyncState: (callback: (state: TeamSyncState) => void) => () => void
+  /** Sessão compartilhada só leitura: estado de quem compartilha e de quem assiste. */
+  teamWatchGetState: () => Promise<TeamWatchState>
+  /** Compartilha a conversa com os colegas escolhidos (só os de chave confirmada entram). */
+  teamWatchStart: (content: TeamWatchContent, allowed: string[], minutes: number) => Promise<TeamWatchState>
+  /** A conversa compartilhada mudou (o main junta e manda no máximo a cada 250 ms). */
+  teamWatchPublish: (content: TeamWatchContent) => Promise<void>
+  teamWatchRevoke: (code: string) => Promise<void>
+  teamWatchStop: () => Promise<void>
+  /** Assiste à sessão que o colega compartilhou comigo. */
+  teamWatchWatch: (code: string) => Promise<TeamWatchState>
+  teamWatchLeave: () => Promise<void>
+  onTeamWatchState: (callback: (state: TeamWatchState) => void) => () => void
   terminalStart: (input: {
     sessionId: string
     target: TerminalTarget

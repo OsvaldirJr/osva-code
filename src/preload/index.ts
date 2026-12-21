@@ -16,6 +16,7 @@ import type {
 } from '../shared/remote'
 import type { UpdateStatus } from '../shared/updates'
 import type { TeamSyncState } from '../shared/teamSync'
+import type { TeamWatchState } from '../shared/teamWatch'
 
 const api: OsvaCodeApi = {
   getSettings: () => ipcRenderer.invoke('settings:get'),
@@ -206,6 +207,18 @@ const api: OsvaCodeApi = {
   teamSyncServe: (folder, devCommand) => ipcRenderer.invoke('team-sync:serve', folder, devCommand),
   teamSyncUsePeer: (folder, peerCode) => ipcRenderer.invoke('team-sync:use-peer', folder, peerCode),
   teamSyncPull: (folder) => ipcRenderer.invoke('team-sync:pull', folder),
+  teamWatchGetState: () => ipcRenderer.invoke('team-watch:state'),
+  teamWatchStart: (content, allowed, minutes) => ipcRenderer.invoke('team-watch:start', content, allowed, minutes),
+  teamWatchPublish: (content) => ipcRenderer.invoke('team-watch:publish', content),
+  teamWatchRevoke: (code) => ipcRenderer.invoke('team-watch:revoke', code),
+  teamWatchStop: () => ipcRenderer.invoke('team-watch:stop'),
+  teamWatchWatch: (code) => ipcRenderer.invoke('team-watch:watch', code),
+  teamWatchLeave: () => ipcRenderer.invoke('team-watch:leave'),
+  onTeamWatchState: (callback) => {
+    const listener = (_event: Electron.IpcRendererEvent, state: TeamWatchState): void => callback(state)
+    ipcRenderer.on('team-watch:state', listener)
+    return () => ipcRenderer.removeListener('team-watch:state', listener)
+  },
   onTeamSyncState: (callback) => {
     const listener = (_event: Electron.IpcRendererEvent, state: TeamSyncState): void => callback(state)
     ipcRenderer.on('team-sync:state', listener)

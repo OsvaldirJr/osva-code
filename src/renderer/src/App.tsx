@@ -66,6 +66,10 @@ import {
 import { AutoModeBadge, PermissionModeSelect, nextPermissionMode } from './components/PermissionModeSelect'
 import { GitBranchBadge } from './components/GitBranchBadge'
 import { WorkItemChip } from './components/WorkItemChip'
+import { TeamShareButton } from './components/TeamShareButton'
+import { TeamWatchBar } from './components/TeamWatchBar'
+import { TeamWatchView } from './components/TeamWatchView'
+import { TEAM_WATCH_OPEN_EVENT, useTeamWatchPublisher } from './teamWatchStore'
 import type { WorkItemRef } from '../../shared/workItems'
 import { PLAN_APPROVED_MESSAGE, PlanApproval } from './components/PlanApproval'
 import { ErrorBubble } from './components/ErrorBubble'
@@ -3040,6 +3044,15 @@ export default function App(): JSX.Element {
     [sendToConversation]
   )
 
+  // sessão compartilhada só leitura: manda as mudanças da conversa compartilhada aos colegas
+  useTeamWatchPublisher(conversations, running)
+  // "Assistir" vindo das Configurações: fecha o painel para a aba de quem assiste aparecer
+  useEffect(() => {
+    const onWatch = (): void => setSettingsOpen(false)
+    window.addEventListener(TEAM_WATCH_OPEN_EVENT, onWatch)
+    return () => window.removeEventListener(TEAM_WATCH_OPEN_EVENT, onWatch)
+  }, [])
+
   useRemoteMirror({
     conversations,
     running,
@@ -4103,6 +4116,7 @@ export default function App(): JSX.Element {
 
   return (
     <div className="app">
+      <TeamWatchView />
       <div className="app-body">
       {settings && (
         <Sidebar
@@ -4464,6 +4478,7 @@ export default function App(): JSX.Element {
           </div>
         )}
         {section === 'chats' && <TeamChatStrip onOpen={openTeamSettings} />}
+        {section === 'chats' && <TeamWatchBar />}
         {section === 'chats' && (
         <>
         {agentStage ? (
@@ -5160,6 +5175,7 @@ export default function App(): JSX.Element {
                   onChange={(workItem) => changeConversationWorkItem(active.id, workItem)}
                 />
               )}
+              {activeKind === 'dev' && active && <TeamShareButton conversation={active} running={busy} />}
               {activeKind === 'dev' && !terminalModeActive && <PermissionModeSelect mode={mode} onChange={setMode} />}
             </div>
             <div className="composer-usage" ref={usageRef}>

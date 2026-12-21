@@ -168,7 +168,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 const optionalString = (value: unknown): boolean => value === undefined || typeof value === 'string'
 
-function isRemoteMessage(value: unknown): value is RemoteMessage {
+export function isRemoteMessage(value: unknown): value is RemoteMessage {
   if (!isRecord(value) || typeof value.id !== 'string') return false
   switch (value.kind) {
     case 'user':

@@ -100,6 +100,11 @@ export class TeamSyncService {
     this.peersChanged()
   }
 
+  /** Aviso no chat (cartão efêmero), usado pela sessão compartilhada. */
+  warn(text: string): void {
+    this.addEvent({ kind: 'warn', text })
+  }
+
   /** Convite da sessão compartilhada só leitura, por colega (null = ninguém). */
   setWatchInvite(invite: ((code: string) => WatchInvite | null) | null): void {
     this.presence?.setWatchInvite(invite)

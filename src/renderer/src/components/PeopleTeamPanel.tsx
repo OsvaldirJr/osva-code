@@ -3,9 +3,11 @@ import { Check, Copy, Pencil, Plus, Radio, ShieldAlert, ShieldCheck, Trash2, Use
 import { isKeyConfirmed, normalizeTeamCode, safetyCode, type TeamMember, type TeamState } from '../../../shared/team'
 import type { TeamPeer } from '../../../shared/teamPresence'
 import { useTeamSync } from '../teamSyncStore'
+import { watchPeer } from '../teamWatchStore'
 
 /** O que o colega está fazendo agora: projeto, branch e Work Item (só quem está online). */
-function PeerActivity({ peer }: { peer: TeamPeer | undefined }): JSX.Element {
+function PeerActivity({ peer, canWatch }: { peer: TeamPeer | undefined; canWatch: boolean }): JSX.Element {
+  const [watchError, setWatchError] = useState('')
   if (!peer) return <span className="team-peer-activity offline">offline</span>
   const where = peer.repo ? `${peer.repo}${peer.branch ? ` · ${peer.branch}` : ''}` : 'sem projeto aberto'
   return (
@@ -19,6 +21,22 @@ function PeerActivity({ peer }: { peer: TeamPeer | undefined }): JSX.Element {
           </button>
         </>
       )}
+      {peer.watch && canWatch && (
+        <>
+          {' · '}
+          <button
+            type="button"
+            className="link-button"
+            onClick={() => {
+              setWatchError('')
+              watchPeer(peer.code).catch((err: unknown) => setWatchError(errorText(err, 'Não deu para assistir.')))
+            }}
+          >
+            Assistir “{peer.watch.title}”
+          </button>
+        </>
+      )}
+      {watchError && <span className="cli-account-error"> {watchError}</span>}
     </span>
   )
 }
@@ -287,7 +305,7 @@ export function PeopleTeamPanel(): JSX.Element {
                   <span className="cli-profile-sub">
                     {member.code} · adicionado em {new Date(member.addedAt).toLocaleDateString('pt-BR')}
                   </span>
-                  {team.relay.enabled && <PeerActivity peer={online.find((peer) => peer.code === member.code)} />}
+                  {team.relay.enabled && <PeerActivity peer={online.find((peer) => peer.code === member.code)} canWatch={isKeyConfirmed(member)} />}
                   {checkingKey === member.code && (
                     <KeyCheck
                       member={member}

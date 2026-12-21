@@ -84,7 +84,7 @@ function summaryFor(
   }
 }
 
-function toRemoteMessage(message: UiMessage): RemoteMessage {
+export function toRemoteMessage(message: UiMessage): RemoteMessage {
   switch (message.kind) {
     case 'user':
       return { kind: 'user', id: message.id, content: message.content, images: message.images?.length ?? 0 }
