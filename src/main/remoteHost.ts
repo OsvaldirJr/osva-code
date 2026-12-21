@@ -3,14 +3,22 @@
 // O protocolo e a criptografia estão descritos em src/shared/remote.ts.
 
 import { createServer, type IncomingMessage, type Server } from 'http'
-import { hostname, homedir, networkInterfaces } from 'os'
+import { hostname, homedir, networkInterfaces, tmpdir } from 'os'
+import { mkdirSync, rmSync, writeFileSync } from 'fs'
+import { join } from 'path'
 import { randomUUID } from 'crypto'
 import type { Duplex } from 'stream'
 import nacl from 'tweetnacl'
 import QRCode from 'qrcode'
 import { WebSocketServer, WebSocket, type RawData } from 'ws'
+import { withoutChatViews } from '../shared/artifactView'
 import {
   REMOTE_DEFAULT_PORT,
+  REMOTE_MAX_AUDIO_CHARS,
+  REMOTE_MAX_AUDIO_SECONDS,
+  REMOTE_MAX_FRAME_BYTES,
+  REMOTE_MAX_IMAGE_CHARS,
+  REMOTE_MAX_IMAGES,
   REMOTE_PAIRING_TTL_MS,
   REMOTE_PROTOCOL_VERSION,
   REMOTE_TOKEN_OFFER_ID,
@@ -45,6 +53,8 @@ import {
 } from '../shared/remoteCrypto'
 import type { TerminalEvent, TerminalSessionInfo } from '../shared/types'
 import { RelayLink } from './remoteRelay'
+import { openMedia } from './media'
+import type { MediaInfo } from '../shared/media'
 import { loadRemoteStore, saveRemoteStore, type StoredDevice, type StoredRelay } from './remoteStore'
 import { createTunnel } from './tunnel'
 
@@ -52,8 +62,55 @@ const crypto = createRemoteCrypto(nacl)
 
 /** Tempo para o app concluir o aperto de mão. */
 const HANDSHAKE_TIMEOUT_MS = 10_000
-/** Maior quadro aceito do celular (um prompt longo cabe com folga). */
-const MAX_PAYLOAD = 512 * 1024
+/** Maior quadro aceito do celular: um prompt com fotos e áudio. */
+const MAX_PAYLOAD = REMOTE_MAX_FRAME_BYTES
+/** Áudios do celular esperando transcrição; apagados depois deste tempo. */
+const REMOTE_AUDIO_TTL_MS = 15 * 60_000
+const IMAGE_MIMES = new Set(['image/jpeg', 'image/png', 'image/webp', 'image/gif'])
+const AUDIO_EXTENSIONS: Record<string, string> = {
+  'audio/mp4': 'm4a',
+  'audio/m4a': 'm4a',
+  'audio/x-m4a': 'm4a',
+  'audio/aac': 'aac',
+  'audio/mpeg': 'mp3',
+  'audio/webm': 'webm',
+  'audio/ogg': 'ogg',
+  'audio/wav': 'wav',
+  'audio/3gpp': '3gp'
+}
+const BASE64 = /^[A-Za-z0-9+/]+={0,2}$/
+
+/** Imagens do prompt do celular, validadas; null se alguma vier fora do formato. */
+function remoteImages(value: unknown): { dataUrl: string }[] | null {
+  if (value === undefined) return []
+  if (!Array.isArray(value) || value.length > REMOTE_MAX_IMAGES) return null
+  const images: { dataUrl: string }[] = []
+  for (const item of value) {
+    if (!isRecord(item)) return null
+    const mime = text(item.mime, 40)
+    const data = text(item.data, REMOTE_MAX_IMAGE_CHARS)
+    if (!mime || !IMAGE_MIMES.has(mime) || !data || !BASE64.test(data)) return null
+    images.push({ dataUrl: `data:${mime};base64,${data}` })
+  }
+  return images
+}
+
+/** Grava o áudio do celular num arquivo temporário para a janela transcrever. */
+function saveRemoteAudio(value: unknown): string | null | undefined {
+  if (value === undefined) return undefined
+  if (!isRecord(value)) return null
+  const mime = text(value.mime, 40)
+  const data = text(value.data, REMOTE_MAX_AUDIO_CHARS)
+  const seconds = typeof value.seconds === 'number' ? value.seconds : NaN
+  const extension = mime ? AUDIO_EXTENSIONS[mime] : undefined
+  if (!extension || !data || !BASE64.test(data) || !(seconds >= 0 && seconds <= REMOTE_MAX_AUDIO_SECONDS + 5)) return null
+  const dir = join(tmpdir(), 'osvacode-remote-audio')
+  mkdirSync(dir, { recursive: true })
+  const path = join(dir, `${randomUUID()}.${extension}`)
+  writeFileSync(path, Buffer.from(data, 'base64'))
+  setTimeout(() => rmSync(path, { force: true }), REMOTE_AUDIO_TTL_MS).unref()
+  return path
+}
 /** Quanto do histórico do terminal vai ao anexar. */
 const TERMINAL_HISTORY_TAIL = 200_000
 /** Tentativas de pareamento/autenticação erradas antes de travar por um tempo. */
@@ -95,6 +152,8 @@ interface Client {
   deviceId: string | null
   channel: RemoteChannel | null
   subscribed: string | null
+  /** O app deste aparelho desenha as visualizações do chat. */
+  views: boolean
   attached: Set<string>
   lastConversation: string
   lastSessions: string
@@ -586,6 +645,7 @@ export class RemoteHost {
       deviceId: null,
       channel: null,
       subscribed: null,
+      views: false,
       attached: new Set(),
       lastConversation: '',
       lastSessions: '',
@@ -867,6 +927,7 @@ export class RemoteHost {
       case 'subscribe': {
         const id = typeof message.conversationId === 'string' ? message.conversationId : null
         client.subscribed = id
+        client.views = message.views === true
         client.lastConversation = ''
         this.syncWatch()
         this.pushConversation(client)
@@ -874,8 +935,10 @@ export class RemoteHost {
       }
       case 'prompt': {
         const id = text(message.conversationId, 200)
-        const body = text(message.text)
-        if (!id || !body?.trim()) return
+        const body = text(message.text) ?? ''
+        const images = remoteImages(message.images)
+        if (!id || !images) return
+        if (!body.trim() && images.length === 0 && message.audio === undefined) return
         const session = this.snapshot.sessions.find((item) => item.id === id)
         if (!session) {
           this.send(client, { type: 'error', message: 'Essa conversa não está mais aberta no computador.' })
@@ -885,7 +948,38 @@ export class RemoteHost {
           this.send(client, { type: 'error', message: 'A conversa ainda está respondendo. Pare antes de mandar outra mensagem.' })
           return
         }
-        this.deps.toRenderer({ type: 'prompt', conversationId: id, text: body, deviceName: this.deviceName(client) })
+        const deviceName = this.deviceName(client)
+        const forward = (audio?: MediaInfo): void =>
+          this.deps.toRenderer({
+            type: 'prompt',
+            conversationId: id,
+            text: body,
+            deviceName,
+            ...(images.length > 0 ? { images } : {}),
+            ...(audio ? { audio } : {})
+          })
+        if (message.audio === undefined) {
+          forward()
+          return
+        }
+        let audioPath: string | null
+        try {
+          audioPath = saveRemoteAudio(message.audio) ?? null
+        } catch {
+          this.send(client, { type: 'error', message: 'O computador não conseguiu salvar o áudio.' })
+          return
+        }
+        if (!audioPath) {
+          this.send(client, { type: 'error', message: 'Áudio inválido ou longo demais (máximo de 5 minutos).' })
+          return
+        }
+        openMedia(audioPath).then(forward, (err: unknown) => {
+          rmSync(audioPath, { force: true })
+          this.send(client, {
+            type: 'error',
+            message: `O computador não conseguiu ler o áudio: ${err instanceof Error ? err.message : String(err)}`
+          })
+        })
         return
       }
       case 'start':
@@ -1014,10 +1108,16 @@ export class RemoteHost {
 
   private pushConversation(client: Client): void {
     if (!client.subscribed) return
-    const conversation: RemoteConversation | undefined = this.snapshot.conversations.find(
-      (item) => item.id === client.subscribed
-    )
-    if (!conversation) return
+    const found = this.snapshot.conversations.find((item) => item.id === client.subscribed)
+    if (!found) return
+    const conversation: RemoteConversation = client.views
+      ? found
+      : {
+          ...found,
+          messages: found.messages.map((item) =>
+            item.kind === 'assistant' ? { ...item, content: withoutChatViews(item.content) } : item
+          )
+        }
     const key = JSON.stringify(conversation)
     if (key === client.lastConversation) return
     client.lastConversation = key

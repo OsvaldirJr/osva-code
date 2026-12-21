@@ -33,6 +33,9 @@ function serverEnv(extra?: Record<string, string>): Record<string, string> {
   return { ...env, PATH: resolveShellPath(), ...extra }
 }
 
+/** Um servidor que falhou só é tentado de novo, com a mesma configuração, depois disso. */
+const FAILED_RETRY_MS = 60_000
+
 const WORKSPACE_ID = '__workspace'
 const WORKSPACE_NAME = 'Pasta de trabalho'
 
@@ -99,38 +102,77 @@ export class McpManager {
   /** Pasta da conversa aberta na tela (status e navegador embutido). */
   private activeFolder: string | null = null
 
-  /** Conecta servidores habilitados e desconecta os removidos/desabilitados. */
-  async sync(configs: McpServerConfig[]): Promise<void> {
+  /** Fila das sincronizações: duas gravações seguidas não sobem o mesmo servidor duas vezes. */
+  private syncing: Promise<void> = Promise.resolve()
+  /** Servidores que falharam ao subir, com a configuração usada e quando. */
+  private failed = new Map<string, { key: string; at: number }>()
+
+  /**
+   * Conecta servidores habilitados e desconecta os removidos/desabilitados.
+   * Toda gravação das configurações passa aqui (até ligar uma automação), então
+   * o que não mudou não é tocado e o que falhou só é tentado de novo depois de
+   * FAILED_RETRY_MS ou quando a configuração dele muda.
+   */
+  sync(configs: McpServerConfig[]): Promise<void> {
+    const run = this.syncing.then(() => this.syncNow(configs))
+    this.syncing = run.catch(() => undefined)
+    return run
+  }
+
+  private async syncNow(configs: McpServerConfig[]): Promise<void> {
+    const launchKey = (cfg: McpServerConfig): string =>
+      JSON.stringify([cfg.command, cfg.args, cfg.env ?? {}])
     for (const [id, server] of this.servers) {
       const cfg = configs.find((c) => c.id === id)
-      if (!cfg || !cfg.enabled) {
+      // comando, argumentos ou ambiente mudaram (ex.: token novo): reinicia o servidor
+      if (!cfg || !cfg.enabled || launchKey(cfg) !== launchKey(server.config)) {
         await server.client.close().catch(() => {})
         this.servers.delete(id)
       }
     }
-    this.errors.clear()
 
-    for (const cfg of configs.filter((c) => c.enabled)) {
-      if (this.servers.has(cfg.id)) continue
-      try {
-        const transport = new StdioClientTransport({
-          command: cfg.command,
-          args: cfg.args,
-          env: serverEnv(cfg.env)
-        })
-        const client = new Client({ name: 'osvacode', version: '0.1.0' })
-        await client.connect(transport)
-        const result = await client.listTools()
-        const tools = result.tools.map((t) => ({
-          name: t.name,
-          description: t.description,
-          inputSchema: t.inputSchema as Record<string, unknown>
-        }))
-        this.servers.set(cfg.id, { config: cfg, client, tools })
-      } catch (err) {
-        this.errors.set(cfg.id, err instanceof Error ? err.message : String(err))
+    const now = Date.now()
+    const pending = configs.filter((cfg) => {
+      if (!cfg.enabled || this.servers.has(cfg.id)) return false
+      const failure = this.failed.get(cfg.id)
+      return !failure || failure.key !== launchKey(cfg) || now - failure.at >= FAILED_RETRY_MS
+    })
+    // erros de servidores removidos, desligados ou com configuração nova saem da tela
+    for (const id of [...this.errors.keys()]) {
+      const cfg = configs.find((c) => c.id === id)
+      const failure = this.failed.get(id)
+      if (!cfg || !cfg.enabled || !failure || failure.key !== launchKey(cfg)) {
+        this.errors.delete(id)
+        this.failed.delete(id)
       }
     }
+
+    // em paralelo: um servidor lento (npx baixando o pacote) não segura os outros
+    await Promise.all(
+      pending.map(async (cfg) => {
+        try {
+          const transport = new StdioClientTransport({
+            command: cfg.command,
+            args: cfg.args,
+            env: serverEnv(cfg.env)
+          })
+          const client = new Client({ name: 'osvacode', version: '0.1.0' })
+          await client.connect(transport)
+          const result = await client.listTools()
+          const tools = result.tools.map((t) => ({
+            name: t.name,
+            description: t.description,
+            inputSchema: t.inputSchema as Record<string, unknown>
+          }))
+          this.servers.set(cfg.id, { config: cfg, client, tools })
+          this.errors.delete(cfg.id)
+          this.failed.delete(cfg.id)
+        } catch (err) {
+          this.errors.set(cfg.id, err instanceof Error ? err.message : String(err))
+          this.failed.set(cfg.id, { key: launchKey(cfg), at: Date.now() })
+        }
+      })
+    )
     this.rebuildToolIndex()
   }
 

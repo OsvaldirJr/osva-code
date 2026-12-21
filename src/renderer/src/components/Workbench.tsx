@@ -20,6 +20,7 @@ import {
   X
 } from 'lucide-react'
 import type {
+  BrowserBounds,
   BrowserState,
   DiffLine,
   FileChange,
@@ -30,13 +31,18 @@ import type {
   WorkspaceFileStatus
 } from '../../../shared/types'
 import { artifactFromChange, type Artifact, type ArtifactDraft, type ArtifactSource } from '../artifacts'
+import { useBrowserCovered } from '../browserCover'
 import { ArtifactPanel } from './ArtifactPanel'
 import { FileEditor } from './FileEditor'
 import { GamePreview } from './GamePreview'
+import { GIT_CHECKOUT_EVENT } from './GitBranchBadge'
 import { IntegratedTerminal } from './IntegratedTerminal'
 import { REVEAL_LABEL, openItemMenu } from '../revealPath'
 
 import { folderLabel as folderName } from '../App'
+
+/** Propriedades de CSS cuja transição pode mudar o tamanho ou a posição do painel do navegador. */
+const LAYOUT_PROPERTY = /^(width|height|min-|max-|flex|margin|padding|inset|left|right|top|bottom|transform|translate|grid|all$)/
 
 export type WorkbenchTab = 'files' | 'changes' | 'artifacts' | 'browser' | 'game' | 'terminal'
 
@@ -207,6 +213,9 @@ export function Workbench({
   const saveDocRef = useRef<(() => Promise<void>) | null>(null)
   const [terminalSubView, setTerminalSubView] = useState<'interactive' | 'model-logs'>('interactive')
   const embedded = typeof window.api?.setBrowserBounds === 'function'
+  // modais de tela cheia chegam por `covered`; cartões flutuantes (rodapé etc.) pelo browserCover
+  const floatingCover = useBrowserCovered()
+  const hidden = covered || floatingCover
 
   const refreshGitStatus = (): void => {
     if (!folder || typeof window.api?.gitStatus !== 'function') return
@@ -241,6 +250,13 @@ export function Workbench({
     if (tab !== 'files') return
     window.addEventListener('focus', refreshGitStatus)
     return () => window.removeEventListener('focus', refreshGitStatus)
+  }, [folder, tab])
+
+  // Trocar de branch pelo seletor do chat muda os arquivos da pasta: relê a lista inteira.
+  useEffect(() => {
+    if (tab !== 'files') return
+    window.addEventListener(GIT_CHECKOUT_EVENT, refreshDocuments)
+    return () => window.removeEventListener(GIT_CHECKOUT_EVENT, refreshDocuments)
   }, [folder, tab])
 
   const status = workspaceStatus(gitStatus && gitStatus.folder === folder ? gitStatus.files : null, changes)
@@ -332,29 +348,73 @@ export function Workbench({
 
   useEffect(() => {
     const node = viewportRef.current
-    if (!embedded || !node || tab !== 'browser' || covered) {
+    if (!embedded || !node || tab !== 'browser' || hidden) {
       if (embedded) void window.api.setBrowserBounds(null)
       return
     }
-    const report = (): void => {
-      const rect = node.getBoundingClientRect()
-      void window.api.setBrowserBounds({
-        x: rect.x,
-        y: rect.y,
-        width: rect.width,
-        height: rect.height
+    // No Windows, mover a view nativa roda na thread que também entrega teclado e mouse à
+    // janela. Mandar uma posição a cada quadro enfileirava esses movimentos e a janela
+    // inteira deixava de responder. Agora vai no máximo um pedido por vez; enquanto ele
+    // não volta, só a posição mais recente fica guardada para o próximo.
+    let disposed = false
+    let sending = false
+    let queued: BrowserBounds | null = null
+    const sendBounds = (bounds: BrowserBounds): void => {
+      if (sending) {
+        queued = bounds
+        return
+      }
+      sending = true
+      void window.api.setBrowserBounds(bounds).finally(() => {
+        sending = false
+        const next = queued
+        queued = null
+        if (next && !disposed) sendBounds(next)
       })
     }
-    report()
-    const observer = new ResizeObserver(report)
+    let last = ''
+    const report = (): void => {
+      const rect = node.getBoundingClientRect()
+      const key = [rect.x, rect.y, rect.width, rect.height].map(Math.round).join(',')
+      if (key === last) return
+      last = key
+      sendBounds({ x: rect.x, y: rect.y, width: rect.width, height: rect.height })
+    }
+    // O ResizeObserver só vê mudança de tamanho. Quando o menu lateral abre ou fecha
+    // (largura animada), o painel muda de lugar com o mesmo tamanho e a página ficava
+    // presa na posição antiga, por cima do chat. Por isso, depois de qualquer mudança
+    // de layout, a posição é acompanhada quadro a quadro até a animação acabar.
+    let frame = 0
+    let framesLeft = 0
+    const tick = (): void => {
+      report()
+      framesLeft -= 1
+      frame = framesLeft > 0 ? requestAnimationFrame(tick) : 0
+    }
+    const follow = (): void => {
+      framesLeft = 30 // ~0,5 s: cobre as transições do layout (até 0,25 s)
+      if (!frame) frame = requestAnimationFrame(tick)
+    }
+    // Transições de cor, opacidade ou sombra (hover, botões, indicadores do chat) acontecem o
+    // tempo todo e não movem o painel: só as de tamanho e posição disparam o acompanhamento.
+    const onLayoutEvent = (event: Event): void => {
+      if (event instanceof TransitionEvent && !LAYOUT_PROPERTY.test(event.propertyName)) return
+      follow()
+    }
+    follow()
+    const observer = new ResizeObserver(follow)
     observer.observe(node)
-    window.addEventListener('resize', report)
+    observer.observe(document.body)
+    const layoutEvents = ['resize', 'transitionrun', 'transitionend', 'animationend'] as const
+    for (const name of layoutEvents) window.addEventListener(name, onLayoutEvent, true)
     return () => {
+      disposed = true
+      if (frame) cancelAnimationFrame(frame)
       observer.disconnect()
-      window.removeEventListener('resize', report)
+      for (const name of layoutEvents) window.removeEventListener(name, onLayoutEvent, true)
       void window.api.setBrowserBounds(null)
     }
-  }, [embedded, tab, covered])
+  }, [embedded, tab, hidden])
 
   const selected = changes.find((change) => change.path === selectedPath) ?? null
 

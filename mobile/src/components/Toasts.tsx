@@ -1,12 +1,12 @@
 import { Pressable, StyleSheet, Text, View } from 'react-native'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
-import { useRemote, useRemoteStore } from '../connection/RemoteContext'
+import { useHosts, useHostsStore } from '../connection/RemoteContext'
 import { colors, radius } from '../theme'
 
 /** Avisos curtos no topo (erros do host, falhas locais). Toque para fechar. */
 export function Toasts() {
-  const store = useRemoteStore()
-  const toasts = useRemote((s) => s.toasts)
+  const store = useHostsStore()
+  const { toasts } = useHosts()
   const insets = useSafeAreaInsets()
   if (toasts.length === 0) return null
   return (

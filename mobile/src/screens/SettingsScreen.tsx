@@ -1,7 +1,8 @@
 import { Alert, ScrollView, StyleSheet, Text, View } from 'react-native'
 import Constants from 'expo-constants'
 import { Button } from '../components/Button'
-import { useRemote, useRemoteStore } from '../connection/RemoteContext'
+import { CONNECTION_LABEL } from '../components/connectionStatus'
+import { useHostsStore, useRemote, useRemoteStore } from '../connection/RemoteContext'
 import { colors, mono, radius } from '../theme'
 
 function Row({ label, value, monospace, last }: { label: string; value: string; monospace?: boolean; last?: boolean }) {
@@ -15,26 +16,19 @@ function Row({ label, value, monospace, last }: { label: string; value: string; 
   )
 }
 
-const CONNECTION_LABEL = {
-  idle: 'Desconectado',
-  connecting: 'Conectando',
-  online: 'Online',
-  offline: 'Offline',
-  paused: 'Pausado no computador'
-} as const
-
 export function SettingsScreen() {
+  const hosts = useHostsStore()
   const store = useRemoteStore()
   const { host, status, connection, latencyMs } = useRemote()
   const appVersion = Constants.expoConfig?.version ?? '—'
 
   const forget = () => {
     Alert.alert(
-      'Esquecer este computador?',
+      `Esquecer ${store.name}?`,
       'Você vai precisar ler o QR de novo para conectar. Para revogar o acesso de vez, remova este aparelho no computador.',
       [
         { text: 'Cancelar', style: 'cancel' },
-        { text: 'Esquecer', style: 'destructive', onPress: () => void store.forgetHost() }
+        { text: 'Esquecer', style: 'destructive', onPress: () => void hosts.forget(store) }
       ]
     )
   }
@@ -59,13 +53,14 @@ export function SettingsScreen() {
 
   return (
     <ScrollView style={styles.flex} contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
-      <Text style={styles.section}>Computador pareado</Text>
+      <Text style={styles.section}>Computador na tela</Text>
       <View style={styles.card}>
         {hostRows.map((item, idx) => (
           <Row key={item.label} label={item.label} value={item.value} monospace={item.monospace} last={idx === hostRows.length - 1} />
         ))}
       </View>
 
+      <Button label="Parear outro computador" variant="secondary" onPress={() => hosts.setAdding(true)} />
       <Button label="Esquecer este computador" variant="danger" onPress={forget} />
 
       <Text style={styles.section}>Aplicativo</Text>

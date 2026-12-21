@@ -637,7 +637,15 @@ export function ModelFlowsPanel({
               ))}
             </ul>
           )}
-          <div className="flow-canvas" ref={canvasRef} onPointerDown={beginPan}>
+          <div
+            className="flow-canvas"
+            ref={canvasRef}
+            onPointerDown={beginPan}
+            style={{
+              backgroundSize: `${22 * zoom}px ${22 * zoom}px`,
+              backgroundPosition: `${pan.x}px ${pan.y}px`
+            }}
+          >
             <div
               className="flow-world"
               ref={worldRef}

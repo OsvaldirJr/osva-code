@@ -110,6 +110,10 @@ export function cliChoiceValue(agent: CliAgentId, model?: string | null): string
   return model ? `${CLI_PREFIX}${agent}:${model}` : `${CLI_PREFIX}${agent}`
 }
 
+export function isCliAgentId(value: unknown): value is CliAgentId {
+  return typeof value === 'string' && Object.hasOwn(CLI_AGENT_LABEL, value)
+}
+
 export function parseCliChoice(value: string): CliAgentId | null {
   const id = value.startsWith(CLI_PREFIX) ? value.slice(CLI_PREFIX.length).split(':')[0] : ''
   return Object.hasOwn(CLI_AGENT_LABEL, id) ? (id as CliAgentId) : null
@@ -170,6 +174,29 @@ export interface TerminalCliConfig {
   profiles?: CliProfile[]
   /** Perfil ativo por agente. Ausente ou null = perfil padrão do sistema. */
   activeProfiles?: Partial<Record<CliAgentId, string | null>>
+  /** Atualiza sozinho os CLIs instalados quando sai versão nova (só os que não estão em uso). */
+  cliAutoUpdate?: boolean
+}
+
+/** Situação de atualização de um CLI. */
+export interface CliUpdateInfo {
+  agent: CliAgentId
+  installed: boolean
+  /** Versão instalada, quando o CLI informa. */
+  current: string | null
+  /** Última versão publicada; null quando não dá para saber (ex.: Cursor). */
+  latest: string | null
+  /** Há versão mais nova publicada. */
+  outdated: boolean
+  /** Como o app atualiza: o comando do próprio CLI, o npm, ou null = instalado por outro meio. */
+  method: 'self' | 'npm' | null
+  /** Comando que roda (ou que a pessoa deve rodar, se `method` for null). */
+  command: string
+  status: 'idle' | 'updating' | 'done' | 'failed'
+  /** Resultado da última atualização. */
+  message?: string
+  /** Quando terminou a última atualização (ms). */
+  finishedAt?: number
 }
 
 export function cliProfilesFor(agent: CliAgentId, config?: TerminalCliConfig): CliProfile[] {
@@ -217,21 +244,6 @@ export type TerminalEvent =
   | { sessionId: string; type: 'status'; session: TerminalSessionInfo }
 
 
-/** Uma etapa de uma equipe: qual modelo entra e o que ele faz. */
-export interface AgentStep {
-  id: string
-  name: string
-  /** Instrução desta etapa. O modelo mais capaz pode ficar no meio do caminho. */
-  role: string
-  providerId: string
-}
-
-/** Equipe ordenada. A ordem é o caminho da tarefa. */
-export interface AgentTeam {
-  id: string
-  name: string
-  steps: AgentStep[]
-}
 
 /** Prefixo na lista de modelos quando o valor escolhido é um fluxo, não um provedor. */
 export const FLOW_PREFIX = 'flow:'
@@ -326,6 +338,27 @@ export interface AuthSession {
   user: AuthUser
 }
 
+/** Campo que o usuário preenche no plugin instalado; vira variável de ambiente do MCP dele. */
+export interface PluginSetting {
+  /** Nome da variável de ambiente, ex.: CLICKUP_API_TOKEN. */
+  key: string
+  label: string
+  /** Campo de senha: o valor não aparece na tela. */
+  secret?: boolean
+  /** Sem este valor o plugin não funciona: o MCP dele não sobe até o usuário preencher. */
+  required?: boolean
+  placeholder?: string
+  help?: string
+}
+
+/** Campos obrigatórios do plugin que ainda estão vazios na configuração salva. */
+export function missingPluginSettings(
+  settings: PluginSetting[] | undefined,
+  config: Record<string, string> | undefined
+): PluginSetting[] {
+  return (settings ?? []).filter((setting) => setting.required === true && !config?.[setting.key]?.trim())
+}
+
 export interface PluginItem {
   id: string
   name: string
@@ -335,14 +368,27 @@ export interface PluginItem {
   category?: string
   /** Logo do aplicativo que o plugin conecta, embutida como data URI. */
   logo?: string
-  /** Comando opcional de servidor MCP fornecido pelo plugin. */
+  /**
+   * Comando opcional de servidor MCP fornecido pelo plugin.
+   * `builtin:<nome>` aponta para um servidor que vem junto com o app.
+   */
   mcp?: {
     command: string
     args: string[]
     env?: Record<string, string>
   }
+  /** Campos de configuração pedidos ao usuário (token, ids…). */
+  settings?: PluginSetting[]
+  /** Valores preenchidos pelo usuário, por `PluginSetting.key`. */
+  config?: Record<string, string>
+  /** Plugin que vem com o OsvaCode e aparece no catálogo mesmo sem servidor. */
+  builtin?: boolean
   enabled?: boolean
+  /** O que o plugin fornece ao app além das ferramentas (ex.: Work Items, ver shared/workItems.ts). */
+  provides?: PluginCapability[]
 }
+
+export type PluginCapability = 'workItems'
 
 export interface PluginsConfig {
   /** URL do servidor de catálogo de plugins. */
@@ -364,6 +410,15 @@ export type PluginInstallRequest =
 
 /** Situação de um arquivo em relação ao último commit (git) ou às alterações do agente. */
 export type WorkspaceFileStatus = 'added' | 'modified'
+
+/** Branch local de um repositório, para o seletor embaixo do chat. */
+export interface GitBranchInfo {
+  name: string
+  /** É a branch em que a pasta está agora. */
+  current: boolean
+  /** Pasta de outra worktree que já usa esta branch; null se estiver livre. */
+  worktree: string | null
+}
 
 export interface WorkspaceDocument {
   /** Caminho relativo à pasta de trabalho, com barras /. */
@@ -402,8 +457,6 @@ export interface AppSettings {
   toolPermissions: Record<string, 'always'>
   /** Sincronização de conversas com o Open WebUI. */
   openWebUi: OpenWebUiConfig
-  /** Equipes de agentes para tarefas que precisam de mais de um modelo. */
-  teams: AgentTeam[]
   /** Fluxos visuais. Cada um escolhe o modelo conforme o pedido. */
   flows: ModelFlow[]
   /** Fluxo ativo. Quando preenchido, vale no lugar do modelo único. */
@@ -598,6 +651,12 @@ export interface AutomationTrigger {
   kind: 'manual' | 'schedule' | 'hook'
   label: string
   schedule?: AutomationSchedule
+  /** Horário local "HH:MM" em que o agendamento roda. Ausente (gatilhos antigos) = intervalo desde a última vez. */
+  time?: string
+  /** Dia da semana do agendamento semanal (0 = domingo … 6 = sábado). */
+  weekday?: number
+  /** Dia do mês do agendamento mensal (1–31; nos meses mais curtos vale o último dia). */
+  monthDay?: number
   source?: AutomationHookSource
   /** Segredo da URL local. Quem tem o endereço dispara a automatização. */
   token?: string
@@ -632,6 +691,10 @@ export interface Automation {
   providerId?: string | null
   /** Fluxo desta automatização. Se preenchido, vale no lugar do modelo. */
   flowId?: string | null
+  /** Agente de CLI deste computador (Claude Code, Cursor…). Se preenchido, vale no lugar do modelo e do fluxo. */
+  cliAgent?: CliAgentId | null
+  /** Modelo do CLI (ex.: 'opus'). Vazio = o padrão do CLI. */
+  cliModel?: string | null
   triggers?: AutomationTrigger[]
   runs?: AutomationRun[]
 }
@@ -723,6 +786,8 @@ export type PickedAttachment =
   | { kind: 'image'; name: string; dataUrl: string }
   | { kind: 'file'; name: string; text: string }
   | { kind: 'folder'; name: string; text: string }
+  /** Áudio ou vídeo: não vai direto para a conversa, abre o editor de mídia antes. */
+  | { kind: 'media'; name: string; media: import('./media').MediaInfo }
 
 /**
  * Comando de barra disponível no campo de mensagem.
@@ -752,8 +817,6 @@ export interface ChatSendOptions {
   folder?: string | null
   /** Modo de permissão da geração (aceita os antigos 'edit' e 'propose'). Padrão: 'ask'. */
   mode?: PermissionMode | 'edit' | 'propose'
-  /** Equipe desta mensagem. Vazio = só o modelo ativo. */
-  teamId?: string | null
   /** Modelo desta mensagem. Vazio = o modelo ativo do app. */
   providerId?: string | null
   /** Fluxo desta mensagem. Quando preenchido, o caminho visual escolhe o modelo. */
@@ -847,6 +910,8 @@ export type StreamEvent =
   | { type: 'canva-design'; callId: string; design: import('./canva').CanvaDesign }
   /** Saída de um comando rodado na pasta de trabalho. */
   | { type: 'command-output'; command: string; output: string; ok: boolean }
+  /** Servidor local percebido no resultado de uma ferramenta (só o main usa; não vai à janela). */
+  | { type: 'dev-server'; url: string }
   /** Geração interrompida por algo externo (computador dormiu, conexão caiu): é retomável. */
   | { type: 'interrupted'; message: string }
 

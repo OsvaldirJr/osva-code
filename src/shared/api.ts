@@ -18,8 +18,10 @@ import type {
   CliAuthStatus,
   CliLimits,
   CliProfile,
+  CliUpdateInfo,
   CliUsageStatus,
   FileChange,
+  GitBranchInfo,
   PickedAttachment,
   PluginCatalogResult,
   PluginInstallRequest,
@@ -47,6 +49,12 @@ import type {
   TerminalTarget,
   TerminalToolStatus
 } from './types'
+import type { TeamState } from './team'
+import type { WorkItem, WorkItemRef } from './workItems'
+import type { TeamSyncState } from './teamSync'
+import type { TeamWatchState } from './teamWatch'
+import type { RemoteMessage } from './remote'
+
 import type {
   MiniAppCallMethod,
   MiniAppImportPreview,
@@ -63,6 +71,15 @@ import type {
   RemoteSnapshot
 } from './remote'
 import type { UpdateStatus } from './updates'
+
+/** O que a tela manda da conversa compartilhada. */
+export interface TeamWatchContent {
+  conversationId: string
+  title: string
+  workItem: WorkItemRef | null
+  running: boolean
+  messages: RemoteMessage[]
+}
 
 /** API exposta pelo preload em window.api. */
 export interface OsvaCodeApi {
@@ -91,7 +108,16 @@ export interface OsvaCodeApi {
   /** Lê um JSON de automatização escolhido pelo usuário. Null se cancelar. */
   openShareFile: () => Promise<string | null>
   /** Imagem, arquivo ou pasta para anexar na mensagem. Null se o usuário cancelar. */
-  pickAttachment: (kind: 'image' | 'file' | 'folder') => Promise<PickedAttachment[] | null>
+  pickAttachment: (kind: 'image' | 'file' | 'folder' | 'media') => Promise<PickedAttachment[] | null>
+  /** Recorta o trecho num arquivo novo (ao lado do original). */
+  mediaTrim: (id: string, start: number, end: number) => Promise<import('./media').MediaTrimResult>
+  /** Som do trecho em PCM float32 mono 16 kHz, para a transcrição. */
+  mediaPcm: (id: string, start: number, end: number) => Promise<Uint8Array>
+  mediaClose: (id: string) => Promise<void>
+  /** Abre outro arquivo de mídia no editor (ex.: o recorte recém-criado). */
+  mediaOpen: (path: string) => Promise<import('./media').MediaInfo>
+  /** Endereço de uma cópia tocável, para formatos que o player da tela não abre. */
+  mediaPreview: (id: string) => Promise<string>
   /** Salva a orquestração num .osvaflow escolhido pelo usuário. False se cancelar. */
   exportFlowFile: (fileName: string, content: string) => Promise<boolean>
   /** Abre um .osvaflow e devolve o texto. Null se o usuário cancelar. */
@@ -193,9 +219,16 @@ export interface OsvaCodeApi {
     mode: 'reveal' | 'folder'
   ) => Promise<{ ok: boolean; error?: string }>
   /** Cria uma worktree git ao lado do repositório para uma conversa isolada. */
-  createWorktree: (folder: string, slug: string) => Promise<{ path: string; branch: string }>
+  /** Cria a worktree em ~/.osvacode/worktrees; `project` é o repositório principal dela. */
+  createWorktree: (folder: string, slug: string) => Promise<{ path: string; branch: string; project: string }>
+  /** Worktrees que o app criou em ~/.osvacode/worktrees, com o projeto de cada uma. */
+  listWorktrees: () => Promise<{ path: string; project: string }[]>
   /** Branch git atual da pasta; null se não for um repositório. */
   gitBranch: (folder: string) => Promise<string | null>
+  /** Branches locais da pasta, das mais recentes para as mais antigas; null se não for um repositório. */
+  gitBranches: (folder: string) => Promise<GitBranchInfo[] | null>
+  /** Troca a pasta para outra branch local (git switch). */
+  gitCheckout: (folder: string, branch: string) => Promise<{ ok: boolean; error?: string }>
   /** Arquivos novos/modificados segundo o git (caminho relativo à pasta); null fora de um repositório. */
   gitStatus: (folder: string) => Promise<Record<string, WorkspaceFileStatus> | null>
   /** Consulta o catálogo de plugins no servidor configurado. */
@@ -214,7 +247,13 @@ export interface OsvaCodeApi {
   getBrowserState: () => Promise<BrowserState>
   /** Abre a URL atual no navegador do sistema. */
   openBrowserExternal: () => Promise<void>
+  /** Abre um link http(s) do chat no navegador interno (ou no do sistema, se ele não estiver pronto). */
+  openLink: (url: string) => Promise<boolean>
+  /** Menu do botão direito de um link: navegador interno, navegador do sistema, copiar. */
+  linkMenu: (url: string) => Promise<void>
   onBrowserState: (callback: (state: BrowserState) => void) => () => void
+  /** Um app local (localhost) foi aberto no navegador interno: a janela deve mostrar essa aba. */
+  onBrowserReveal: (callback: (url: string) => void) => () => void
   /** Emuladores Android e simuladores iOS da máquina; vazio se não houver SDK/Xcode. */
   scanMobileDevices: (folder: string | null) => Promise<import('./devices').MobileDeviceScan>
   /** Liga o dispositivo em processo solto (não trava nem prende o app ao fechar). */
@@ -233,6 +272,66 @@ export interface OsvaCodeApi {
   onGameState: (callback: (state: GameState) => void) => () => void
   onGameLogs: (callback: (logs: GameLogEntry[]) => void) => () => void
   terminalTools: () => Promise<TerminalToolStatus>
+  /** Versão instalada e última publicada de cada CLI; `fresh` consulta o npm de novo. */
+  cliUpdates: (fresh?: boolean) => Promise<CliUpdateInfo[]>
+  /** Atualiza um CLI (comando dele ou npm) e devolve a situação nova. */
+  cliUpdate: (agent: CliAgentId) => Promise<CliUpdateInfo>
+  /** Avisa quando uma atualização (manual ou automática) começa ou termina. */
+  onCliUpdatesChanged: (callback: () => void) => () => void
+  /** Equipe de pessoas: código pessoal fixo deste usuário e colegas adicionados. */
+  /** Plugins que fornecem Work Items agora (servidor no ar com as duas ferramentas). */
+  workItemsProviders: () => Promise<{ id: string; name: string }[]>
+  /** Meus Work Items ativos em cada plugin que fornece WIs (erro por plugin, sem esconder os outros). */
+  workItemsList: () => Promise<{ provider: string; name: string; items: WorkItem[]; error: string | null }[]>
+  /** Um Work Item pelo id; a pasta dá o repositório (para ids como #45 do GitHub). */
+  workItemsGet: (id: string, folder?: string) => Promise<WorkItem | null>
+  /** WI provável pelo nome da branch da pasta (null sem plugin, sem branch ou sem acerto). */
+  workItemsDetect: (folder: string) => Promise<WorkItem | null>
+  teamGet: () => Promise<TeamState>
+  teamAdd: (code: string, name: string) => Promise<TeamState>
+  teamRename: (code: string, name: string) => Promise<TeamState>
+  teamRemove: (code: string) => Promise<TeamState>
+  /** Liga/desliga o relay da equipe (obrigatório para adicionar pessoas); url vazia = o da VPS. */
+  teamSetRelay: (enabled: boolean, url?: string) => Promise<TeamState>
+  /** Marca/desmarca a chave do colega como conferida pelo código de segurança. */
+  teamConfirmKey: (code: string, confirmed: boolean) => Promise<TeamState>
+  /** Sessão ao vivo em equipe: Host roda o projeto e recebe os envios validados dos participantes. */
+  teamSyncGetState: () => Promise<TeamSyncState>
+  teamSyncHostStart: (opts: { folder: string; devCommand: string; port?: number; useTunnel: boolean }) => Promise<TeamSyncState>
+  /** Encerra a sessão; removeWorktree apaga a worktree de integração. */
+  teamSyncHostStop: (removeWorktree: boolean) => Promise<void>
+  teamSyncHostApprove: (batchId: string) => Promise<void>
+  teamSyncHostDiscard: (batchId: string) => Promise<void>
+  teamSyncHostRevert: () => Promise<{ result: string; message: string }>
+  teamSyncHostSetPreview: (url: string | null) => Promise<void>
+  teamSyncJoin: (invite: string, folder: string) => Promise<TeamSyncState>
+  teamSyncLeave: () => Promise<void>
+  /** Checa e envia ao Host (no Host: da pasta dele para a worktree de integração). */
+  teamSyncSync: (auto: boolean, allowNoGate: boolean) => Promise<{ state: TeamSyncState; message: string | null }>
+  teamSyncSetAuto: (on: boolean) => Promise<void>
+  /** Pasta da conversa aberta: a presença da Equipe anuncia e procura colegas nesse projeto. */
+  teamSyncFocus: (folder: string | null, workItem?: WorkItemRef | null) => Promise<void>
+  /** Some com um cartão da sessão no chat. */
+  teamSyncDismiss: (eventId: string) => Promise<void>
+  /** "Disponibilizar para o time": abre a sessão como Host (com túnel) e anuncia aos colegas. */
+  teamSyncServe: (folder: string, devCommand?: string) => Promise<TeamSyncState>
+  /** "Usar o do time": entra na sessão que o colega está disponibilizando. */
+  teamSyncUsePeer: (folder: string, peerCode: string) => Promise<TeamSyncState>
+  /** git pull --ff-only na pasta, para ficar no mesmo commit do colega. */
+  teamSyncPull: (folder: string) => Promise<{ ok: boolean; output: string }>
+  onTeamSyncState: (callback: (state: TeamSyncState) => void) => () => void
+  /** Sessão compartilhada só leitura: estado de quem compartilha e de quem assiste. */
+  teamWatchGetState: () => Promise<TeamWatchState>
+  /** Compartilha a conversa com os colegas escolhidos (só os de chave confirmada entram). */
+  teamWatchStart: (content: TeamWatchContent, allowed: string[], minutes: number) => Promise<TeamWatchState>
+  /** A conversa compartilhada mudou (o main junta e manda no máximo a cada 250 ms). */
+  teamWatchPublish: (content: TeamWatchContent) => Promise<void>
+  teamWatchRevoke: (code: string) => Promise<void>
+  teamWatchStop: () => Promise<void>
+  /** Assiste à sessão que o colega compartilhou comigo. */
+  teamWatchWatch: (code: string) => Promise<TeamWatchState>
+  teamWatchLeave: () => Promise<void>
+  onTeamWatchState: (callback: (state: TeamWatchState) => void) => () => void
   terminalStart: (input: {
     sessionId: string
     target: TerminalTarget

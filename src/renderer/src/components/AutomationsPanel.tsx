@@ -6,14 +6,32 @@ import type {
   AutomationRun,
   AutomationSchedule,
   AutomationTrigger,
+  CliUsageStatus,
   McpServerStatus,
   ModelFlow,
   ProviderConfig
 } from '../../../shared/types'
-import { parseModelChoice, FLOW_PREFIX } from '../../../shared/types'
+import {
+  cliAgentLabel,
+  cliChoiceValue,
+  parseCliChoice,
+  parseCliModel,
+  parseModelChoice,
+  FLOW_PREFIX
+} from '../../../shared/types'
 import { ModelChoiceOptions } from './ModelChoice'
 import { automationHookUrl } from '../../../shared/types'
 import { folderLabel } from '../App'
+import {
+  editScheduleTrigger,
+  newScheduleTrigger,
+  nextScheduledSlot,
+  parseScheduleTime,
+  SCHEDULE_OPTIONS,
+  scheduleIsDue,
+  scheduleLabel,
+  WEEKDAY_NAMES
+} from '../../../shared/automationSchedule'
 import {
   automationFromShared,
   exportAutomation,
@@ -40,27 +58,61 @@ export const HOOK_SOURCES: { source: AutomationHookSource; label: string; hint: 
   { source: 'pagerduty', label: 'PagerDuty', hint: 'Cole a URL numa extensão de webhook.' }
 ]
 
-export const SCHEDULES: { schedule: AutomationSchedule; label: string; every: number }[] = [
-  { schedule: 'hourly', label: 'A cada hora', every: 60 * 60 * 1000 },
-  { schedule: 'daily', label: 'Todo dia', every: 24 * 60 * 60 * 1000 },
-  { schedule: 'weekdays', label: 'Dias úteis', every: 24 * 60 * 60 * 1000 },
-  { schedule: 'weekly', label: 'Toda semana', every: 7 * 24 * 60 * 60 * 1000 },
-  { schedule: 'monthly', label: 'Todo mês', every: 30 * 24 * 60 * 60 * 1000 }
-]
+export const SCHEDULES = SCHEDULE_OPTIONS
+export { scheduleIsDue }
 
-/** O gatilho agendado já passou da vez. A primeira vez espera o intervalo desde a criação. */
-export function scheduleIsDue(trigger: AutomationTrigger, now: number): boolean {
-  if (trigger.kind !== 'schedule' || !trigger.schedule) return false
-  const anchor = trigger.lastFiredAt ?? trigger.createdAt ?? 0
-  if (trigger.schedule === 'weekdays') {
-    const day = new Date(now).getDay()
-    if (day === 0 || day === 6) return false
-    const start = new Date(now)
-    start.setHours(0, 0, 0, 0)
-    return anchor < start.getTime()
-  }
-  const every = SCHEDULES.find((item) => item.schedule === trigger.schedule)?.every
-  return !!every && now - anchor >= every
+/** Horário, dia da semana e dia do mês de um gatilho agendado, editáveis na própria linha. */
+function ScheduleFields({
+  trigger,
+  onChange
+}: {
+  trigger: AutomationTrigger
+  onChange: (next: AutomationTrigger) => void
+}): JSX.Element | null {
+  if (trigger.kind !== 'schedule' || trigger.schedule === 'hourly') return null
+  const edit = (change: Partial<Pick<AutomationTrigger, 'time' | 'weekday' | 'monthDay'>>): void =>
+    onChange(editScheduleTrigger(trigger, change))
+  const next = nextScheduledSlot(trigger, Date.now())
+  return (
+    <div className="auto-schedule">
+      {trigger.schedule === 'weekly' && (
+        <select
+          aria-label="Dia da semana"
+          value={trigger.weekday ?? 1}
+          onChange={(event) => edit({ weekday: Number(event.target.value) })}
+        >
+          {WEEKDAY_NAMES.map((name, index) => (
+            <option key={name} value={index}>
+              {name}
+            </option>
+          ))}
+        </select>
+      )}
+      {trigger.schedule === 'monthly' && (
+        <select
+          aria-label="Dia do mês"
+          value={trigger.monthDay ?? 1}
+          onChange={(event) => edit({ monthDay: Number(event.target.value) })}
+        >
+          {Array.from({ length: 31 }, (_, index) => index + 1).map((day) => (
+            <option key={day} value={day}>
+              dia {day}
+            </option>
+          ))}
+        </select>
+      )}
+      <input
+        type="time"
+        aria-label="Horário"
+        value={trigger.time ?? ''}
+        onChange={(event) => {
+          // o campo fica vazio enquanto a pessoa apaga: só grava horário válido
+          if (parseScheduleTime(event.target.value)) edit({ time: event.target.value })
+        }}
+      />
+      {next !== null && <span className="auto-schedule-next">Próxima: {formatWhen(next)}</span>}
+    </div>
+  )
 }
 
 function ready(raw: Automation): Automation {
@@ -72,6 +124,8 @@ function ready(raw: Automation): Automation {
     enabled: raw.enabled !== false,
     providerId: raw.providerId ?? null,
     flowId: raw.flowId ?? null,
+    cliAgent: raw.cliAgent ?? null,
+    cliModel: raw.cliAgent ? (raw.cliModel ?? null) : null,
     triggers: raw.triggers?.length
       ? raw.triggers
       : [{ id: `${raw.id}-manual`, kind: 'manual', label: 'Quando eu rodar' }],
@@ -118,6 +172,7 @@ export function AutomationsPanel({
   automations,
   providers,
   flows,
+  agents,
   activeProviderId,
   activeFlowId,
   mcpStatus,
@@ -136,6 +191,8 @@ export function AutomationsPanel({
   automations: Automation[]
   providers: ProviderConfig[]
   flows: ModelFlow[]
+  /** CLIs de agente deste computador (Claude Code, Cursor…). */
+  agents: CliUsageStatus[]
   activeProviderId: string | null
   activeFlowId: string | null
   mcpStatus: McpServerStatus[]
@@ -379,13 +436,24 @@ export function AutomationsPanel({
     )
   }
 
-  const selectedFlow = flows.find((item) => item.id === draft.flowId) ?? null
-  const provider = selectedFlow
-    ? undefined
-    : providers.find((item) => item.id === (draft.providerId || activeProviderId))
+  const selectedAgent = draft.cliAgent ?? null
+  const selectedFlow = selectedAgent ? null : (flows.find((item) => item.id === draft.flowId) ?? null)
+  const provider =
+    selectedAgent || selectedFlow
+      ? undefined
+      : providers.find((item) => item.id === (draft.providerId || activeProviderId))
+  const modelLabel = selectedAgent
+    ? cliAgentLabel(selectedAgent, draft.cliModel)
+    : selectedFlow?.name.trim() || provider?.name || 'Modelo'
+  const modelValue = selectedAgent
+    ? cliChoiceValue(selectedAgent, draft.cliModel)
+    : draft.flowId
+      ? `${FLOW_PREFIX}${draft.flowId}`
+      : draft.providerId || activeProviderId || ''
   const hasManual = (draft.triggers ?? []).some((trigger) => trigger.kind === 'manual')
+  // com horário dá para repetir (ex.: todo dia às 09:00 e às 18:00); só "A cada hora" é único
   const hasSchedule = (schedule: AutomationSchedule): boolean =>
-    (draft.triggers ?? []).some((trigger) => trigger.schedule === schedule)
+    schedule === 'hourly' && (draft.triggers ?? []).some((trigger) => trigger.schedule === schedule)
   const canRun = draft.enabled !== false && draft.prompt.trim().length > 0 && !runningIds.includes(draft.id)
 
   return (
@@ -519,7 +587,16 @@ export function AutomationsPanel({
               {(draft.triggers ?? []).map((trigger) => (
                 <div key={trigger.id} className="auto-tool">
                   <div className="auto-trigger-main">
-                    {trigger.label}
+                    {trigger.kind === 'schedule' ? scheduleLabel(trigger) : trigger.label}
+                    <ScheduleFields
+                      trigger={trigger}
+                      onChange={(next) =>
+                        commit({
+                          ...draft,
+                          triggers: (draft.triggers ?? []).map((item) => (item.id === next.id ? next : item))
+                        })
+                      }
+                    />
                     {trigger.kind === 'hook' && trigger.token && (
                       <button
                         type="button"
@@ -594,16 +671,7 @@ export function AutomationsPanel({
                           if (hasSchedule(item.schedule)) return
                           commit({
                             ...draft,
-                            triggers: [
-                              ...(draft.triggers ?? []),
-                              {
-                                id: crypto.randomUUID(),
-                                kind: 'schedule',
-                                schedule: item.schedule,
-                                label: item.label,
-                                createdAt: Date.now()
-                              }
-                            ]
+                            triggers: [...(draft.triggers ?? []), newScheduleTrigger(crypto.randomUUID(), item.schedule)]
                           })
                           setAddingTrigger(false)
                         }}
@@ -649,7 +717,8 @@ export function AutomationsPanel({
             </div>
             {tunnelMessage && <p className="auto-hint">{tunnelMessage}</p>}
             <p className="auto-hint">
-              O ícone na barra de menus mantém horários e webhooks com a janela fechada. Sem túnel, a URL fica neste
+              O ícone na barra de menus mantém horários e webhooks com a janela fechada. Se o app estiver fechado no
+              horário marcado, a automatização roda uma vez assim que ele abrir. Sem túnel, a URL fica neste
               computador. Com o túnel aberto, a URL copiada chega da internet.
             </p>
           </section>
@@ -664,23 +733,33 @@ export function AutomationsPanel({
                 onBlur={() => onSave(draft)}
               />
               <label className="auto-model">
-                <span>{selectedFlow?.name.trim() || provider?.name || 'Modelo'}</span>
+                <span>{modelLabel}</span>
                 <select
-                  value={
-                    draft.flowId
-                      ? `${FLOW_PREFIX}${draft.flowId}`
-                      : draft.providerId || activeProviderId || ''
-                  }
+                  value={modelValue}
                   onChange={(event) => {
-                    const choice = parseModelChoice(event.target.value)
+                    const value = event.target.value
+                    const agent = parseCliChoice(value)
+                    if (agent) {
+                      commit({
+                        ...draft,
+                        cliAgent: agent,
+                        cliModel: parseCliModel(value),
+                        providerId: null,
+                        flowId: null
+                      })
+                      return
+                    }
+                    const choice = parseModelChoice(value)
                     commit({
                       ...draft,
+                      cliAgent: null,
+                      cliModel: null,
                       providerId: choice.flowId ? null : choice.providerId,
                       flowId: choice.flowId
                     })
                   }}
                 >
-                  <ModelChoiceOptions providers={providers} flows={flows} />
+                  <ModelChoiceOptions providers={providers} flows={flows} agents={agents} />
                 </select>
               </label>
             </div>

@@ -10,7 +10,7 @@
   },
   "scripts": {
     "start": "node server.js",
-    "test": "node --test"
+    "test": "node --test billing.test.js"
   },
   "dependencies": {
     "ws": "^8.18.0"

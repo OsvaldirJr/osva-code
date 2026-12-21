@@ -354,3 +354,12 @@ test('BILLING=1 sem credencial não sobe; sem BILLING o relay é livre, com ou s
     await close(ws)
   }
 })
+
+test('equipe e sessão compartilhada aceitam o endereço com ou sem o código da assinatura', async () => {
+  for (const path of ['/team', '/watch', `/${FREE_CODE}/team`, `/${FREE_CODE}/watch`]) {
+    const ws = new WebSocket(`${base.replace('http', 'ws')}${path}`, { headers: newIp() })
+    await once(ws, 'open')
+    ws.close()
+    await once(ws, 'close')
+  }
+})

@@ -208,6 +208,34 @@ export function StopSquareIcon({ size = 14, color = colors.danger }: IconProps) 
   )
 }
 
+/** Microfone (gravar áudio). */
+export function MicIcon({ size = 18, color = colors.muted }: IconProps) {
+  const capsuleW = Math.round(size * 0.38)
+  const capsuleH = Math.round(size * 0.56)
+  const cupW = Math.round(size * 0.62)
+  const stroke = 1.7
+  return (
+    <View style={[styles.center, { width: size, height: size }]}>
+      <View style={{ width: capsuleW, height: capsuleH, borderRadius: capsuleW / 2, borderWidth: stroke, borderColor: color }} />
+      <View
+        style={{
+          position: 'absolute',
+          top: Math.round(size * 0.3),
+          width: cupW,
+          height: Math.round(size * 0.42),
+          borderBottomLeftRadius: cupW / 2,
+          borderBottomRightRadius: cupW / 2,
+          borderLeftWidth: stroke,
+          borderRightWidth: stroke,
+          borderBottomWidth: stroke,
+          borderColor: color
+        }}
+      />
+      <View style={{ width: stroke, height: Math.round(size * 0.14), backgroundColor: color }} />
+    </View>
+  )
+}
+
 /** Ícone de limpar (×). */
 export function CloseIcon({ size = 14, color = colors.muted }: IconProps) {
   const bar = Math.round(size * 0.72)

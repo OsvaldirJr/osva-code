@@ -15,6 +15,8 @@ import type {
   RemoteRendererCommand
 } from '../shared/remote'
 import type { UpdateStatus } from '../shared/updates'
+import type { TeamSyncState } from '../shared/teamSync'
+import type { TeamWatchState } from '../shared/teamWatch'
 
 const api: OsvaCodeApi = {
   getSettings: () => ipcRenderer.invoke('settings:get'),
@@ -33,6 +35,11 @@ const api: OsvaCodeApi = {
   saveShareFile: (defaultName, content) => ipcRenderer.invoke('dialog:saveShareFile', defaultName, content),
   openShareFile: () => ipcRenderer.invoke('dialog:openShareFile'),
   pickAttachment: (kind) => ipcRenderer.invoke('dialog:pickAttachment', kind),
+  mediaTrim: (id, start, end) => ipcRenderer.invoke('media:trim', id, start, end),
+  mediaPcm: (id, start, end) => ipcRenderer.invoke('media:pcm', id, start, end),
+  mediaClose: (id) => ipcRenderer.invoke('media:close', id),
+  mediaOpen: (path) => ipcRenderer.invoke('media:open', path),
+  mediaPreview: (id) => ipcRenderer.invoke('media:preview', id),
   exportFlowFile: (fileName, content) => ipcRenderer.invoke('flow:exportFile', fileName, content),
   importFlowFile: () => ipcRenderer.invoke('flow:importFile'),
   saveArtifact: (folder, defaultName, content) => ipcRenderer.invoke('artifact:save', folder, defaultName, content),
@@ -108,7 +115,10 @@ const api: OsvaCodeApi = {
   workspaceItemMenu: (folder, path) => ipcRenderer.invoke('workspace:item-menu', folder, path),
   revealWorkspaceItem: (folder, path, mode) => ipcRenderer.invoke('workspace:reveal-item', folder, path, mode),
   createWorktree: (folder, slug) => ipcRenderer.invoke('workspace:create-worktree', folder, slug),
+  listWorktrees: () => ipcRenderer.invoke('workspace:list-worktrees'),
   gitBranch: (folder) => ipcRenderer.invoke('workspace:git-branch', folder),
+  gitBranches: (folder) => ipcRenderer.invoke('workspace:git-branches', folder),
+  gitCheckout: (folder, branch) => ipcRenderer.invoke('workspace:git-checkout', folder, branch),
   gitStatus: (folder) => ipcRenderer.invoke('workspace:git-status', folder),
   fetchPluginsCatalog: (serverUrl) => ipcRenderer.invoke('plugins:catalog', serverUrl),
   takePluginInstallRequest: () => ipcRenderer.invoke('plugins:take-install-request'),
@@ -123,6 +133,13 @@ const api: OsvaCodeApi = {
   setBrowserBounds: (bounds) => ipcRenderer.invoke('browser:bounds', bounds),
   getBrowserState: () => ipcRenderer.invoke('browser:state'),
   openBrowserExternal: () => ipcRenderer.invoke('browser:external'),
+  openLink: (url) => ipcRenderer.invoke('browser:open-link', url),
+  linkMenu: (url) => ipcRenderer.invoke('browser:link-menu', url),
+  onBrowserReveal: (callback) => {
+    const listener = (_event: Electron.IpcRendererEvent, url: string): void => callback(url)
+    ipcRenderer.on('browser:reveal', listener)
+    return () => ipcRenderer.removeListener('browser:reveal', listener)
+  },
   onBrowserState: (callback) => {
     const listener = (_event: Electron.IpcRendererEvent, state: BrowserState): void => callback(state)
     ipcRenderer.on('browser:state', listener)
@@ -157,6 +174,56 @@ const api: OsvaCodeApi = {
   cliLogout: (agent, profileId) => ipcRenderer.invoke('cli:logout', agent, profileId),
   listSubagents: (folder) => ipcRenderer.invoke('cli:subagents', folder),
   terminalTools: () => ipcRenderer.invoke('terminal:tools'),
+  cliUpdates: (fresh) => ipcRenderer.invoke('cli:updates', fresh),
+  cliUpdate: (agent) => ipcRenderer.invoke('cli:update', agent),
+  onCliUpdatesChanged: (callback) => {
+    const listener = (): void => callback()
+    ipcRenderer.on('cli:updates-changed', listener)
+    return () => ipcRenderer.removeListener('cli:updates-changed', listener)
+  },
+  workItemsProviders: () => ipcRenderer.invoke('work-items:providers'),
+  workItemsList: () => ipcRenderer.invoke('work-items:list'),
+  workItemsGet: (id, folder) => ipcRenderer.invoke('work-items:get', id, folder),
+  workItemsDetect: (folder) => ipcRenderer.invoke('work-items:detect', folder),
+  teamGet: () => ipcRenderer.invoke('team:get'),
+  teamAdd: (code, name) => ipcRenderer.invoke('team:add', code, name),
+  teamRename: (code, name) => ipcRenderer.invoke('team:rename', code, name),
+  teamRemove: (code) => ipcRenderer.invoke('team:remove', code),
+  teamConfirmKey: (code, confirmed) => ipcRenderer.invoke('team:confirm-key', code, confirmed),
+  teamSetRelay: (enabled, url) => ipcRenderer.invoke('team:set-relay', enabled, url),
+  teamSyncGetState: () => ipcRenderer.invoke('team-sync:state'),
+  teamSyncHostStart: (opts) => ipcRenderer.invoke('team-sync:host-start', opts),
+  teamSyncHostStop: (removeWorktree) => ipcRenderer.invoke('team-sync:host-stop', removeWorktree),
+  teamSyncHostApprove: (batchId) => ipcRenderer.invoke('team-sync:host-approve', batchId),
+  teamSyncHostDiscard: (batchId) => ipcRenderer.invoke('team-sync:host-discard', batchId),
+  teamSyncHostRevert: () => ipcRenderer.invoke('team-sync:host-revert'),
+  teamSyncHostSetPreview: (url) => ipcRenderer.invoke('team-sync:host-preview', url),
+  teamSyncJoin: (invite, folder) => ipcRenderer.invoke('team-sync:join', invite, folder),
+  teamSyncLeave: () => ipcRenderer.invoke('team-sync:leave'),
+  teamSyncSync: (auto, allowNoGate) => ipcRenderer.invoke('team-sync:sync', auto, allowNoGate),
+  teamSyncSetAuto: (on) => ipcRenderer.invoke('team-sync:set-auto', on),
+  teamSyncFocus: (folder, workItem) => ipcRenderer.invoke('team-sync:focus', folder, workItem ?? null),
+  teamSyncDismiss: (eventId) => ipcRenderer.invoke('team-sync:dismiss', eventId),
+  teamSyncServe: (folder, devCommand) => ipcRenderer.invoke('team-sync:serve', folder, devCommand),
+  teamSyncUsePeer: (folder, peerCode) => ipcRenderer.invoke('team-sync:use-peer', folder, peerCode),
+  teamSyncPull: (folder) => ipcRenderer.invoke('team-sync:pull', folder),
+  teamWatchGetState: () => ipcRenderer.invoke('team-watch:state'),
+  teamWatchStart: (content, allowed, minutes) => ipcRenderer.invoke('team-watch:start', content, allowed, minutes),
+  teamWatchPublish: (content) => ipcRenderer.invoke('team-watch:publish', content),
+  teamWatchRevoke: (code) => ipcRenderer.invoke('team-watch:revoke', code),
+  teamWatchStop: () => ipcRenderer.invoke('team-watch:stop'),
+  teamWatchWatch: (code) => ipcRenderer.invoke('team-watch:watch', code),
+  teamWatchLeave: () => ipcRenderer.invoke('team-watch:leave'),
+  onTeamWatchState: (callback) => {
+    const listener = (_event: Electron.IpcRendererEvent, state: TeamWatchState): void => callback(state)
+    ipcRenderer.on('team-watch:state', listener)
+    return () => ipcRenderer.removeListener('team-watch:state', listener)
+  },
+  onTeamSyncState: (callback) => {
+    const listener = (_event: Electron.IpcRendererEvent, state: TeamSyncState): void => callback(state)
+    ipcRenderer.on('team-sync:state', listener)
+    return () => ipcRenderer.removeListener('team-sync:state', listener)
+  },
   terminalStart: (input) => ipcRenderer.invoke('terminal:start', input),
   terminalWrite: (sessionId, data) => ipcRenderer.invoke('terminal:write', sessionId, data),
   terminalSendLine: (sessionId, text) => ipcRenderer.invoke('terminal:send-line', sessionId, text),

@@ -10,6 +10,7 @@ import { MessageView } from './MessageView'
 import { ToolActivityGroup, ToolCallCard, ThinkingIndicator, groupChatItems, isWaitingForModel } from './ToolCallCard'
 import { AutoModeBadge, PermissionModeSelect } from './PermissionModeSelect'
 import { PlanApproval } from './PlanApproval'
+import { useStickToBottom } from '../stickToBottom'
 
 export type PaneStatus = 'idle' | 'running' | 'awaiting' | 'done' | 'error'
 
@@ -94,8 +95,7 @@ export interface SplitPaneProps {
 /** Painel direito do modo dividido: outra conversa, com o próprio histórico, modelo e geração. */
 export function SplitPane(props: SplitPaneProps): JSX.Element {
   const { conversation, status, running, runningSince, focused, input } = props
-  const scrollRef = useRef<HTMLDivElement>(null)
-  const stickToBottomRef = useRef(true)
+  const chatScroll = useStickToBottom(conversation?.id)
   const messages = conversation?.messages ?? []
   const last = messages[messages.length - 1]
   const lastSig = last
@@ -110,15 +110,10 @@ export function SplitPane(props: SplitPaneProps): JSX.Element {
   const isShell = conversation?.cliTarget === 'shell'
   const waitingModel = isWaitingForModel(messages, running)
 
+  const followChat = chatScroll.follow
   useEffect(() => {
-    stickToBottomRef.current = true
-  }, [conversation?.id])
-
-  useEffect(() => {
-    if (!stickToBottomRef.current) return
-    const el = scrollRef.current
-    if (el) el.scrollTop = el.scrollHeight
-  }, [conversation?.id, messages.length, lastSig, waitingModel, props.compacting, props.resuming])
+    followChat()
+  }, [followChat, conversation?.id, messages.length, lastSig, waitingModel, props.compacting, props.resuming])
 
   return (
     <section
@@ -185,11 +180,8 @@ export function SplitPane(props: SplitPaneProps): JSX.Element {
         <>
           <div
             className="chat split-chat"
-            ref={scrollRef}
-            onScroll={(e) => {
-              const el = e.currentTarget
-              stickToBottomRef.current = el.scrollHeight - el.scrollTop - el.clientHeight <= 72
-            }}
+            ref={chatScroll.ref}
+            onScroll={chatScroll.onScroll}
           >
             {messages.length === 0 && !waitingModel && !props.compacting && !props.resuming && (
               <div className="empty-state">

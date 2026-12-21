@@ -17,6 +17,9 @@ esse token permite; para limitar, use um token com menos permissões em `GITHUB_
 - Leitura: `get_me`, `list_repos`, `get_repo`, `get_file`, `search_code`, `search_issues`,
   `list_issues`, `get_issue`, `list_pull_requests`, `get_pull_request`, `get_pull_request_diff`,
   `list_branches`, `list_commits`, `list_workflow_runs`.
+- Work Items do OsvaCode: `workitems_ativos` (issues abertas atribuídas a você ou a `pessoa`)
+  e `workitem_por_id` (`dono/repo#45`, ou `45` com `repo`), no formato padrão
+  `{ id, title, state, assignee, url }`.
 - Escrita: `create_issue`, `update_issue`, `add_comment`, `create_pull_request`.
 
 Não há ferramenta para apagar nada, fazer merge ou enviar commits. O OsvaCode pede permissão
