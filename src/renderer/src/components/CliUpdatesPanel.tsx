@@ -117,7 +117,7 @@ export function CliUpdatesPanel({
 
       {error && <p className="cli-account-error">{error}</p>}
 
-      <button type="button" className="ghost small" disabled={checking} onClick={() => void load(true)}>
+      <button type="button" className="ghost small cli-update-check" disabled={checking} onClick={() => void load(true)}>
         <RefreshCw size={12} className={checking ? 'spin' : ''} />
         <span>{checking ? 'Verificando…' : 'Verificar agora'}</span>
       </button>
