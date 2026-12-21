@@ -29,6 +29,7 @@
 - Protocolo e criptografia em `src/shared/remote.ts` e `remoteCrypto.ts` (NaCl secretbox, pareamento por link/QR de uso único, chave por dispositivo).
 - Host (este PC acessado pelo celular ou por outro desktop): `src/main/remoteHost.ts`; dispositivos em `<userData>/remote.json`; a janela publica o espelho das conversas por `remoteMirror.ts`.
 - Desktop como cliente (seção "Computadores" do menu): `src/main/remoteClient.ts` (adaptação de `mobile/src/connection/RemoteConnection.ts` com o `ws` do Node), computadores pareados em `<userData>/remote-hosts.json` com a chave cifrada pelo safeStorage; tela em `components/RemoteComputersPanel.tsx`; IPC `remote-client:*`. A chave nunca vai à janela.
+- Túnel (`src/main/tunnel.ts`, acesso remoto e webhooks): biblioteca `localtunnel` dentro do processo; nunca `npx localtunnel` (app aberto pelo Finder não tem o Node do nvm no PATH). O celular manda o cabeçalho `bypass-tunnel-reminder` (`REMOTE_TUNNEL_BYPASS_HEADER`) para pular o aviso do loca.lt.
 - Pareamento entre desktops: no outro PC, Acesso remoto → parear → "Copiar link"; colar em Computadores.
 - Acesso por código (relay): servidor em `relay/` (Node + ws, README com deploy na VPS). O host mantém `/host` aberto (`src/main/remoteRelay.ts`) com ID fixo de 9 dígitos + segredo; o cliente abre `/connect?id=`, o host abre `/accept`. Código = ID + token de 16 chars (Crockford base32); pareamento pelo frame 'pair' com `offerId='token'` e chave `tokenKey(token)`. Relay só repassa quadros cifrados. ID/segredo/token em `remote.json` (`StoredRelay`). Endereço do relay no cliente: desktop em `remote-hosts.json`, celular no SecureStore (`osvacode.relay.v1`). `REMOTE_DEFAULT_RELAY_URL` em `shared/remote.ts` = `wss://relay.osvacode.tech` (VPS Hostinger 2.25.124.90, Caddy na frente); campo vazio usa esse padrão no host, no cliente desktop e no celular.
 - Com qualquer túnel aberto (ou relay ligado) (Acesso remoto ou webhooks), `src/main/keepAwake.ts` segura o `powerSaveBlocker('prevent-display-sleep')`: monitor ligado e tela sem bloquear por inatividade. Ligado pelo `onState` do RemoteHost e pelo `refreshTray()` (todo caminho do túnel das automações passa por ele).
@@ -116,6 +117,8 @@
 
 ## Comandos
 - `npm run typecheck` (tsc nos dois tsconfig), `npm run build` (electron-vite build), `npm test` (vitest, `src/**/*.test.ts`).
+- Celular: `npx tsc --noEmit` dentro de `mobile/`. No Mac o Node vem do nvm (`~/.nvm`), não de /opt/homebrew nem /usr/local.
+- Cores do celular (`mobile/src/theme.ts`, `colors`) são fixas e usadas em `StyleSheet.create` no nível do módulo (~330 usos em 20 arquivos): tema dinâmico exige trocar por estilos montados a partir do tema. Versão antiga com tema que segue o desktop (ThemeContext, appearanceStore, `buildPalette`) está no commit `b4af22d`.
 
 ## Mostrar no Finder / Abrir pasta
 - Botão direito em arquivo/pasta abre menu nativo (`src/main/revealItem.ts`, IPC `workspace:item-menu`): Mostrar no Finder (Explorador no Windows), Abrir pasta (do arquivo) e Copiar caminho. Nunca abre o arquivo em si (um .app/script citado no chat rodaria). `workspace:reveal-item` faz o mesmo direto pelos botões.
