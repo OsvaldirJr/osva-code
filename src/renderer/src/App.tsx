@@ -1618,6 +1618,11 @@ export default function App(): JSX.Element {
   const [projectPanelOpen, setProjectPanelOpen] = useState(false)
   const [workbenchOpen, setWorkbenchOpen] = useState(false)
   const [workbenchTab, setWorkbenchTab] = useState<WorkbenchTab>('files')
+  // O usuário fechou o painel: edições de arquivo e comandos do agente não o reabrem mais
+  // sozinhos (antes ele voltava a cada arquivo alterado e parecia impossível de fechar).
+  // Vale até o painel ser aberto de novo, por qualquer caminho explícito.
+  const workbenchDismissedRef = useRef(false)
+  const workbenchWasOpenRef = useRef(false)
   const [docsWidth, setDocsWidth] = useState(readDocsWidth)
   // ---------- modo dividido: duas sessões lado a lado ----------
   const [splitPrefs] = useState(readSplit)
@@ -2047,6 +2052,14 @@ export default function App(): JSX.Element {
   }, [])
 
   useEffect(() => {
+    // Abrir o painel (por qualquer caminho) zera o "fechado pelo usuário"; fechar depois de
+    // aberto o liga. O estado inicial fechado não conta como fechado pelo usuário.
+    if (workbenchOpen) workbenchDismissedRef.current = false
+    else if (workbenchWasOpenRef.current) workbenchDismissedRef.current = true
+    workbenchWasOpenRef.current = workbenchOpen
+  }, [workbenchOpen])
+
+  useEffect(() => {
     // O navegador interno abriu por pedido explícito (clique num link, menu do link ou o agente a
     // pedido do usuário): mostra a aba dele no painel. Nada abre sozinho.
     if (typeof window.api.onBrowserReveal !== 'function') return
@@ -2437,7 +2450,7 @@ export default function App(): JSX.Element {
             ].slice(-20)
           }
         })
-        if (conversationId === activeIdRef.current) {
+        if (conversationId === activeIdRef.current && !workbenchDismissedRef.current) {
           setWorkbenchOpen(true)
           setWorkbenchTab('terminal')
         }
@@ -2450,7 +2463,7 @@ export default function App(): JSX.Element {
           const next = [...current.filter((item) => item.path !== event.change.path), event.change]
           return { ...prev, [conversationId]: next }
         })
-        if (conversationId === activeIdRef.current) {
+        if (conversationId === activeIdRef.current && !workbenchDismissedRef.current) {
           setWorkbenchOpen(true)
           setWorkbenchTab((current) => (current === 'browser' || current === 'game' ? current : 'changes'))
         }
