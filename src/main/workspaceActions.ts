@@ -4,7 +4,7 @@ import { createHash } from 'crypto'
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'path'
 import { changeBetween } from './changes'
 import { osvaHome } from './cliProfiles'
-import type { FileChange, WorkspaceDocument, WorkspaceFileContent, WorkspaceFileStatus } from '../shared/types'
+import type { FileChange, GitBranchInfo, WorkspaceDocument, WorkspaceFileContent, WorkspaceFileStatus } from '../shared/types'
 
 const SKIP = new Set([
   'node_modules',
@@ -222,6 +222,58 @@ export async function currentGitBranch(folder: string): Promise<string | null> {
   if (branch !== 'HEAD') return branch
   const sha = await gitOutput(folder, ['rev-parse', '--short', 'HEAD'])
   return sha ? `HEAD solto (${sha})` : null
+}
+
+/**
+ * Branches locais da pasta, das usadas mais recentemente para as mais antigas.
+ * `worktree` traz a pasta de outra worktree que já está nessa branch (o git não deixa trocar para ela).
+ * null fora de um repositório git.
+ */
+export async function listGitBranches(folder: string): Promise<GitBranchInfo[] | null> {
+  if (!folder || !existsSync(folder)) return null
+  const out = await gitRaw(folder, [
+    'for-each-ref',
+    '--sort=-committerdate',
+    '--format=%(HEAD)%00%(refname:short)%00%(worktreepath)',
+    'refs/heads'
+  ])
+  if (out === null) return null
+  return out
+    .split('\n')
+    .filter((line) => line.length > 0)
+    .map((line): GitBranchInfo => {
+      const [head = '', name = '', worktreePath = ''] = line.split('\0')
+      const current = head === '*'
+      return { name, current, worktree: !current && worktreePath !== '' ? worktreePath : null }
+    })
+    .filter((branch) => branch.name !== '')
+}
+
+/**
+ * Troca a pasta para outra branch local. Só aceita nomes que existem em refs/heads,
+ * então nada vindo da tela vira opção do git. Alterações não commitadas seguem junto
+ * quando não conflitam; se conflitarem, o git recusa e a mensagem dele volta para a tela.
+ */
+export async function checkoutGitBranch(folder: string, branch: string): Promise<{ ok: boolean; error?: string }> {
+  const branches = await listGitBranches(folder)
+  if (!branches) return { ok: false, error: 'Esta pasta não é um repositório git.' }
+  const target = branches.find((item) => item.name === branch)
+  if (!target) return { ok: false, error: `A branch "${branch}" não existe neste repositório.` }
+  if (target.current) return { ok: true }
+  if (target.worktree) {
+    return { ok: false, error: `A branch "${branch}" já está aberta em outra worktree:\n${target.worktree}` }
+  }
+  return new Promise((resolvePromise) => {
+    const child = spawn('git', ['switch', '--no-guess', target.name], { cwd: folder, windowsHide: true })
+    let err = ''
+    child.stderr?.on('data', (chunk: Buffer) => {
+      err += chunk.toString('utf8')
+    })
+    child.on('error', (error) => resolvePromise({ ok: false, error: error.message }))
+    child.on('close', (code) =>
+      resolvePromise(code === 0 ? { ok: true } : { ok: false, error: err.trim() || 'O git não conseguiu trocar de branch.' })
+    )
+  })
 }
 
 export function resolveInside(folder: string, input: string): string | null {

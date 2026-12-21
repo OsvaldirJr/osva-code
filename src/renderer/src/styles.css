@@ -3498,6 +3498,16 @@ button.add:disabled {
   font-family: var(--mono, ui-monospace, monospace);
 }
 
+.composer-branch.can-switch {
+  cursor: pointer;
+}
+
+.composer-branch.locked,
+.composer-branch.locked select {
+  cursor: default;
+  opacity: 0.7;
+}
+
 .composer-model {
   max-width: 220px;
   padding: 0 6px;

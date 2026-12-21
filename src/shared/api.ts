@@ -21,6 +21,7 @@ import type {
   CliUpdateInfo,
   CliUsageStatus,
   FileChange,
+  GitBranchInfo,
   PickedAttachment,
   PluginCatalogResult,
   PluginInstallRequest,
@@ -211,6 +212,10 @@ export interface OsvaCodeApi {
   listWorktrees: () => Promise<{ path: string; project: string }[]>
   /** Branch git atual da pasta; null se não for um repositório. */
   gitBranch: (folder: string) => Promise<string | null>
+  /** Branches locais da pasta, das mais recentes para as mais antigas; null se não for um repositório. */
+  gitBranches: (folder: string) => Promise<GitBranchInfo[] | null>
+  /** Troca a pasta para outra branch local (git switch). */
+  gitCheckout: (folder: string, branch: string) => Promise<{ ok: boolean; error?: string }>
   /** Arquivos novos/modificados segundo o git (caminho relativo à pasta); null fora de um repositório. */
   gitStatus: (folder: string) => Promise<Record<string, WorkspaceFileStatus> | null>
   /** Consulta o catálogo de plugins no servidor configurado. */

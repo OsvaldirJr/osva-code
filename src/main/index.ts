@@ -132,6 +132,8 @@ import {
   createWorkspaceWorktree,
   listOsvaWorktrees,
   currentGitBranch,
+  listGitBranches,
+  checkoutGitBranch,
   workspaceGitStatus,
   listWorkspaceFiles,
   openInVscode,
@@ -647,6 +649,10 @@ function registerIpc(): void {
     revealItem(folder, path, mode)
   )
   ipcMain.handle('workspace:git-branch', (_event, folder: string) => currentGitBranch(folder))
+  ipcMain.handle('workspace:git-branches', (_event, folder: string) => listGitBranches(folder))
+  ipcMain.handle('workspace:git-checkout', (_event, folder: string, branch: string) =>
+    checkoutGitBranch(folder, branch)
+  )
   ipcMain.handle('workspace:git-status', (_event, folder: string) => workspaceGitStatus(folder))
   ipcMain.handle('plugins:catalog', (_event, serverUrl?: string) =>
     fetchPluginsCatalog(serverUrl ?? settings.plugins?.serverUrl)

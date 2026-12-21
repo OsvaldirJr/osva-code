@@ -35,6 +35,7 @@ import { useBrowserCovered } from '../browserCover'
 import { ArtifactPanel } from './ArtifactPanel'
 import { FileEditor } from './FileEditor'
 import { GamePreview } from './GamePreview'
+import { GIT_CHECKOUT_EVENT } from './GitBranchBadge'
 import { IntegratedTerminal } from './IntegratedTerminal'
 import { REVEAL_LABEL, openItemMenu } from '../revealPath'
 
@@ -249,6 +250,13 @@ export function Workbench({
     if (tab !== 'files') return
     window.addEventListener('focus', refreshGitStatus)
     return () => window.removeEventListener('focus', refreshGitStatus)
+  }, [folder, tab])
+
+  // Trocar de branch pelo seletor do chat muda os arquivos da pasta: relê a lista inteira.
+  useEffect(() => {
+    if (tab !== 'files') return
+    window.addEventListener(GIT_CHECKOUT_EVENT, refreshDocuments)
+    return () => window.removeEventListener(GIT_CHECKOUT_EVENT, refreshDocuments)
   }, [folder, tab])
 
   const status = workspaceStatus(gitStatus && gitStatus.folder === folder ? gitStatus.files : null, changes)

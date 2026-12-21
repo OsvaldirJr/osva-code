@@ -407,6 +407,15 @@ export type PluginInstallRequest =
 /** Situação de um arquivo em relação ao último commit (git) ou às alterações do agente. */
 export type WorkspaceFileStatus = 'added' | 'modified'
 
+/** Branch local de um repositório, para o seletor embaixo do chat. */
+export interface GitBranchInfo {
+  name: string
+  /** É a branch em que a pasta está agora. */
+  current: boolean
+  /** Pasta de outra worktree que já usa esta branch; null se estiver livre. */
+  worktree: string | null
+}
+
 export interface WorkspaceDocument {
   /** Caminho relativo à pasta de trabalho, com barras /. */
   path: string
