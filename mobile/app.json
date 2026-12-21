@@ -3,11 +3,11 @@
     "name": "OsvaCode",
     "slug": "osvacode-mobile",
     "scheme": "osvacode",
-    "version": "1.1.0",
+    "version": "1.3.0",
     "orientation": "default",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "dark",
-    "backgroundColor": "#090b10",
+    "backgroundColor": "#090b12",
     "ios": {
       "supportsTablet": true,
       "bundleIdentifier": "com.osvaldir.osvacode.mobile",
@@ -21,14 +21,14 @@
     "android": {
       "package": "com.osvaldir.osvacode.mobile",
       "adaptiveIcon": {
-        "backgroundColor": "#090b10",
+        "backgroundColor": "#090b12",
         "foregroundImage": "./assets/android-icon-foreground.png",
         "backgroundImage": "./assets/android-icon-background.png",
         "monochromeImage": "./assets/android-icon-monochrome.png"
       },
       "softwareKeyboardLayoutMode": "resize",
       "predictiveBackGestureEnabled": false,
-      "versionCode": 2
+      "versionCode": 4
     },
     "web": {
       "favicon": "./assets/favicon.png"
@@ -38,9 +38,22 @@
       [
         "expo-camera",
         {
-          "cameraPermission": "O OsvaCode usa a câmera para ler o QR de pareamento do computador.",
-          "microphonePermission": false,
-          "recordAudioAndroid": false
+          "cameraPermission": "O OsvaCode usa a câmera para ler o QR de pareamento e tirar fotos para as conversas."
+        }
+      ],
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "O OsvaCode abre suas fotos para você enviar imagens nas conversas.",
+          "cameraPermission": "O OsvaCode usa a câmera para tirar fotos e enviar nas conversas.",
+          "microphonePermission": false
+        }
+      ],
+      [
+        "expo-audio",
+        {
+          "microphonePermission": "O OsvaCode usa o microfone para gravar áudios que o computador transcreve.",
+          "recordAudioAndroid": true
         }
       ],
       "expo-asset",
@@ -51,6 +64,15 @@
           "android": {
             "usesCleartextTraffic": true
           }
+        }
+      ],
+      [
+        "expo-splash-screen",
+        {
+          "image": "./assets/splash-icon.png",
+          "imageWidth": 180,
+          "resizeMode": "contain",
+          "backgroundColor": "#090b12"
         }
       ]
     ]

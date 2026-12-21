@@ -149,12 +149,43 @@ export interface RemoteEnvelope<M> {
 
 export type RemotePermissionDecision = 'allow' | 'allow-always' | 'deny'
 
+/** Imagem enviada pelo celular: JPEG/PNG em base64 (sem o prefixo data:), já reduzida no aparelho. */
+export interface RemoteImage {
+  mime: string
+  data: string
+}
+
+/** Áudio gravado no celular (m4a/aac em base64): o computador transcreve com o Whisper local. */
+export interface RemoteAudio {
+  mime: string
+  data: string
+  /** Duração em segundos, só para mostrar e validar. */
+  seconds: number
+}
+
+/** Limites dos anexos do celular (o quadro inteiro precisa caber em REMOTE_MAX_FRAME_BYTES). */
+export const REMOTE_MAX_IMAGES = 4
+/** Tamanho máximo de cada imagem em base64 (~1,5 MB de arquivo). */
+export const REMOTE_MAX_IMAGE_CHARS = 2_000_000
+/** Gravação mais longa aceita. */
+export const REMOTE_MAX_AUDIO_SECONDS = 300
+/** Tamanho máximo do áudio em base64 (~3 MB de arquivo). */
+export const REMOTE_MAX_AUDIO_CHARS = 4_000_000
+/** Maior quadro que o host aceita: 4 imagens + áudio, cifrados e em base64, com folga. */
+export const REMOTE_MAX_FRAME_BYTES = 24 * 1024 * 1024
+
 export type RemoteClientMessage =
   /** O app mede a latência com o eco do `at`. */
   | { type: 'ping'; at: number }
   /** Passa a receber as mensagens desta conversa (null = nenhuma). */
-  | { type: 'subscribe'; conversationId: string | null }
-  | { type: 'prompt'; conversationId: string; text: string }
+  | {
+      type: 'subscribe'
+      conversationId: string | null
+      /** Este app desenha as visualizações do chat; sem isso o host manda um aviso no lugar do HTML. */
+      views?: boolean
+    }
+  /** `text` pode vir vazio quando há imagem ou áudio. */
+  | { type: 'prompt'; conversationId: string; text: string; images?: RemoteImage[]; audio?: RemoteAudio }
   /**
    * Cria uma conversa no computador já com a primeira mensagem, num pedido só (o rascunho nasce no
    * celular). `folder` null = a pasta da conversa aberta no computador. `ref` é gerado pelo celular:
@@ -363,7 +394,16 @@ export type RemoteRendererCommand =
   /** Conversas que algum dispositivo está olhando; a janela manda as mensagens delas no snapshot. */
   | { type: 'watch'; conversationIds: string[] }
   /** A janela responde com remotePromptRejected quando não consegue mandar. */
-  | { type: 'prompt'; conversationId: string; text: string; deviceName: string }
+  | {
+      type: 'prompt'
+      conversationId: string
+      text: string
+      deviceName: string
+      /** Imagens como data URL, prontas para a conversa. */
+      images?: { dataUrl: string }[]
+      /** Áudio do celular já aberto como mídia: a janela transcreve e fecha (`mediaClose`). */
+      audio?: import('./media').MediaInfo
+    }
   /** Cria a conversa na pasta e manda o texto; a janela responde com remoteStartResult. */
   | { type: 'start'; ref: string; text: string; folder: string; deviceName: string }
   | { type: 'abort'; conversationId: string }

@@ -18,7 +18,8 @@ const ADMIN_TOKEN = process.env.ADMIN_TOKEN || ''
 const TRUST_PROXY = process.env.TRUST_PROXY !== '0'
 const STORE_FILE = join(DATA_DIR, 'store.json')
 
-const MAX_BODY = 16 * 1024
+const MAX_BODY = 64 * 1024 // cabe a logo em base64
+const MAX_LOGO = 44_000 // caracteres da data URI: cerca de 32 KB de imagem. O app usa o mesmo limite.
 const SUBMIT_LIMIT = 5 // envios por IP
 const SUBMIT_WINDOW_MS = 60 * 60 * 1000 // por hora
 
@@ -63,6 +64,7 @@ function saveStore() {
 const ID_RE = /^[a-z0-9](?:[a-z0-9-]{1,38}[a-z0-9])?$/
 const VERSION_RE = /^\d{1,4}\.\d{1,4}\.\d{1,4}(?:-[0-9A-Za-z.-]{1,20})?$/
 const COMMAND_RE = /^[A-Za-z0-9._@:/\\-]{1,100}$/
+const LOGO_RE = /^data:image\/(?:png|jpeg|webp|svg\+xml);base64,[A-Za-z0-9+/]+={0,2}$/
 const EMAIL_RE = /^[^\s@]{1,64}@[^\s@]{1,190}\.[^\s@]{2,}$/
 
 function text(value, max) {
@@ -104,6 +106,11 @@ function validateSubmission(body) {
   const homepage = httpsUrl(body.homepage)
   if (homepage === null) return { error: 'A página do projeto precisa ser um endereço https://.' }
 
+  // A logo vai embutida (data URI): ninguém baixa imagem de servidor de terceiros.
+  const logo = typeof body.logo === 'string' ? body.logo.trim() : ''
+  if (logo.length > MAX_LOGO) return { error: 'A logo deve ter no máximo 32 KB.' }
+  if (logo && !LOGO_RE.test(logo)) return { error: 'A logo deve ser uma imagem PNG, JPG, WebP ou SVG.' }
+
   const mcpRaw = body.mcp && typeof body.mcp === 'object' ? body.mcp : null
   const command = text(mcpRaw?.command, 100)
   if (!COMMAND_RE.test(command)) {
@@ -119,6 +126,10 @@ function validateSubmission(body) {
     if (arg.trim()) args.push(arg.trim())
   }
 
+  const settingsResult = validateSettings(body.settings)
+  if (settingsResult.error) return { error: settingsResult.error }
+  const settings = settingsResult.settings
+
   const contactRaw = text(body.contact, 200)
   if (contactRaw && !EMAIL_RE.test(contactRaw)) return { error: 'O e-mail de contato parece inválido.' }
 
@@ -130,9 +141,48 @@ function validateSubmission(body) {
     author,
     category,
     ...(homepage ? { homepage } : {}),
-    mcp: { command, args }
+    ...(logo ? { logo } : {}),
+    mcp: { command, args },
+    ...(settings.length > 0 ? { settings } : {})
   }
   return { plugin, contact: contactRaw || undefined }
+}
+
+const SETTING_KEY_RE = /^[A-Z][A-Z0-9_]{1,59}$/
+// Variáveis que mudam como o processo roda: não podem virar campo de plugin.
+const RESERVED_KEYS = new Set(['PATH', 'HOME', 'USERPROFILE', 'APPDATA', 'NODE_OPTIONS', 'NODE_PATH', 'ELECTRON_RUN_AS_NODE', 'OSVACODE_DATA_DIR'])
+
+/**
+ * Campos que o app pede ao usuário (token, ids…); viram variáveis de ambiente do MCP.
+ * `required` faz o app só ligar o plugin depois de preenchido.
+ */
+function validateSettings(raw) {
+  if (raw === undefined || raw === null) return { settings: [] }
+  if (!Array.isArray(raw)) return { error: 'Os campos de configuração devem ser uma lista.' }
+  if (raw.length > 10) return { error: 'No máximo 10 campos de configuração.' }
+  const settings = []
+  const seen = new Set()
+  for (const entry of raw) {
+    if (!entry || typeof entry !== 'object') return { error: 'Campo de configuração inválido.' }
+    const key = text(entry.key, 60)
+    if (!SETTING_KEY_RE.test(key) || RESERVED_KEYS.has(key)) {
+      return { error: `Nome de variável inválido em configuração: "${key}" (use MAIÚSCULAS e _, ex.: MEU_TOKEN).` }
+    }
+    if (seen.has(key)) return { error: `Campo de configuração repetido: ${key}.` }
+    seen.add(key)
+    const label = text(entry.label, 80) || key
+    const placeholder = text(entry.placeholder, 80)
+    const help = text(entry.help, 300)
+    settings.push({
+      key,
+      label: label.slice(0, 80),
+      ...(entry.secret === true ? { secret: true } : {}),
+      ...(entry.required === true ? { required: true } : {}),
+      ...(placeholder ? { placeholder: placeholder.slice(0, 80) } : {}),
+      ...(help ? { help: help.slice(0, 300) } : {})
+    })
+  }
+  return { settings }
 }
 
 // ---------------------------------------------------------------- utilidades HTTP
@@ -233,7 +283,9 @@ function manifest(plugin) {
     version: plugin.version,
     author: plugin.author,
     category: plugin.category,
-    mcp: { command: plugin.mcp.command, args: plugin.mcp.args }
+    ...(plugin.logo ? { logo: plugin.logo } : {}),
+    mcp: { command: plugin.mcp.command, args: plugin.mcp.args },
+    ...(Array.isArray(plugin.settings) && plugin.settings.length > 0 ? { settings: plugin.settings } : {})
   }
 }
 
@@ -281,6 +333,22 @@ function serveStatic(res, pathname) {
   } catch {
     send(res, 404, { error: 'Arquivo não encontrado.' })
   }
+  return true
+}
+
+// Pacotes dos plugins do próprio OsvaCode (npm pack), que o npx baixa pela URL.
+// Cada versão tem o seu arquivo e nunca muda, por isso o cache longo.
+const PACKAGE_RE = /^\/pacotes\/([a-z0-9][a-z0-9-]*-\d+\.\d+\.\d+\.tgz)$/
+
+function servePackage(res, pathname) {
+  const match = PACKAGE_RE.exec(pathname)
+  if (!match) return false
+  const file = join(ROOT, 'public', 'pacotes', match[1])
+  if (!existsSync(file)) return false
+  send(res, 200, readFileSync(file), {
+    'Content-Type': 'application/gzip',
+    'Cache-Control': 'public, max-age=31536000, immutable'
+  })
   return true
 }
 
@@ -432,7 +500,7 @@ async function handle(req, res) {
     })
   }
 
-  if (method === 'GET' && serveStatic(res, path)) return
+  if (method === 'GET' && (serveStatic(res, path) || servePackage(res, path))) return
   return send(res, 404, { error: 'Não encontrado.' })
 }
 

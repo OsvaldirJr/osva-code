@@ -3,21 +3,12 @@ import Constants from 'expo-constants'
 import type {
   RemoteConversation,
   RemoteHostStatus,
-  RemotePairingPayload,
   RemoteSessionSummary,
   RemoteTerminalInfo
 } from '../../../src/shared/remote'
-import { REMOTE_DEFAULT_RELAY_URL } from '../../../src/shared/remote'
-import { accessCodePairing, normalizeRelayUrl, parseAccessCode } from '../../../src/shared/remoteCrypto'
-import { remoteCrypto } from '../crypto'
 import { newRef } from '../format'
-import { clearHost, loadHost, loadRelayUrl, saveHost, saveRelayUrl, type StoredHost } from '../store/hostStore'
+import { saveHost, type StoredHost } from '../store/hostStore'
 import { RemoteConnection, type ConnectionState } from './RemoteConnection'
-
-export interface Toast {
-  id: number
-  message: string
-}
 
 /**
  * Conversa nova criada no celular, esperando o computador. queued = sem conexão, sai ao conectar;
@@ -34,8 +25,6 @@ export interface PendingStart {
 }
 
 export interface RemoteState {
-  /** loading = lendo o armazenamento; unpaired = tela de pareamento; paired = abas. */
-  phase: 'loading' | 'unpaired' | 'paired'
   host: StoredHost | null
   connection: ConnectionState
   connectionDetail: string | null
@@ -44,19 +33,11 @@ export interface RemoteState {
   sessions: RemoteSessionSummary[]
   terminals: RemoteTerminalInfo[]
   conversation: RemoteConversation | null
-  /** Pareamento em andamento (nome do computador do QR). */
-  pairingHost: string | null
-  /** Mensagem para a tela de pareamento (erro ou motivo de ter voltado para ela). */
-  pairMessage: string | null
-  /** Endereço do relay (wss://…) para parear por código; '' = nenhum. */
-  relayUrl: string
   /** Conversas novas a caminho do computador. */
   starts: PendingStart[]
-  toasts: Toast[]
 }
 
 const initialState: RemoteState = {
-  phase: 'loading',
   host: null,
   connection: 'idle',
   connectionDetail: null,
@@ -65,11 +46,7 @@ const initialState: RemoteState = {
   sessions: [],
   terminals: [],
   conversation: null,
-  pairingHost: null,
-  pairMessage: null,
-  relayUrl: '',
-  starts: [],
-  toasts: []
+  starts: []
 }
 
 function deviceName(): string {
@@ -78,14 +55,27 @@ function deviceName(): string {
   return Platform.OS === 'ios' ? 'iPhone' : 'Android'
 }
 
-/** Estado do app alimentado pela conexão; a interface lê com useSyncExternalStore. */
+/** O que um computador avisa ao resto do app (ver HostsStore). */
+export interface RemoteStoreEvents {
+  /** O computador aceitou o pareamento. */
+  onPaired: (store: RemoteStore) => void
+  onPairFailed: (store: RemoteStore, message: string) => void
+  /** O computador removeu este aparelho. */
+  onForget: (store: RemoteStore, message: string) => void
+  onToast: (store: RemoteStore, message: string) => void
+}
+
+/** Um computador: a conexão dele e o estado que ela alimenta; a interface lê com useSyncExternalStore. */
 export class RemoteStore {
   readonly connection = new RemoteConnection({ name: deviceName(), platform: Platform.OS })
-  private state: RemoteState = initialState
+  private state: RemoteState
   private listeners = new Set<() => void>()
-  private toastId = 0
 
-  constructor() {
+  constructor(
+    private readonly events: RemoteStoreEvents,
+    host: StoredHost | null = null
+  ) {
+    this.state = { ...initialState, host }
     const c = this.connection
     c.on('state', ({ state, detail }) => {
       this.set({ connection: state, connectionDetail: detail, latencyMs: state === 'online' ? this.state.latencyMs : null })
@@ -93,26 +83,16 @@ export class RemoteStore {
       if (state === 'online') this.flushStarts()
     })
     c.on('latency', (latencyMs) => this.set({ latencyMs }))
-    c.on('paired', (host) => {
-      void saveHost(host)
-      this.set({ phase: 'paired', host, pairingHost: null, pairMessage: null })
+    c.on('paired', (paired) => {
+      this.set({ host: paired })
+      this.events.onPaired(this)
     })
-    c.on('hostUpdated', (host) => {
-      void saveHost(host)
-      this.set({ host })
+    c.on('hostUpdated', (updated) => {
+      void saveHost(updated)
+      this.set({ host: updated })
     })
-    c.on('pairFailed', (message) => {
-      this.set({ pairingHost: null, pairMessage: message })
-      // Pareamento por link com um computador já pareado: volta para o que havia antes.
-      if (this.state.phase === 'paired' && this.state.host) {
-        this.toast(message)
-        this.connection.connect(this.state.host)
-      }
-    })
-    c.on('forget', (message) => {
-      void clearHost()
-      this.set({ ...initialState, phase: 'unpaired', pairMessage: message, relayUrl: this.state.relayUrl })
-    })
+    c.on('pairFailed', (message) => this.events.onPairFailed(this, message))
+    c.on('forget', (message) => this.events.onForget(this, message))
     c.on('fatal', (message) => this.toast(message))
     c.on('message', (message) => {
       switch (message.type) {
@@ -158,65 +138,19 @@ export class RemoteStore {
     for (const listener of [...this.listeners]) listener()
   }
 
-  async init(): Promise<void> {
-    const [host, relayUrl] = await Promise.all([loadHost(), loadRelayUrl()])
-    this.set({ relayUrl })
-    if (host) {
-      this.set({ phase: 'paired', host })
-      this.connection.connect(host)
-    } else {
-      this.set({ phase: 'unpaired' })
-    }
+  /** Identifica o computador neste aparelho; null enquanto está pareando. */
+  get id(): string | null {
+    return this.state.host?.deviceId ?? null
   }
 
-  /** Guarda o endereço do relay. Devolve false se não der para entender o endereço. */
-  setRelayUrl(text: string): boolean {
-    const trimmed = text.trim()
-    const url = trimmed ? normalizeRelayUrl(trimmed) : ''
-    if (url === null) return false
-    void saveRelayUrl(url)
-    this.set({ relayUrl: url })
-    return true
+  get name(): string {
+    return this.state.status?.hostName || this.state.host?.hostName || 'Computador'
   }
 
-  /**
-   * Pareia pelo código de acesso (ID + token) através do relay.
-   * 'not-code' se o texto não for um código; 'no-relay' se falta o endereço do relay.
-   */
-  pairWithCode(text: string): 'ok' | 'not-code' | 'no-relay' {
-    const code = parseAccessCode(text)
-    if (!code) return 'not-code'
-    const relayUrl = this.state.relayUrl || REMOTE_DEFAULT_RELAY_URL
-    if (!relayUrl) return 'no-relay'
-    this.startPairing(accessCodePairing(remoteCrypto, relayUrl, code))
-    return 'ok'
-  }
-
-  startPairing(payload: RemotePairingPayload): void {
-    if (Date.now() > payload.expiresAt) {
-      this.set({ pairMessage: 'QR vencido, gere outro no computador' })
-      return
-    }
-    if (payload.urls.length === 0) {
-      this.set({ pairMessage: 'O QR não tem endereço do computador.' })
-      return
-    }
-    this.set({ pairingHost: payload.host, pairMessage: null })
-    this.connection.pair(payload)
-  }
-
-  cancelPairing(): void {
-    this.connection.disconnect()
-    this.set({ pairingHost: null })
-    if (this.state.phase === 'paired' && this.state.host) this.connection.connect(this.state.host)
-  }
-
-  async forgetHost(): Promise<void> {
-    // avisa o computador para remover este aparelho; offline, ele continua listado lá até ser revogado
+  /** Avisa o computador para remover este aparelho e fecha; offline, ele continua listado lá até ser revogado. */
+  async forget(): Promise<void> {
     if (this.connection.send({ type: 'forget' })) await new Promise((resolve) => setTimeout(resolve, 300))
     this.connection.disconnect()
-    await clearHost()
-    this.set({ ...initialState, phase: 'unpaired' })
   }
 
   /**
@@ -267,13 +201,6 @@ export class RemoteStore {
   }
 
   toast(message: string): void {
-    const id = ++this.toastId
-    this.set({ toasts: [...this.state.toasts, { id, message }].slice(-3) })
-    setTimeout(() => this.dismissToast(id), 4_500)
-  }
-
-  dismissToast(id: number): void {
-    if (!this.state.toasts.some((t) => t.id === id)) return
-    this.set({ toasts: this.state.toasts.filter((t) => t.id !== id) })
+    this.events.onToast(this, message)
   }
 }

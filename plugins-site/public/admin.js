@@ -38,6 +38,12 @@ async function api(path, options = {}) {
   return data
 }
 
+/** Nome do plugin com a logo, quando há uma. */
+function title(plugin) {
+  const name = el('h3', { text: plugin.name })
+  return plugin.logo ? [el('img', { class: 'plugin-logo', src: plugin.logo, alt: '' }), name] : [name]
+}
+
 function fields(plugin, extra = []) {
   const rows = [
     ['Id', plugin.id],
@@ -75,7 +81,7 @@ function pendingCard(sub) {
   reject.addEventListener('click', () => decide('reject', reject))
 
   const header = el('header', {}, [
-    el('h3', { text: sub.plugin.name }),
+    ...title(sub.plugin),
     el('span', { class: `tag ${sub.kind === 'update' ? 'warn' : ''}`, text: sub.kind === 'update' ? 'Nova versão' : 'Novo' })
   ])
   const cmd = el('code', { class: 'card-cmd', text: commandLine(sub.plugin.mcp) })
@@ -113,7 +119,7 @@ function publishedCard(plugin) {
     }
   })
   return el('article', { class: 'card' }, [
-    el('header', {}, [el('h3', { text: plugin.name }), el('span', { class: 'tag', text: `v${plugin.version}` })]),
+    el('header', {}, [...title(plugin), el('span', { class: 'tag', text: `v${plugin.version}` })]),
     fields(plugin, [
       ['Downloads', String(plugin.downloads || 0)],
       ['Contato', plugin.contact || '']

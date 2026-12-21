@@ -1,10 +1,46 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="100 100 824 824" fill="none">
+  <!-- Ícone oficial "Elo Aberto", igual à variante squircle de src/renderer/src/components/BrandIcon.tsx -->
   <defs>
-    <linearGradient id="g" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0" stop-color="#7c8cff"/>
-      <stop offset="1" stop-color="#38d0b4"/>
+    <clipPath id="clip">
+      <rect x="100" y="100" width="824" height="824" rx="196"/>
+    </clipPath>
+    <linearGradient id="bg" x1="512" y1="100" x2="512" y2="924" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#181f36"/>
+      <stop offset="100%" stop-color="#090b12"/>
+    </linearGradient>
+    <radialGradient id="glow" cx="360" cy="240" r="600" fx="360" fy="240" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#6374f7" stop-opacity="0.4"/>
+      <stop offset="60%" stop-color="#5d6ef2" stop-opacity="0.1"/>
+      <stop offset="100%" stop-color="#5d6ef2" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="mglow" cx="685" cy="512" r="340" fx="685" fy="512" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#3dd68c" stop-opacity="0.2"/>
+      <stop offset="100%" stop-color="#3dd68c" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="bdr" x1="512" y1="100" x2="512" y2="924" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.28"/>
+      <stop offset="50%" stop-color="#ffffff" stop-opacity="0.1"/>
+      <stop offset="100%" stop-color="#ffffff" stop-opacity="0.05"/>
+    </linearGradient>
+    <linearGradient id="ring" x1="268" y1="298" x2="620" y2="726" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#b4c2ff"/>
+      <stop offset="100%" stop-color="#5d6ef2"/>
+    </linearGradient>
+    <linearGradient id="mint" x1="632" y1="430" x2="740" y2="594" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#7cfabd"/>
+      <stop offset="100%" stop-color="#3dd68c"/>
     </linearGradient>
   </defs>
-  <rect width="64" height="64" rx="16" fill="url(#g)"/>
-  <path d="M26 14v10h-6a4 4 0 0 0-4 4v4a14 14 0 0 0 12 13.86V52h8v-6.14A14 14 0 0 0 48 32v-4a4 4 0 0 0-4-4h-6V14h-4v10h-4V14z" fill="#0f1220"/>
+  <g clip-path="url(#clip)">
+    <rect x="100" y="100" width="824" height="824" fill="url(#bg)"/>
+    <rect x="100" y="100" width="824" height="824" fill="url(#glow)"/>
+    <rect x="100" y="100" width="824" height="824" fill="url(#mglow)"/>
+    <rect x="100" y="100" width="824" height="824" rx="196" stroke="url(#bdr)" stroke-width="18"/>
+  </g>
+  <path d="M 613.75 343.37 A 214 214 0 1 0 613.75 680.63" stroke="url(#ring)" stroke-width="58" stroke-linecap="round"/>
+  <circle cx="613.75" cy="343.37" r="40" fill="#b4c2ff"/>
+  <circle cx="613.75" cy="680.63" r="40" fill="#5d6ef2"/>
+  <circle cx="268" cy="512" r="43" fill="#72f8b8"/>
+  <path d="M 632 430 L 742 512 L 632 594" stroke="url(#mint)" stroke-width="52" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M 478 434 Q 478 512 556 512 Q 478 512 478 590 Q 478 512 400 512 Q 478 512 478 434 Z" fill="#eef1f6" stroke="#eef1f6" stroke-width="12" stroke-linejoin="round"/>
 </svg>

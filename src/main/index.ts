@@ -6,8 +6,25 @@ import {
   browserOpenExternal,
   browserOpenFile,
   browserState,
+  revealLocalApp,
+  revealWebUrl,
+  popupLinkMenu,
   setBrowserBounds
 } from './browser'
+import { handleModelRequest, MODELS_SCHEME } from './models'
+import {
+  closeAllMedia,
+  closeMedia,
+  extractPcm,
+  handleMediaRequest,
+  isTrimmedMedia,
+  MEDIA_SCHEME,
+  openMedia,
+  previewMedia,
+  trimMedia
+} from './media'
+import { AUDIO_EXTENSIONS, mediaKindOf, VIDEO_EXTENSIONS } from '../shared/media'
+import { BROWSER_MCP_NAME, ensureBrowserMcp, stopBrowserMcp } from './browserMcp'
 import {
   attachGamePreview,
   clearGameLogs,
@@ -22,7 +39,7 @@ import {
 import { mobileDevicesPromptBlock, scanMobileDevices, startMobileDevice } from './devices'
 import type { MobilePlatform } from '../shared/devices'
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'fs'
-import { join } from 'path'
+import { basename, join } from 'path'
 import { randomUUID } from 'crypto'
 import { DEFAULT_OPENWEBUI_URL, loadSettings, saveSettings } from './config'
 import { listSubagents } from './subagents'
@@ -38,6 +55,20 @@ import {
   readCliLimits,
   runCliAgent
 } from './cliAgents'
+import { listCliUpdates, startCliAutoUpdates, updateCli } from './cliUpdates'
+import {
+  addTeamMember,
+  getTeam,
+  pinTeamKey,
+  removeTeamMember,
+  renameTeamMember,
+  setTeamRelay,
+  teamKeyPair,
+  teamMembers,
+  teamRelay
+} from './team'
+import { DevServerSeen } from './devServerSeen'
+import { TeamSyncService } from './teamSyncService'
 import {
   createCliProfile,
   deleteCliProfile,
@@ -48,7 +79,6 @@ import {
   withConversationProfile
 } from './cliProfiles'
 import { McpManager } from './mcp'
-import { runTeam } from './agents'
 import { runFlow } from './flows'
 import { listModels, runChat, runSimplify, type PermissionRequest } from './chat'
 import { runDecision, testDecisionProvider } from './decisions'
@@ -100,6 +130,7 @@ import {
 import { MINI_APP_EXTENSION, MINI_APP_SCHEME, type MiniAppCallMethod, type MiniAppPermission } from '../shared/miniApps'
 import {
   createWorkspaceWorktree,
+  listOsvaWorktrees,
   currentGitBranch,
   listGitBranches,
   checkoutGitBranch,
@@ -113,7 +144,7 @@ import {
   type HunkEdit
 } from './workspaceActions'
 import { popupItemMenu, revealItem } from './revealItem'
-import { fetchPluginsCatalog, pluginMcpServers } from './plugins'
+import { fetchPluginsCatalog, pluginMcpServers, preparePluginPackages } from './plugins'
 import { DEEP_LINK_SCHEME, findDeepLink, loadPluginInstallRequest, parseDeepLink } from './deepLinks'
 import { applyUpdateOnQuit, checkForUpdates, getUpdateStatus, initUpdater, installUpdateNow, RELEASES_URL } from './updater'
 import {
@@ -129,12 +160,14 @@ import {
   stopTerminalSession,
   writeTerminalSession
 } from './terminal'
-import { AUTOMATION_HOOK_PORT } from '../shared/types'
+import { AUTOMATION_HOOK_PORT, isCliAgentId } from '../shared/types'
 import { designInstructions } from '../shared/design'
 import { ARTIFACT_INSTRUCTIONS } from '../shared/artifactPrompt'
 import type {
+  PickedAttachment,
   CliAgentId,
   CliAuthAction,
+  TerminalEvent,
   TerminalTarget,
   AutomationHookEvent
 } from '../shared/types'
@@ -169,7 +202,6 @@ let settings: AppSettings = {
   userName: '',
   toolPermissions: {},
   openWebUi: { url: '', apiKey: '', enabled: false },
-  teams: [],
   flows: [],
   activeFlowId: null,
   automations: [],
@@ -182,6 +214,29 @@ const pendingPermissions = new Map<string, (decision: PermissionDecision, edited
 /** Modo de permissão de cada geração em andamento; a tela pode trocá-lo no meio. */
 const requestModes = new Map<string, { channel: ReturnType<typeof createModeChannel>; folder: string | null }>()
 let session: AuthSession | null = null
+// Sessão ao vivo em equipe (Live Team Sync): Host ou participante, com o código pessoal da Equipe.
+const teamSyncIdentity = (): { code: string; name: string } => ({
+  code: getTeam(session).code,
+  name: session?.user.name?.trim() || 'Sem nome'
+})
+const teamSync = new TeamSyncService(
+  teamSyncIdentity,
+  (state) => mainWindow?.webContents.send('team-sync:state', state),
+  {
+    relayUrl: () => {
+      const relay = teamRelay(session)
+      return session && relay.enabled ? relay.url : null
+    },
+    me: teamSyncIdentity,
+    keys: () => teamKeyPair(session),
+    members: () => (session ? teamMembers(session) : []),
+    pin: (code, publicKey) => pinTeamKey(session, code, publicKey)
+  }
+)
+// Servidor local subindo no terminal ou numa ferramenta do agente: vira pergunta no chat.
+const devServerSeen = new DevServerSeen(({ folder, url }) => void teamSync.devSeen(folder, url))
+/** Pasta de cada terminal aberto (a saída chega só com o id da sessão). */
+const terminalFolders = new Map<string, string>()
 let hookPort = AUTOMATION_HOOK_PORT
 let tray: Tray | null = null
 let quitting = false
@@ -253,8 +308,15 @@ const remoteClient = new RemoteClient({
 })
 
 // Mini Apps rodam em osva-app://<id>/, uma origem própria fora do app.
+// transcrição local: o Whisper em WebAssembly usa várias threads (SharedArrayBuffer)
+app.commandLine.appendSwitch('enable-features', 'SharedArrayBuffer')
+
 protocol.registerSchemesAsPrivileged([
-  { scheme: MINI_APP_SCHEME, privileges: { standard: true, secure: true, supportFetchAPI: true } }
+  { scheme: MINI_APP_SCHEME, privileges: { standard: true, secure: true, supportFetchAPI: true } },
+  // áudio e vídeo do editor de mídia (só arquivos que o usuário escolheu), com Range para pular
+  { scheme: MEDIA_SCHEME, privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true, stream: true } },
+  // modelos do Whisper (transcrição local), guardados em ~/.osvacode/models
+  { scheme: MODELS_SCHEME, privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true, stream: true } }
 ])
 
 /** Normaliza a URL do servidor de login (aceita sem protocolo, remove barra final). */
@@ -372,6 +434,16 @@ function respondPermission(permissionId: string, decision: PermissionDecision, e
   pendingPermissions.get(permissionId)?.(decision, edited)
 }
 
+/** O que o Claude precisa saber para usar o navegador interno em vez do navegador do sistema. */
+const BROWSER_PROMPT =
+  'Navegador interno: o OsvaCode tem um navegador embutido, no painel ao lado do chat, que o usuário está vendo. ' +
+  `Ele é controlado pelas ferramentas do servidor MCP "${BROWSER_MCP_NAME}" ` +
+  '(osva_browser_navigate, osva_browser_get_text, osva_browser_elements, osva_browser_click, osva_browser_type, osva_browser_screenshot, osva_browser_eval…). ' +
+  'Quando o usuário pedir para abrir, ver ou testar uma página — principalmente apps rodando no computador (localhost) — use essas ferramentas. ' +
+  'Não use `open`, `xdg-open`, `start` nem outro navegador ou automação (Chrome, Playwright) para isso, a menos que o usuário peça. ' +
+  'O navegador interno nunca abre sozinho: links e servidores de desenvolvimento (ex.: "Local: http://localhost:5173") não o abrem. ' +
+  'Só navegue nele quando o usuário pedir; caso contrário, apenas informe o endereço.'
+
 function sendToWindow(channel: string, payload: unknown): void {
   if (!mainWindow || mainWindow.isDestroyed() || mainWindow.webContents.isDestroyed()) return
   mainWindow.webContents.send(channel, payload)
@@ -421,7 +493,8 @@ function createWindow(show = true): void {
   })
 
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {
-    shell.openExternal(url)
+    // Apps rodando no computador (localhost) abrem no navegador interno; o resto, no do sistema.
+    if (!revealLocalApp(url)) void shell.openExternal(url)
     return { action: 'deny' }
   })
 
@@ -467,6 +540,13 @@ function allMcpServers() {
   return [...settings.mcpServers, ...pluginMcpServers(settings.plugins?.installed)]
 }
 
+/** Baixa em segundo plano os pacotes dos plugins (npx → cópia local) e troca o servidor quando ficam prontos. */
+function preparePlugins(): void {
+  void preparePluginPackages(settings.plugins?.installed).then((changed) => {
+    if (changed) void mcp.sync(allMcpServers())
+  })
+}
+
 /** Sem pasta na conversa, o CLI fica numa pasta própria, nunca na home inteira. */
 function cliCwd(folder: string | null): string {
   if (folder) return folder
@@ -486,6 +566,7 @@ function registerIpc(): void {
     if (prevActive !== JSON.stringify(normalizedTerminal.activeProfiles ?? {})) {
       clearCliLimitsCache()
     }
+    preparePlugins()
     const servers = allMcpServers()
     await mcp.sync(servers)
     return mcp.status(servers)
@@ -560,6 +641,7 @@ function registerIpc(): void {
   ipcMain.handle('workspace:create-worktree', (_event, folder: string, slug: string) =>
     createWorkspaceWorktree(folder, slug)
   )
+  ipcMain.handle('workspace:list-worktrees', () => listOsvaWorktrees())
   ipcMain.handle('workspace:item-menu', (event, folder: string | null, path: string) =>
     popupItemMenu(BrowserWindow.fromWebContents(event.sender), folder, path)
   )
@@ -732,7 +814,7 @@ function registerIpc(): void {
   ipcMain.handle('miniapps:install', (_event, token: string, replace: boolean) => installMiniApp(token, replace))
   ipcMain.handle('miniapps:cancel-import', (_event, token: string) => cancelMiniAppImport(token))
 
-  ipcMain.handle('dialog:pickAttachment', async (_event, kind: 'image' | 'file' | 'folder') => {
+  ipcMain.handle('dialog:pickAttachment', async (_event, kind: 'image' | 'file' | 'folder' | 'media') => {
     if (!mainWindow) return null
     if (kind === 'folder') {
       const result = await dialog.showOpenDialog(mainWindow, {
@@ -744,23 +826,50 @@ function registerIpc(): void {
       return folder ? [readFolderAttachment(folder)] : null
     }
     const result = await dialog.showOpenDialog(mainWindow, {
-      title: kind === 'image' ? 'Adicionar imagem' : 'Adicionar arquivo',
+      title: kind === 'image' ? 'Adicionar imagem' : kind === 'media' ? 'Adicionar áudio ou vídeo' : 'Adicionar arquivo',
       buttonLabel: 'Adicionar',
-      properties: ['openFile', 'multiSelections'],
+      properties: kind === 'media' ? ['openFile'] : ['openFile', 'multiSelections'],
       filters:
         kind === 'image'
           ? [{ name: 'Imagens', extensions: ['png', 'jpg', 'jpeg', 'gif', 'webp', 'bmp', 'svg'] }]
-          : [{ name: 'Arquivos', extensions: ['*'] }]
+          : kind === 'media'
+            ? [{ name: 'Áudio e vídeo', extensions: [...VIDEO_EXTENSIONS, ...AUDIO_EXTENSIONS] }]
+            : [{ name: 'Arquivos', extensions: ['*'] }]
     })
     if (result.canceled || result.filePaths.length === 0) return null
-    const picked = result.filePaths.flatMap((filePath) => {
+    const picked: PickedAttachment[] = []
+    for (const filePath of result.filePaths) {
       if (kind === 'image') {
         const image = readImageAttachment(filePath)
-        return image ? [image] : []
+        if (image) picked.push(image)
+        continue
       }
-      return [readFileAttachment(filePath)]
-    })
+      // áudio e vídeo abrem o editor (recortar, transcrever, prints) em vez de virar texto
+      if (kind === 'media' || mediaKindOf(filePath)) {
+        try {
+          const media = await openMedia(filePath)
+          picked.push({ kind: 'media', name: media.name, media })
+        } catch (err) {
+          picked.push({
+            kind: 'file',
+            name: basename(filePath),
+            text: `--- Arquivo anexado: ${basename(filePath)} ---\n(não deu para abrir como áudio ou vídeo: ${err instanceof Error ? err.message : String(err)})`
+          })
+        }
+        continue
+      }
+      picked.push(readFileAttachment(filePath))
+    }
     return picked.length > 0 ? picked : null
+  })
+  ipcMain.handle('media:trim', (_event, id: string, start: number, end: number) => trimMedia(id, start, end))
+  ipcMain.handle('media:pcm', (_event, id: string, start: number, end: number) => extractPcm(id, start, end))
+  ipcMain.handle('media:close', (_event, id: string) => closeMedia(id))
+  ipcMain.handle('media:preview', (_event, id: string) => previewMedia(id))
+  // só reabre recortes que o próprio editor criou (o caminho veio do mediaTrim)
+  ipcMain.handle('media:open', (_event, path: string) => {
+    if (!isTrimmedMedia(path)) throw new Error('Esse arquivo não foi criado pelo editor de mídia.')
+    return openMedia(path)
   })
 
   ipcMain.handle(
@@ -769,14 +878,10 @@ function registerIpc(): void {
       const provider = options?.providerId
         ? (settings.providers.find((item) => item.id === options.providerId) ?? activeProvider())
         : activeProvider()
-      const team = options?.teamId
-        ? (settings.teams ?? []).find((item) => item.id === options.teamId)
-        : undefined
       const flow = options?.flowId
         ? (settings.flows ?? []).find((item) => item.id === options.flowId)
         : undefined
       const useFlow = !!options?.flowId && !options?.design && !options?.cliAgent
-      const useTeam = !!team && team.steps.length > 0
       if (useFlow && !flow) {
         emitTo(requestId, {
           type: 'error',
@@ -785,7 +890,7 @@ function registerIpc(): void {
         return
       }
       const cliAgent = options?.design ? null : (options?.cliAgent ?? null)
-      if (!cliAgent && !useFlow && (!useTeam || options?.design) && !provider) {
+      if (!cliAgent && !useFlow && !provider) {
         emitTo(requestId, {
           type: 'error',
           message: 'Nenhum provedor de modelo configurado. Abra as Configurações.'
@@ -847,7 +952,14 @@ function registerIpc(): void {
       activeRequests.set(requestId, controller)
       const modeChannel = createModeChannel(mode)
       requestModes.set(requestId, { channel: modeChannel, folder })
-      const emit = (event: Parameters<typeof emitTo>[1]): void => emitTo(requestId, event)
+      const emit = (event: Parameters<typeof emitTo>[1]): void => {
+        // servidor local que o agente subiu: vira pergunta no chat, não evento da resposta
+        if (event.type === 'dev-server') {
+          if (folder) devServerSeen.feedText(folder, event.url)
+          return
+        }
+        emitTo(requestId, event)
+      }
       const requestPermission = (
         request: PermissionRequest,
         via?: (event: StreamEvent) => void
@@ -856,6 +968,9 @@ function registerIpc(): void {
         const cwd = cliCwd(folder)
         // o CLI trabalha em cwd: é essa a pasta que "Aceitar edições" libera
         requestModes.set(requestId, { channel: modeChannel, folder: cwd })
+        // todo CLI ganha o navegador interno como ferramenta (MCP local do app)
+        const browserMcp = !options?.compact ? await ensureBrowserMcp() : null
+        if (browserMcp) systemPrompt += `\n\n${BROWSER_PROMPT}`
         void runCliAgent({
           agent: cliAgent,
           config: withConversationProfile(settings.terminal, cliAgent, options?.cliProfileId),
@@ -869,9 +984,11 @@ function registerIpc(): void {
           allowFileWrites: mode !== 'plan',
           mode: modeChannel,
           compact: options?.compact,
+          mcpServers: pluginMcpServers(settings.plugins?.installed),
           emit,
           requestPermission,
-          signal: controller.signal
+          signal: controller.signal,
+          browserMcp
         }).finally(() => endChatRequest(requestId))
         return
       }
@@ -916,19 +1033,7 @@ function registerIpc(): void {
             decisionProviders: settings.decisions?.providers ?? [],
             decide: (request) => runDecision(settings, request)
           })
-        : useTeam && !options?.design
-          ? runTeam({
-              team: team!,
-              providers: settings.providers,
-              systemPrompt,
-              history,
-              mcp: scope,
-              emit,
-              requestPermission,
-              signal: controller.signal,
-              allowFileWrites: mode !== 'plan'
-            })
-          : runChat({
+        : runChat({
             provider: provider!,
             systemPrompt,
             history,
@@ -1068,6 +1173,7 @@ function registerIpc(): void {
       session = result
       saveSessionFile(session)
       rememberServerUrl(url)
+      teamSync.restartPresence()
       return session
     }
   )
@@ -1082,6 +1188,7 @@ function registerIpc(): void {
       if (result.user.role !== 'pending') {
         session = result
         saveSessionFile(session)
+        teamSync.restartPresence()
       }
       return result
     }
@@ -1101,12 +1208,14 @@ function registerIpc(): void {
       }
     }
     saveSessionFile(session)
+    teamSync.restartPresence()
     return session
   })
 
   ipcMain.handle('auth:logout', () => {
     session = null
     clearSessionFile()
+    teamSync.restartPresence()
   })
 
   ipcMain.handle('conversations:load', (_event, userId: unknown) =>
@@ -1135,6 +1244,16 @@ function registerIpc(): void {
     setBrowserBounds(bounds)
   })
   ipcMain.handle('browser:state', () => browserState())
+  // links do chat: abrem no navegador interno; se ele não estiver pronto, no do sistema
+  ipcMain.handle('browser:open-link', (_event, url: string) => {
+    if (typeof url !== 'string' || !/^https?:\/\//i.test(url.trim())) return false
+    if (revealWebUrl(url)) return true
+    void shell.openExternal(url.trim())
+    return false
+  })
+  ipcMain.handle('browser:link-menu', (event, url: string) => {
+    if (typeof url === 'string') popupLinkMenu(BrowserWindow.fromWebContents(event.sender), url)
+  })
   ipcMain.handle('browser:external', () => {
     browserOpenExternal()
   })
@@ -1157,10 +1276,81 @@ function registerIpc(): void {
   })
 
   setTerminalEventSink((event) => {
+    if (event.type === 'status') terminalFolders.set(event.sessionId, event.session.cwd)
+    else if (event.type === 'exit') terminalFolders.delete(event.sessionId)
+    else if (event.type === 'data') {
+      const folder = terminalFolders.get(event.sessionId)
+      if (folder) devServerSeen.feed(folder, event.data)
+    }
     remoteHost?.onTerminalEvent(event)
     sendToWindow('terminal:event', event)
   })
   ipcMain.handle('terminal:tools', () => detectTerminalTools())
+  ipcMain.handle('cli:updates', (_event, fresh?: boolean) => listCliUpdates(settings.terminal, fresh === true))
+  ipcMain.handle('cli:update', (_event, agent: unknown) => {
+    if (!isCliAgentId(agent)) throw new Error('CLI desconhecido.')
+    return updateCli(agent, settings.terminal)
+  })
+  ipcMain.handle('team:get', () => getTeam(session))
+  ipcMain.handle('team:add', (_event, code: unknown, name: unknown) => {
+    const state = addTeamMember(session, String(code ?? ''), String(name ?? ''))
+    teamSync.restartPresence()
+    return state
+  })
+  ipcMain.handle('team:rename', (_event, code: unknown, name: unknown) =>
+    renameTeamMember(session, String(code ?? ''), String(name ?? ''))
+  )
+  ipcMain.handle('team:remove', (_event, code: unknown) => {
+    const state = removeTeamMember(session, String(code ?? ''))
+    teamSync.restartPresence()
+    return state
+  })
+  ipcMain.handle('team:set-relay', (_event, enabled: unknown, url: unknown) => {
+    const state = setTeamRelay(session, enabled === true, typeof url === 'string' ? url : undefined)
+    teamSync.restartPresence()
+    return state
+  })
+  ipcMain.handle('team-sync:focus', (_event, folder: unknown) =>
+    teamSync.focus(typeof folder === 'string' && folder ? folder : null)
+  )
+  ipcMain.handle('team-sync:dismiss', (_event, id: unknown) => teamSync.dismiss(String(id ?? '')))
+  ipcMain.handle('team-sync:serve', (_event, folder: unknown, devCommand: unknown) => {
+    if (typeof folder !== 'string' || !folder) throw new Error('Abra uma pasta de projeto antes.')
+    return teamSync.serve(folder, typeof devCommand === 'string' ? devCommand : '')
+  })
+  ipcMain.handle('team-sync:use-peer', (_event, folder: unknown, peerCode: unknown) => {
+    if (typeof folder !== 'string' || !folder) throw new Error('Abra uma pasta de projeto antes.')
+    return teamSync.usePeer(folder, String(peerCode ?? ''))
+  })
+  ipcMain.handle('team-sync:pull', (_event, folder: unknown) => {
+    if (typeof folder !== 'string' || !folder) throw new Error('Abra uma pasta de projeto antes.')
+    return teamSync.pull(folder)
+  })
+  ipcMain.handle('team-sync:state', () => teamSync.state())
+  ipcMain.handle('team-sync:host-start', (_event, opts: unknown) => {
+    const input = typeof opts === 'object' && opts !== null ? opts : {}
+    const folder = 'folder' in input && typeof input.folder === 'string' ? input.folder : ''
+    if (!folder) throw new Error('Abra uma pasta de projeto antes de iniciar a sessão.')
+    const devCommand = 'devCommand' in input && typeof input.devCommand === 'string' ? input.devCommand : ''
+    const port = 'port' in input && typeof input.port === 'number' ? input.port : undefined
+    const useTunnel = 'useTunnel' in input && input.useTunnel === true
+    return teamSync.hostStart({ folder, devCommand, port, useTunnel })
+  })
+  ipcMain.handle('team-sync:host-stop', (_event, removeWorktree: unknown) => teamSync.hostStop(removeWorktree === true))
+  ipcMain.handle('team-sync:host-approve', (_event, id: unknown) => teamSync.hostApprove(String(id ?? '')))
+  ipcMain.handle('team-sync:host-discard', (_event, id: unknown) => teamSync.hostDiscard(String(id ?? '')))
+  ipcMain.handle('team-sync:host-revert', () => teamSync.hostRevert())
+  ipcMain.handle('team-sync:host-preview', (_event, url: unknown) =>
+    teamSync.hostSetPreview(typeof url === 'string' ? url : null)
+  )
+  ipcMain.handle('team-sync:join', (_event, invite: unknown, folder: unknown) =>
+    teamSync.join(String(invite ?? ''), String(folder ?? ''))
+  )
+  ipcMain.handle('team-sync:leave', () => teamSync.leave())
+  ipcMain.handle('team-sync:sync', (_event, auto: unknown, allowNoGate: unknown) =>
+    teamSync.sync({ auto: auto === true, allowNoGate: allowNoGate === true })
+  )
+  ipcMain.handle('team-sync:set-auto', (_event, on: unknown) => teamSync.setAutoSync(on === true))
   ipcMain.handle('cli:limits', (_event, fresh?: boolean) => readCliLimits(settings.terminal, fresh === true))
   ipcMain.handle('cli:auth', async (_event, agent: CliAgentId, profileId?: string | null) => {
     const status = await cliAuthStatus(agent, settings.terminal, profileId)
@@ -1210,8 +1400,8 @@ function registerIpc(): void {
     return res
   })
   ipcMain.handle('cli:subagents', (_event, folder: string | null) => listSubagents(folder || null, settings.terminal))
-  ipcMain.handle('cli:usage', () =>
-    listCliUsage().map((item) => ({ ...item, running: item.running || isCliAgentRunning(item.id) }))
+  ipcMain.handle('cli:usage', async () =>
+    (await listCliUsage()).map((item) => ({ ...item, running: item.running || isCliAgentRunning(item.id) }))
   )
   ipcMain.handle(
     'terminal:start',
@@ -1467,7 +1657,10 @@ app.whenReady().then(async () => {
   remoteHost = createRemoteHost()
   remoteClient.init()
   protocol.handle(MINI_APP_SCHEME, (request) => handleMiniAppRequest(request))
+  protocol.handle(MEDIA_SCHEME, (request) => handleMediaRequest(request))
+  protocol.handle(MODELS_SCHEME, (request) => handleModelRequest(request))
   registerIpc()
+  teamSync.restartPresence()
   try {
     hookPort = await startAutomationHooks(() => settings, deliverHook)
   } catch (err) {
@@ -1483,6 +1676,12 @@ app.whenReady().then(async () => {
   // Aberto pelo login do sistema: a janela carrega (as conversas e o celular dependem dela), mas fica escondida.
   createWindow(!startedHidden())
   initUpdater((status) => mainWindow?.webContents.send('update:status', status))
+  startCliAutoUpdates(
+    () => settings.terminal,
+    () => sendToWindow('cli:updates-changed', null)
+  )
+  // o navegador interno fica pronto para o Claude antes da primeira mensagem
+  void ensureBrowserMcp()
   if (handlesDeepLinks) {
     app.setAsDefaultProtocolClient(DEEP_LINK_SCHEME)
     appReady = true
@@ -1490,6 +1689,7 @@ app.whenReady().then(async () => {
     startupDeepLink = null
     if (link) void handleDeepLink(link)
   }
+  preparePlugins()
   await mcp.sync(allMcpServers())
 
   app.on('activate', () => {
@@ -1502,12 +1702,15 @@ app.on('window-all-closed', () => {
 })
 
 app.on('before-quit', () => {
+  closeAllMedia()
   quitting = true
   stopTunnel()
   remoteHost?.shutdown()
   remoteClient.shutdown()
+  teamSync.shutdown()
   closeAllTerminals()
   closeAllCliAgents()
+  stopBrowserMcp()
   flushMiniAppStores()
   void mcp.closeAll()
   // Depois de gravar tudo: troca os binários ao fechar se houver update baixado.

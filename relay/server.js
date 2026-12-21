@@ -15,8 +15,10 @@
 import { createServer } from 'node:http'
 import { createHash, randomUUID, timingSafeEqual } from 'node:crypto'
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { WebSocketServer, WebSocket } from 'ws'
+import { createTeamHub } from './team.js'
 
 const PORT = Number(process.env.PORT || 8787)
 /** Por padrão só escuta localmente: o Caddy/Nginx na frente cuida do HTTPS. */
@@ -37,6 +39,10 @@ const MAX_BUFFERED_FRAMES = 64
 /** Tentativas de acesso por IP por minuto (o token tem 80 bits: chutar é inviável mesmo sem limite). */
 const CONNECT_PER_MINUTE = 30
 const REGISTER_PER_MINUTE = 20
+/** Conexões /team (equipe) por IP por minuto. */
+const TEAM_PER_MINUTE = 20
+/** Quadro máximo do /team: recados pequenos e cifrados. */
+const TEAM_MAX_FRAME = 32 * 1024
 
 const OFFLINE_MESSAGE = 'O computador está desligado, sem internet ou com o OsvaCode fechado.'
 
@@ -343,10 +349,19 @@ function log(...args) {
 
 loadRegistry()
 
+/** Ícone do OsvaCode na aba do navegador. Sem o arquivo, o relay funciona igual (404 no ícone). */
+const faviconFile = join(dirname(fileURLToPath(import.meta.url)), 'favicon.ico')
+const favicon = existsSync(faviconFile) ? readFileSync(faviconFile) : null
+
 const server = createServer((request, response) => {
   if (request.url === '/health') {
     response.writeHead(200, { 'Content-Type': 'application/json' })
     response.end(JSON.stringify({ ok: true, hostsOnline: online.size, registered: registry.size }))
+    return
+  }
+  if (request.url === '/favicon.ico') {
+    response.writeHead(favicon ? 200 : 404, favicon ? { 'Content-Type': 'image/x-icon', 'Cache-Control': 'public, max-age=86400' } : {})
+    response.end(favicon ?? undefined)
     return
   }
   response.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8' })
@@ -360,6 +375,19 @@ const alive = new WeakMap()
 server.on('upgrade', (request, socket, head) => {
   const url = new URL(request.url ?? '/', 'http://relay')
   const address = clientAddress(request)
+  if (url.pathname === '/team') {
+    if (rateLimited(`team:${address}`, TEAM_PER_MINUTE)) {
+      socket.destroy()
+      return
+    }
+    teamWss.handleUpgrade(request, socket, head, (ws) => {
+      alive.set(ws, true)
+      ws.on('pong', () => alive.set(ws, true))
+      ws.on('error', () => ws.terminate())
+      handleTeam(ws)
+    })
+    return
+  }
   if (!['/host', '/accept', '/connect'].includes(url.pathname)) {
     socket.destroy()
     return
@@ -374,9 +402,36 @@ server.on('upgrade', (request, socket, head) => {
   })
 })
 
+// Equipe: colegas se acham e trocam recados cifrados (ver team.js).
+const teamHub = createTeamHub()
+const teamWss = new WebSocketServer({ noServer: true, maxPayload: TEAM_MAX_FRAME })
+
+/** @param {WebSocket} ws */
+function handleTeam(ws) {
+  const conn = teamHub.connect((msg) => {
+    sendJson(ws, msg)
+    // o mesmo código entrou por outra conexão: esta não serve mais
+    if (msg && typeof msg === 'object' && 't' in msg && msg.t === 'replaced') ws.close(4000, 'substituída')
+  })
+  ws.on('message', (data) => {
+    let parsed
+    try {
+      parsed = JSON.parse(data.toString())
+    } catch {
+      return
+    }
+    teamHub.message(conn, parsed)
+    if (conn.code === null && parsed && typeof parsed === 'object' && parsed.t === 'hello') {
+      // hello inválido: não fica conexão sem dono ocupando o relay
+      ws.close(1008, 'hello inválido')
+    }
+  })
+  ws.on('close', () => teamHub.close(conn))
+}
+
 // Derruba conexões mortas (rede caiu sem fechar) e mantém proxies sem cortar por ociosidade.
 setInterval(() => {
-  for (const ws of wss.clients) {
+  for (const ws of [...wss.clients, ...teamWss.clients]) {
     if (!alive.get(ws)) {
       ws.terminate()
       continue

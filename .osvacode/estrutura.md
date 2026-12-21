@@ -1,7 +1,7 @@
 <!-- gerado automaticamente pelo OsvaCode a cada mensagem — não edite -->
 # Estrutura do projeto
 
-Atualizado em: 2026-12-08T19:34:51.092Z
+Atualizado em: 2026-12-15T18:19:40.219Z
 
 ```
 docs/
@@ -33,6 +33,7 @@ mobile/
     android-icon-background.png
     android-icon-foreground.png
     android-icon-monochrome.png
+    brand-icon.png
     favicon.png
     icon.png
     splash-icon.png
@@ -40,19 +41,27 @@ mobile/
     embed-xterm.js
   src/
     components/
+      BrandLogo.tsx
       Button.tsx
+      Icons.tsx
       MessageView.tsx
       ScreenHeader.tsx
       StatusHeader.tsx
       TabBar.tsx
       Toasts.tsx
+      ToolActivityGroup.tsx
     connection/
       emitter.ts
       RemoteConnection.ts
       RemoteContext.tsx
       RemoteStore.ts
+    hooks/
+      useBottomPadding.ts
+    media/
+      attachments.ts
     screens/
       ConversationScreen.tsx
+      NewConversationScreen.tsx
       PairingScreen.tsx
       SessionsScreen.tsx
       SettingsScreen.tsx
@@ -76,7 +85,16 @@ mobile/
   README.md
   tsconfig.json
 plugins-site/
+  plugins/
+    github/
+      index.js
+      logo.svg
+      package.json
+      plugin.json
+      README.md
   public/
+    pacotes/
+      osvacode-plugin-github-1.0.0.tgz
     admin.html
     admin.js
     app.js
@@ -87,6 +105,7 @@ plugins-site/
   README.md
   server.js
 relay/
+  favicon.ico
   package.json
   README.md
   server.js
@@ -100,9 +119,11 @@ src/
     auth.ts
     automationHooks.ts
     browser.ts
+    browserMcp.ts
     changes.ts
     chat.ts
     cliAgents.ts
+    clickupMcp.ts
     cliProfiles.ts
     config.ts
     conversationStore.ts
@@ -116,8 +137,10 @@ src/
     index.ts
     keepAwake.ts
     mcp.ts
+    media.ts
     miniApps.ts
     miniAppSdk.ts
+    models.ts
     openbot.ts
     permissionModes.ts
     plugins.ts
@@ -127,6 +150,7 @@ src/
     remoteHostsStore.ts
     remoteRelay.ts
     remoteStore.ts
+    revealItem.ts
     skillCatalog.ts
     slashCommands.ts
     subagents.ts
@@ -141,13 +165,19 @@ src/
   renderer/
     src/
       components/
+      media/
       App.tsx
       appearance.ts
       artifacts.ts
+      browserCover.ts
+      composerText.ts
       env.d.ts
       main.tsx
       monacoEnvironment.ts
       remoteMirror.ts
+      replySuggestions.ts
+      revealPath.ts
+      stickToBottom.ts
       styles.css
       workers.d.ts
     index.html
@@ -155,6 +185,7 @@ src/
     api.ts
     appearance.ts
     artifactPrompt.ts
+    automationSchedule.ts
     automationShare.ts
     bots.ts
     canva.ts
@@ -164,6 +195,8 @@ src/
     flowChecks.ts
     flowShare.ts
     gameShim.ts
+    localUrls.ts
+    media.ts
     miniApps.ts
     remote.ts
     remoteCrypto.ts

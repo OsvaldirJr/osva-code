@@ -79,6 +79,9 @@ function renderGrid() {
   grid.replaceChildren(
     ...list.map((plugin) => {
       const card = template.content.firstElementChild.cloneNode(true)
+      const logo = card.querySelector('.card-logo')
+      if (plugin.logo) logo.src = plugin.logo
+      else logo.remove()
       card.querySelector('.card-name').textContent = plugin.name
       card.querySelector('.card-category').textContent = plugin.category || 'Outros'
       const downloads = plugin.downloads ? ` · ${plugin.downloads} download${plugin.downloads === 1 ? '' : 's'}` : ''
@@ -129,6 +132,72 @@ function fillCategorySelect() {
   select.append(placeholder, ...state.categories.map((c) => new Option(c, c)))
 }
 
+const LOGO_SIZE = 128
+const MAX_SVG = 32 * 1024
+let logoData = ''
+
+function readDataUrl(file) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader()
+    reader.onload = () => resolve(String(reader.result))
+    reader.onerror = () => reject(new Error('Não consegui ler esse arquivo.'))
+    reader.readAsDataURL(file)
+  })
+}
+
+/** SVG vai como está; as outras imagens viram um quadrado de 128 px, para caber no limite. */
+async function prepareLogo(file) {
+  if (!/^image\/(png|jpeg|webp|svg\+xml)$/.test(file.type)) throw new Error('A logo deve ser PNG, JPG, WebP ou SVG.')
+  const isSvg = file.type === 'image/svg+xml'
+  if (isSvg && file.size > MAX_SVG) throw new Error('O SVG da logo deve ter no máximo 32 KB.')
+  const image = new Image()
+  image.src = await readDataUrl(file)
+  await image.decode().catch(() => {
+    throw new Error('Essa imagem da logo está corrompida ou não é suportada.')
+  })
+  if (isSvg) return image.src
+  const canvas = document.createElement('canvas')
+  canvas.width = canvas.height = LOGO_SIZE
+  const scale = Math.min(LOGO_SIZE / image.naturalWidth, LOGO_SIZE / image.naturalHeight)
+  const width = image.naturalWidth * scale
+  const height = image.naturalHeight * scale
+  const context = canvas.getContext('2d')
+  context.imageSmoothingQuality = 'high'
+  context.drawImage(image, (LOGO_SIZE - width) / 2, (LOGO_SIZE - height) / 2, width, height)
+  const png = canvas.toDataURL('image/png')
+  // Foto ou imagem muito detalhada: o WebP fica bem menor.
+  return png.length > 40_000 ? canvas.toDataURL('image/webp', 0.85) : png
+}
+
+function setLogo(data) {
+  logoData = data
+  const preview = $('#logo-preview')
+  if (data) preview.src = data
+  else {
+    preview.removeAttribute('src')
+    $('#logo-input').value = ''
+  }
+  preview.hidden = !data
+  $('#logo-remove').hidden = !data
+}
+
+function setupLogo() {
+  $('#logo-input').addEventListener('change', async (event) => {
+    const file = event.target.files[0]
+    const error = $('#form-error')
+    error.hidden = true
+    if (!file) return setLogo('')
+    try {
+      setLogo(await prepareLogo(file))
+    } catch (err) {
+      setLogo('')
+      error.textContent = err.message
+      error.hidden = false
+    }
+  })
+  $('#logo-remove').addEventListener('click', () => setLogo(''))
+}
+
 function readForm(form) {
   const data = new FormData(form)
   const value = (name) => String(data.get(name) || '').trim()
@@ -140,6 +209,7 @@ function readForm(form) {
     author: value('author'),
     category: value('category'),
     homepage: value('homepage'),
+    logo: logoData,
     contact: value('contact'),
     editKey: value('editKey'),
     mcp: {
@@ -206,6 +276,7 @@ function setupForm() {
 
   $('#submit-again').addEventListener('click', () => {
     form.reset()
+    setLogo('')
     idTouched = false
     updatePreview()
     $('#edit-key').textContent = ''
@@ -222,4 +293,5 @@ $('#search').addEventListener('input', (e) => {
   renderGrid()
 })
 setupForm()
+setupLogo()
 void loadCatalog()

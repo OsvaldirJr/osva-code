@@ -1,9 +1,17 @@
 import { Children, createContext, isValidElement, memo, useContext, useEffect, useRef, useState, type ReactNode } from 'react'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
-import { AppWindow, Check, ChevronRight, Copy, FileCode2, Lightbulb, Pencil, RotateCcw, Split } from 'lucide-react'
+import type { Element } from 'hast'
+import { AppWindow, Check, ChevronRight, Copy, CornerDownRight, FileCode2, Lightbulb, Pencil, Reply, RotateCcw, Split } from 'lucide-react'
 import type { UiMessage } from '../App'
-import { artifactFromMessage, type ArtifactDraft } from '../artifacts'
+import {
+  artifactFromMessage,
+  draftFromFence,
+  type ArtifactDraft
+} from '../artifacts'
+import { isPreviewFence, parseInfo } from '../../../shared/artifactView'
+import { ArtifactInline, ArtifactPending } from './ArtifactInline'
+import { splitQuote } from '../replySuggestions'
 
 type ChatBubble = Extract<UiMessage, { kind: 'user' | 'assistant' }>
 
@@ -59,6 +67,7 @@ function MessageViewBase({
   collapseCode,
   onSimplify,
   onOpenArtifact,
+  onReply,
   ...userActions
 }: {
   message: ChatBubble
@@ -66,18 +75,40 @@ function MessageViewBase({
   collapseCode?: boolean
   onSimplify: (messageId: string, content: string) => void
   onOpenArtifact: (artifact: ArtifactDraft) => void
+  /** Responder a esta resposta (ou ao trecho selecionado nela). */
+  onReply?: (messageId: string, excerpt: string) => void
 } & UserActions): JSX.Element {
   const [assistantCopied, copyAssistant] = useCopyFeedback()
+  const bubbleRef = useRef<HTMLDivElement>(null)
 
   if (message.kind === 'user') return <UserMessage message={message} {...userActions} />
 
   const showSimplified = message.simplified !== undefined
   const artifact = artifactFromMessage(message.id, message.content)
 
+  /** Usa o trecho selecionado dentro desta resposta; sem seleção, a resposta toda. */
+  const reply = (): void => {
+    if (!onReply) return
+    const selection = window.getSelection()
+    const bubble = bubbleRef.current
+    let excerpt = ''
+    if (selection && !selection.isCollapsed && bubble && selection.rangeCount > 0) {
+      const range = selection.getRangeAt(0)
+      if (bubble.contains(range.commonAncestorContainer)) excerpt = selection.toString().trim()
+    }
+    onReply(message.id, excerpt || message.content)
+  }
+
   return (
-    <div className="row assistant">
-      <div className="bubble assistant-bubble">
-        <MarkdownText text={message.content} collapseCode={collapseCode} writing={message.streaming} />
+    <div className="row assistant" data-message-id={message.id}>
+      <div className="bubble assistant-bubble" ref={bubbleRef}>
+        <MarkdownText
+          text={message.content}
+          collapseCode={collapseCode}
+          writing={message.streaming}
+          messageId={message.id}
+          onOpenArtifact={onOpenArtifact}
+        />
         {message.streaming && <span className="cursor" aria-hidden="true" />}
 
         {showSimplified && (
@@ -101,6 +132,18 @@ function MessageViewBase({
               {assistantCopied ? <Check size={13} /> : <Copy size={13} />}
               {assistantCopied ? 'Copiado' : 'Copiar'}
             </button>
+            {onReply && (
+              <button
+                type="button"
+                className="msg-action-btn"
+                // mantém a seleção de texto viva até o clique
+                onMouseDown={(event) => event.preventDefault()}
+                onClick={reply}
+                title="Responder a esta resposta. Selecione um trecho antes para citar só ele."
+              >
+                <Reply size={13} /> Responder
+              </button>
+            )}
             {artifact && (
               <button
                 type="button"
@@ -137,7 +180,8 @@ function UserMessage({
 }: { message: Extract<ChatBubble, { kind: 'user' }> } & UserActions): JSX.Element {
   const [copied, copy] = useCopyFeedback()
   const [draft, setDraft] = useState<string | null>(null)
-  const { spoken, markers, attached } = splitUserContent(message.content)
+  const { spoken: rawSpoken, markers, attached } = splitUserContent(message.content)
+  const { quote, rest: spoken } = splitQuote(rawSpoken)
   const editing = draft !== null
 
   const saveEdit = (): void => {
@@ -145,7 +189,8 @@ function UserMessage({
     const text = draft.trim()
     if (!text && markers.length === 0 && !attached) return
     setDraft(null)
-    const head = [text, ...markers].filter(Boolean).join('\n')
+    const quoted = quote ? `${quote.split('\n').map((line) => `> ${line}`).join('\n')}\n\n${text}` : text
+    const head = [quoted, ...markers].filter(Boolean).join('\n')
     onEdit(message.id, attached ? `${head}\n\n${attached}` : head)
   }
 
@@ -191,7 +236,15 @@ function UserMessage({
             </div>
           </div>
         ) : (
-          spoken
+          <>
+            {quote && (
+              <div className="user-quote" title={quote}>
+                <CornerDownRight size={12} />
+                <span>{quote}</span>
+              </div>
+            )}
+            {spoken}
+          </>
         )}
         {attached && (
           <details className="user-attachment">
@@ -258,38 +311,106 @@ function UserMessage({
  */
 const WritingContext = createContext(false)
 
+/** O que os blocos precisam para virar prévia; ausente onde só se mostra código. */
+const PreviewContext = createContext<{
+  text: string
+  messageId: string
+  onOpenArtifact: (artifact: ArtifactDraft) => void
+} | null>(null)
+
 function MarkdownText({
   text,
   collapseCode,
-  writing = false
+  writing = false,
+  messageId,
+  onOpenArtifact
 }: {
   text: string
   collapseCode?: boolean
   writing?: boolean
+  messageId?: string
+  onOpenArtifact?: (artifact: ArtifactDraft) => void
 }): JSX.Element {
   return (
     <WritingContext.Provider value={writing}>
+    <PreviewContext.Provider value={messageId && onOpenArtifact ? { text, messageId, onOpenArtifact } : null}>
     <div className="markdown">
       <ReactMarkdown
         remarkPlugins={[remarkGfm]}
         components={{
-          pre: collapseCode ? CollapsedCode : CodeBlock,
+          pre: collapseCode ? CollapsedPre : PlainPre,
           table: ({ children }) => (
             <div className="md-table-wrap">
               <table>{children}</table>
             </div>
           ),
-          a: ({ href, children }) => (
-            <a href={href} target="_blank" rel="noreferrer">
-              {children}
-            </a>
-          )
+          a: ({ href, children }) => {
+            const web = !!href && /^https?:\/\//i.test(href)
+            return (
+              <a
+                href={href}
+                target="_blank"
+                rel="noreferrer"
+                title={web ? `${href}\nClique: abre no navegador interno · Botão direito: mais opções` : undefined}
+                onClick={
+                  web
+                    ? (event) => {
+                        event.preventDefault()
+                        void window.api.openLink(href)
+                      }
+                    : undefined
+                }
+              >
+                {children}
+              </a>
+            )
+          }
         }}
       >
         {text}
       </ReactMarkdown>
     </div>
+    </PreviewContext.Provider>
     </WritingContext.Provider>
+  )
+}
+
+interface PreProps {
+  children?: ReactNode
+  node?: Element
+}
+
+function PlainPre(props: PreProps): JSX.Element {
+  return <PreviewOr {...props} fallback={<CodeBlock>{props.children}</CodeBlock>} />
+}
+
+function CollapsedPre(props: PreProps): JSX.Element {
+  return <PreviewOr {...props} fallback={<CollapsedCode>{props.children}</CollapsedCode>} />
+}
+
+/** HTML e SVG que o chat desenha no lugar do código. O resto segue como bloco de código. */
+function PreviewOr({ children, node, fallback }: PreProps & { fallback: JSX.Element }): JSX.Element {
+  const preview = useContext(PreviewContext)
+  const writing = useContext(WritingContext)
+  const fence = fenceFromPre(children)
+  const start = node?.position?.start.offset
+  const end = node?.position?.end.offset
+  if (!preview || !fence || start === undefined || end === undefined) return fallback
+
+  const code = node?.children[0]
+  const info = code?.type === 'element' ? (code.data as { meta?: string | null } | undefined)?.meta : null
+  const meta = parseInfo(`${fence.language} ${info ?? ''}`)
+  const body = fence.code.replace(/\s+$/, '')
+  if (!isPreviewFence(meta, body)) return fallback
+
+  const closed = /\n[ \t>]*(?:`{3,}|~{3,})[ \t]*$/.test(preview.text.slice(start, end))
+  // resposta cortada no meio: mostra o código que chegou
+  if (!closed) return writing ? <ArtifactPending title={meta.title} /> : fallback
+  return (
+    <ArtifactInline
+      draft={draftFromFence(preview.messageId, meta, body, `-${start}`)}
+      onOpen={preview.onOpenArtifact}
+    />
   )
 }
 

@@ -252,7 +252,8 @@ export function normalizeTerminalConfig(raw?: Partial<TerminalCliConfig> | null)
     copilotCommand,
     shellCommand,
     profiles,
-    activeProfiles
+    activeProfiles,
+    cliAutoUpdate: raw?.cliAutoUpdate === true
   }
 }
 

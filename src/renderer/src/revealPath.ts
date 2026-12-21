@@ -45,6 +45,13 @@ export function chatPathContextMenu(event: MouseEvent, folder: string | null | u
   }
   const link = target.closest('a')
   const href = link?.getAttribute('href') ?? ''
+  if (/^https?:\/\//i.test(href)) {
+    // link da web: abrir no navegador interno, no do sistema ou copiar
+    event.preventDefault()
+    event.stopPropagation()
+    void window.api.linkMenu(href)
+    return
+  }
   if (href && !/^(https?|mailto):/i.test(href) && !href.startsWith('#')) {
     let path = href
     try {

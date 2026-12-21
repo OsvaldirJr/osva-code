@@ -1,0 +1,252 @@
+import { useEffect, useState } from 'react'
+import { Check, Copy, Pencil, Plus, Radio, Trash2, UserRound, X } from 'lucide-react'
+import { normalizeTeamCode, type TeamState } from '../../../shared/team'
+
+function errorText(err: unknown, fallback: string): string {
+  if (!(err instanceof Error)) return fallback
+  // o Electron embrulha o erro do main: "Error invoking remote method 'x': Error: mensagem"
+  return err.message.replace(/^Error invoking remote method '[^']+': (Error: )?/, '') || fallback
+}
+
+/** Equipe de pessoas: o código pessoal (fixo) e os colegas adicionados pelo código deles. */
+export function PeopleTeamPanel(): JSX.Element {
+  const [team, setTeam] = useState<TeamState | null>(null)
+  const [loadError, setLoadError] = useState('')
+  const [copied, setCopied] = useState(false)
+  const [code, setCode] = useState('')
+  const [name, setName] = useState('')
+  const [formError, setFormError] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [editingCode, setEditingCode] = useState<string | null>(null)
+  const [editingName, setEditingName] = useState('')
+  const [confirmRemove, setConfirmRemove] = useState<string | null>(null)
+  const [askRelay, setAskRelay] = useState(false)
+
+  useEffect(() => {
+    window.api
+      .teamGet()
+      .then(setTeam)
+      .catch((err: unknown) => setLoadError(errorText(err, 'Não deu para abrir a equipe.')))
+  }, [])
+
+  const typedCode = code.trim() ? normalizeTeamCode(code) : null
+  const codeHint = code.trim() && !typedCode ? 'Código incompleto ou com erro de digitação.' : ''
+
+  const copyCode = async (): Promise<void> => {
+    if (!team) return
+    try {
+      await navigator.clipboard.writeText(team.code)
+      setCopied(true)
+      window.setTimeout(() => setCopied(false), 1800)
+    } catch {
+      setLoadError('Não deu para copiar. Selecione o código e copie com Ctrl+C.')
+    }
+  }
+
+  const act = async (action: () => Promise<TeamState>, fallback: string): Promise<boolean> => {
+    setBusy(true)
+    setFormError('')
+    try {
+      setTeam(await action())
+      return true
+    } catch (err) {
+      setFormError(errorText(err, fallback))
+      return false
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const addMember = async (relayJustEnabled = false): Promise<void> => {
+    if (!typedCode || !team) return
+    // a equipe usa o relay para achar os colegas: sem ele, pergunta antes
+    if (!relayJustEnabled && !team.relay.enabled) {
+      setAskRelay(true)
+      return
+    }
+    const ok = await act(() => window.api.teamAdd(typedCode, name), 'Não deu para adicionar.')
+    if (ok) {
+      setCode('')
+      setName('')
+    }
+  }
+
+  const saveRename = async (memberCode: string): Promise<void> => {
+    const ok = await act(() => window.api.teamRename(memberCode, editingName), 'Não deu para renomear.')
+    if (ok) setEditingCode(null)
+  }
+
+  if (loadError && !team) return <p className="cli-account-error">{loadError}</p>
+  if (!team) return <p className="help">Carregando a equipe…</p>
+
+  return (
+    <>
+      <div className="card">
+        <h3>Meu código</h3>
+        <p className="help">
+          Este é o seu código pessoal: único, só seu, e não muda. Passe para as pessoas da sua equipe de trabalho
+          para elas adicionarem você.
+        </p>
+        <div className="team-code-box">
+          <code className="team-code">{team.code}</code>
+          <button type="button" className="ghost small" onClick={() => void copyCode()}>
+            {copied ? <Check size={13} /> : <Copy size={13} />}
+            <span>{copied ? 'Copiado' : 'Copiar'}</span>
+          </button>
+        </div>
+        <p className="help">
+          {team.linkedToAccount
+            ? 'Ligado à sua conta: é o mesmo em qualquer computador em que você entrar.'
+            : 'Você está sem conta, então o código vale só neste computador. Entre com sua conta para ter um código que acompanha você.'}
+        </p>
+        <div className="team-relay-row">
+          <Radio size={13} />
+          <span>
+            {team.relay.enabled
+              ? 'Relay da equipe ligado: seus colegas veem quando você está no mesmo projeto.'
+              : 'Relay da equipe desligado: seus colegas não veem você e você não pode adicionar pessoas.'}
+          </span>
+          <button
+            type="button"
+            className="ghost small"
+            disabled={busy}
+            onClick={() => void act(() => window.api.teamSetRelay(!team.relay.enabled), 'Não deu para mudar o relay.')}
+          >
+            {team.relay.enabled ? 'Desligar' : 'Ligar'}
+          </button>
+        </div>
+        {loadError && <p className="cli-account-error">{loadError}</p>}
+      </div>
+
+      <div className="card">
+        <h3>Pessoas da equipe</h3>
+        <p className="help">Adicione um colega pelo código pessoal dele.</p>
+
+        <form
+          className="team-add-form"
+          onSubmit={(event) => {
+            event.preventDefault()
+            void addMember()
+          }}
+        >
+          <input
+            value={code}
+            placeholder="Código (ex.: 7KQ2M-X9P4C)"
+            spellCheck={false}
+            autoCapitalize="characters"
+            onChange={(e) => setCode(e.target.value)}
+            disabled={busy}
+          />
+          <input value={name} placeholder="Nome (opcional)" onChange={(e) => setName(e.target.value)} disabled={busy} />
+          <button type="submit" className="send small" disabled={busy || !typedCode}>
+            <Plus size={13} />
+            <span>Adicionar</span>
+          </button>
+        </form>
+        {askRelay && (
+          <div className="team-relay-ask">
+            <p>A equipe usa o relay para achar seus colegas, na mesma rede ou de qualquer lugar. Ligar agora?</p>
+            <div className="cli-profile-row-actions">
+              <button
+                type="button"
+                className="send small"
+                disabled={busy}
+                onClick={() => {
+                  setAskRelay(false)
+                  void (async () => {
+                    const on = await act(() => window.api.teamSetRelay(true), 'Não deu para ligar o relay.')
+                    if (on) await addMember(true)
+                  })()
+                }}
+              >
+                Ligar e adicionar
+              </button>
+              <button type="button" className="ghost small" onClick={() => setAskRelay(false)}>
+                Cancelar
+              </button>
+            </div>
+          </div>
+        )}
+        {(codeHint || formError) && <p className="cli-account-error">{formError || codeHint}</p>}
+
+        <div className="cli-profiles-list">
+          {team.members.length === 0 && <p className="help">Ninguém na equipe ainda.</p>}
+          {team.members.map((member) => {
+            const editing = editingCode === member.code
+            const removing = confirmRemove === member.code
+            return (
+              <div key={member.code} className="cli-profile-row">
+                <div className="cli-profile-info">
+                  {editing ? (
+                    <input
+                      value={editingName}
+                      autoFocus
+                      onChange={(e) => setEditingName(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') void saveRename(member.code)
+                        if (e.key === 'Escape') setEditingCode(null)
+                      }}
+                    />
+                  ) : (
+                    <span className="cli-profile-name">
+                      <UserRound size={13} /> {member.name}
+                    </span>
+                  )}
+                  <span className="cli-profile-sub">
+                    {member.code} · adicionado em {new Date(member.addedAt).toLocaleDateString('pt-BR')}
+                  </span>
+                </div>
+                <div className="cli-profile-row-actions">
+                  {editing ? (
+                    <>
+                      <button type="button" className="ghost small" disabled={busy || !editingName.trim()} onClick={() => void saveRename(member.code)}>
+                        <Check size={12} />
+                      </button>
+                      <button type="button" className="ghost small" onClick={() => setEditingCode(null)}>
+                        <X size={12} />
+                      </button>
+                    </>
+                  ) : removing ? (
+                    <>
+                      <button
+                        type="button"
+                        className="danger small"
+                        disabled={busy}
+                        onClick={() => {
+                          setConfirmRemove(null)
+                          void act(() => window.api.teamRemove(member.code), 'Não deu para remover.')
+                        }}
+                      >
+                        Remover
+                      </button>
+                      <button type="button" className="ghost small" onClick={() => setConfirmRemove(null)}>
+                        Cancelar
+                      </button>
+                    </>
+                  ) : (
+                    <>
+                      <button
+                        type="button"
+                        className="ghost small"
+                        title="Renomear"
+                        onClick={() => {
+                          setEditingCode(member.code)
+                          setEditingName(member.name)
+                        }}
+                      >
+                        <Pencil size={12} />
+                      </button>
+                      <button type="button" className="ghost small" title="Remover" onClick={() => setConfirmRemove(member.code)}>
+                        <Trash2 size={12} />
+                      </button>
+                    </>
+                  )}
+                </div>
+              </div>
+            )
+          })}
+        </div>
+      </div>
+    </>
+  )
+}

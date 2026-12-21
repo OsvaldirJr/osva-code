@@ -1,4 +1,4 @@
-import { execFileSync, spawn, type ChildProcessWithoutNullStreams } from 'child_process'
+import { execFile, execFileSync, spawn, type ChildProcessWithoutNullStreams } from 'child_process'
 import { accessSync, constants, existsSync, readdirSync, statSync } from 'fs'
 import { createRequire } from 'node:module'
 import { homedir } from 'os'
@@ -927,64 +927,80 @@ export function getTerminalHistory(sessionId: string): { session: TerminalSessio
   return { session: { ...session.info }, buffer: session.history }
 }
 
-function processRunning(image: string): boolean {
-  if (process.platform !== 'win32') return false
-  try {
-    const out = execFileSync('tasklist', ['/FI', `IMAGENAME eq ${image}`, '/NH'], {
-      encoding: 'utf8',
-      windowsHide: true,
-      timeout: 4000
-    })
-    return out.toLowerCase().includes(image.toLowerCase())
-  } catch {
-    return false
-  }
+/**
+ * Processos abertos no Windows, lidos numa chamada só e sem travar o main.
+ * Antes era um `tasklist` síncrono por CLI (5 × ~0,8 s a cada 15 s): a janela congelava.
+ */
+const PROCESS_LIST_TTL_MS = 10_000
+let processList: { at: number; names: Set<string> } | null = null
+let processListPending: Promise<Set<string>> | null = null
+
+function runningProcesses(): Promise<Set<string>> {
+  if (process.platform !== 'win32') return Promise.resolve(new Set())
+  if (processList && Date.now() - processList.at < PROCESS_LIST_TTL_MS) return Promise.resolve(processList.names)
+  if (processListPending) return processListPending
+  const pending = new Promise<Set<string>>((resolve) => {
+    execFile(
+      'tasklist',
+      ['/FO', 'CSV', '/NH'],
+      { encoding: 'utf8', windowsHide: true, timeout: 8000, maxBuffer: 8 * 1024 * 1024 },
+      (error, stdout) => {
+        const names = new Set<string>()
+        if (!error) {
+          for (const line of stdout.split(/\r?\n/)) {
+            const match = /^"([^"]+)"/.exec(line)
+            if (match) names.add(match[1].toLowerCase())
+          }
+        }
+        // guarda até a falha: tentar de novo a cada chamada só repetiria o custo
+        processList = { at: Date.now(), names }
+        resolve(names)
+      }
+    )
+  })
+  processListPending = pending
+  void pending.finally(() => {
+    if (processListPending === pending) processListPending = null
+  })
+  return pending
 }
 
-export function listCliUsage(): CliUsageStatus[] {
+/** CLIs instalados. Procurar no PATH são milhares de checagens de disco: vale por um minuto. */
+const INSTALLED_TTL_MS = 60_000
+let installedCache: { at: number; value: Record<CliUsageStatus['id'], boolean> } | null = null
+
+function installedClis(): Record<CliUsageStatus['id'], boolean> {
+  if (installedCache && Date.now() - installedCache.at < INSTALLED_TTL_MS) return installedCache.value
   const envPath = resolveShellPath()
   const local = process.env.LOCALAPPDATA || ''
   const tools = detectTerminalTools()
+  const value: Record<CliUsageStatus['id'], boolean> = {
+    claude: Boolean(tools.claude),
+    cursor: Boolean(
+      (local && existsSync(join(local, 'cursor-agent', 'cursor-agent.cmd'))) ||
+        findBinary('cursor-agent', envPath) ||
+        findBinary('agent', envPath)
+    ),
+    copilot: Boolean(tools.copilot || tools.gh),
+    gemini: Boolean(findBinary('gemini', envPath)),
+    opencode: Boolean(findOpenCode(envPath))
+  }
+  installedCache = { at: Date.now(), value }
+  return value
+}
+
+export async function listCliUsage(): Promise<CliUsageStatus[]> {
+  const installed = installedClis()
   const sessions = listTerminalSessions()
-  const sessionOn = (target: TerminalTarget): boolean =>
-    sessions.some((item) => item.target === target && item.running)
-  const cursorInstalled = Boolean(
-    (local && existsSync(join(local, 'cursor-agent', 'cursor-agent.cmd'))) ||
-      findBinary('cursor-agent', envPath) ||
-      findBinary('agent', envPath)
-  )
-  const geminiInstalled = Boolean(findBinary('gemini', envPath))
+  const processes = await runningProcesses()
+  const on = (target: TerminalTarget, image: string): boolean =>
+    sessions.some((item) => item.target === target && item.running) || processes.has(image)
   return [
-    {
-      id: 'claude',
-      label: 'Claude',
-      installed: Boolean(tools.claude),
-      running: sessionOn('claude') || processRunning('claude.exe')
-    },
-    {
-      id: 'cursor',
-      label: 'Cursor',
-      installed: cursorInstalled,
-      running: sessionOn('cursor') || processRunning('agent.exe')
-    },
-    {
-      id: 'copilot',
-      label: 'Copilot',
-      installed: Boolean(tools.copilot || tools.gh),
-      running: sessionOn('copilot') || processRunning('copilot.exe')
-    },
-    {
-      id: 'gemini',
-      label: 'Gemini',
-      installed: geminiInstalled,
-      running: sessionOn('gemini') || processRunning('gemini.exe')
-    },
-    {
-      id: 'opencode',
-      label: 'OpenCode',
-      installed: Boolean(findOpenCode(envPath)),
-      running: sessionOn('opencode') || processRunning('opencode.exe')
-    }
+    { id: 'claude', label: 'Claude', installed: installed.claude, running: on('claude', 'claude.exe') },
+    { id: 'cursor', label: 'Cursor', installed: installed.cursor, running: on('cursor', 'agent.exe') },
+    { id: 'copilot', label: 'Copilot', installed: installed.copilot, running: on('copilot', 'copilot.exe') },
+    { id: 'gemini', label: 'Gemini', installed: installed.gemini, running: on('gemini', 'gemini.exe') },
+    { id: 'opencode', label: 'OpenCode', installed: installed.opencode, running: on('opencode', 'opencode.exe') }
   ]
 }
 
