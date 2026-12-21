@@ -50,6 +50,7 @@ import {
 import type { DesignKind } from '../../shared/design'
 import { DESIGN_KINDS } from '../../shared/design'
 import { AgentCard } from './components/AgentCard'
+import { AttachmentChip } from './components/AttachmentChip'
 import { useCoverBrowser } from './browserCover'
 import { BrandIcon } from './components/BrandIcon'
 import { DeviceMenu } from './components/DeviceMenu'
@@ -4785,17 +4786,12 @@ export default function App(): JSX.Element {
                   </span>
                 )}
                 {attachments.map((file) => (
-                  <span key={file.id} className="composer-chip">
-                    {file.kind === 'image' && <img className="composer-chip-thumb" src={file.dataUrl} alt="" />}
-                    {file.name}
-                    <button
-                      type="button"
-                      title="Remover anexo"
-                      onClick={() => setAttachments((prev) => prev.filter((item) => item.id !== file.id))}
-                    >
-                      <X size={12} />
-                    </button>
-                  </span>
+                  <AttachmentChip
+                    key={file.id}
+                    name={file.name}
+                    imageUrl={file.kind === 'image' ? file.dataUrl : undefined}
+                    onRemove={() => setAttachments((prev) => prev.filter((item) => item.id !== file.id))}
+                  />
                 ))}
               </div>
             )

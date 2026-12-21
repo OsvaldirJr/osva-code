@@ -3438,6 +3438,26 @@ button.add:disabled {
   object-fit: cover;
 }
 
+/* prévia maior da imagem anexada, com o mouse em cima do chip */
+.composer-thumb-preview {
+  position: fixed;
+  z-index: 1000;
+  padding: 4px;
+  border-radius: 10px;
+  background: var(--bg-popover);
+  border: 1px solid var(--border-strong);
+  box-shadow: var(--shadow);
+  pointer-events: none;
+}
+
+.composer-thumb-preview img {
+  display: block;
+  max-width: 240px;
+  max-height: 240px;
+  border-radius: 7px;
+  object-fit: contain;
+}
+
 .composer-icon-btn.send-ready {
   background: linear-gradient(150deg, var(--mint-bright) 0%, var(--mint) 100%);
   color: #062114;
@@ -3865,6 +3885,11 @@ button:active:not(:disabled) {
 }
 
 .ghost {
+  /* ícone + texto lado a lado, centralizados e com respiro */
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
   background: rgba(var(--overlay-rgb), 0.03);
   border: 1px solid var(--border-strong);
   color: var(--text);
@@ -10340,6 +10365,11 @@ pre.perm-preview,
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/* "Verificar agora": do tamanho do conteúdo, não da largura do cartão */
+.cli-update-check {
+  align-self: flex-start;
 }
 
 /* resultado da atualização de um CLI: pode ter várias linhas */

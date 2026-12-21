@@ -15,10 +15,12 @@ import { findBinary, listCliUsage, resolveShellPath } from './terminal'
 
 /**
  * Atualização dos CLIs de agente, à mão (botão na aba Terminal) ou sozinha (de tempos em tempos).
- * - Claude, Cursor e OpenCode têm comando próprio (`claude update`, `cursor-agent update`,
- *   `opencode upgrade`), que serve para qualquer forma de instalação.
- * - Copilot e Gemini só são atualizados pelo npm, e só quando foram instalados por ele; senão o
- *   app não mexe (seria instalar uma segunda cópia) e mostra o comando para a pessoa rodar.
+ * - Claude, Copilot, Cursor e OpenCode têm comando próprio (`claude update`, `copilot update`,
+ *   `cursor-agent update`, `opencode upgrade`), que serve para qualquer forma de instalação.
+ * - O Gemini só é atualizado pelo npm, e só quando foi instalado por ele; senão o app não mexe
+ *   (seria instalar uma segunda cópia) e mostra o comando para a pessoa rodar.
+ * - Depois do comando, a versão é conferida de novo: código 0 sem a versão mudar e ainda atrás
+ *   da publicada conta como falha, com a saída do comando, em vez de "já está na mais nova".
  */
 
 const NPM_PACKAGE: Partial<Record<CliAgentId, string>> = {
@@ -30,6 +32,7 @@ const NPM_PACKAGE: Partial<Record<CliAgentId, string>> = {
 
 const SELF_UPDATE: Partial<Record<CliAgentId, string[]>> = {
   claude: ['update'],
+  copilot: ['update'],
   cursor: ['update'],
   opencode: ['upgrade']
 }
@@ -62,6 +65,8 @@ function run(command: string[], timeout: number): Promise<{ code: number | null;
       resolve({ code: null, output: err instanceof Error ? err.message : String(err) })
       return
     }
+    // sem terminal ninguém responde: uma pergunta do CLI travaria até o tempo limite
+    child.stdin.end()
     const timer = setTimeout(() => killTree(child), timeout)
     const collect = (chunk: Buffer): void => {
       output = (output + chunk.toString('utf8')).slice(-8000)
@@ -214,16 +219,27 @@ export async function updateCli(agent: CliAgentId, config: TerminalCliConfig | u
   clearCliProbeCache()
   clearCliLimitsCache()
   // o comando pode ter trocado o binário de lugar (ex.: npm → instalador nativo)
-  const after = await installedVersion(findCliAgent(agent, config) ?? binary)
+  const pkg = NPM_PACKAGE[agent]
+  const [after, latest] = await Promise.all([
+    installedVersion(findCliAgent(agent, config) ?? binary),
+    pkg ? latestVersion(pkg, true) : Promise.resolve(null)
+  ])
+  const detail = output.trim().split(/\r?\n/).filter((line) => line.trim()).slice(-6).join('\n')
+  const changed = Boolean(before && after && before !== after)
+  const behind = Boolean(after && latest) && compareVersions(parseVersion(latest ?? ''), parseVersion(after ?? '')) > 0
   if (code !== 0) {
-    const detail = output.trim().split(/\r?\n/).slice(-6).join('\n')
     setState(agent, {
       status: 'failed',
       message: `Não deu para atualizar o ${label}${detail ? `:\n${detail}` : '.'}`,
       finishedAt: Date.now()
     })
+  } else if (!changed && behind) {
+    setState(agent, {
+      status: 'failed',
+      message: `O comando terminou, mas o ${label} continua na ${after} (a mais nova publicada é ${latest}).${detail ? `\n${detail}` : ''}`,
+      finishedAt: Date.now()
+    })
   } else {
-    const changed = before && after && before !== after
     setState(agent, {
       status: 'done',
       message: changed

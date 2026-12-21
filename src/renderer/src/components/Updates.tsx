@@ -294,9 +294,9 @@ export function AboutPanel(): JSX.Element {
             <h3>OsvaCode</h3>
             <p className="help">Versão {status?.currentVersion ?? '…'}</p>
           </div>
-          <button type="button" onClick={check} disabled={busy}>
-            {status?.state === 'checking' && asked ? <Loader2 size={13} className="spin" /> : <RefreshCw size={13} />} Verificar
-            atualizações
+          <button type="button" className="ghost small" onClick={check} disabled={busy}>
+            {status?.state === 'checking' && asked ? <Loader2 size={13} className="spin" /> : <RefreshCw size={13} />}
+            <span>Verificar atualizações</span>
           </button>
         </div>
         {line}
