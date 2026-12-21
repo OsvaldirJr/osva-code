@@ -71,7 +71,7 @@ import { DevServerSeen } from './devServerSeen'
 import { TeamSyncService } from './teamSyncService'
 import { detectWorkItem, getWorkItemById, listActiveWorkItems, type WorkItemDeps } from './workItems'
 import { readProjectInfo } from './teamPresence'
-import { WORK_ITEM_BY_ID_TOOL, WORK_ITEMS_ACTIVE_TOOL } from '../shared/workItems'
+import { isWorkItemRef, WORK_ITEM_BY_ID_TOOL, WORK_ITEMS_ACTIVE_TOOL, type WorkItem } from '../shared/workItems'
 import {
   createCliProfile,
   deleteCliProfile,
@@ -559,6 +559,9 @@ function workItemDeps(): WorkItemDeps {
     }
   }
 }
+
+/** WI detectado por pasta|branch nesta execução (null = a branch não tem WI). */
+const detectedWorkItems = new Map<string, WorkItem | null>()
 
 function allMcpServers() {
   return [...settings.mcpServers, ...pluginMcpServers(settings.plugins?.installed)]
@@ -1315,16 +1318,25 @@ function registerIpc(): void {
     if (!isCliAgentId(agent)) throw new Error('CLI desconhecido.')
     return updateCli(agent, settings.terminal)
   })
+  ipcMain.handle('work-items:providers', () => workItemDeps().providers())
   ipcMain.handle('work-items:list', () => listActiveWorkItems(workItemDeps()))
-  ipcMain.handle('work-items:get', (_event, id: unknown, repo: unknown) =>
-    getWorkItemById(workItemDeps(), String(id ?? ''), typeof repo === 'string' && repo ? repo : null)
-  )
+  ipcMain.handle('work-items:get', async (_event, id: unknown, folder: unknown) => {
+    const info = typeof folder === 'string' && folder ? await readProjectInfo(folder) : null
+    return getWorkItemById(workItemDeps(), String(id ?? ''), info?.repo ?? null)
+  })
   ipcMain.handle('work-items:detect', async (_event, folder: unknown) => {
     if (typeof folder !== 'string' || !folder) return null
     const deps = workItemDeps()
     if (deps.providers().length === 0) return null
     const [info, branch] = await Promise.all([readProjectInfo(folder), currentGitBranch(folder)])
-    return branch ? detectWorkItem(deps, branch, info?.repo ?? null) : null
+    if (!branch) return null
+    // uma consulta por pasta e branch nesta execução: trocar de conversa não chama a API de novo
+    const key = `${folder}|${branch}`
+    const cached = detectedWorkItems.get(key)
+    if (cached !== undefined) return cached
+    const found = await detectWorkItem(deps, branch, info?.repo ?? null)
+    detectedWorkItems.set(key, found)
+    return found
   })
   ipcMain.handle('team:get', () => getTeam(session))
   ipcMain.handle('team:add', (_event, code: unknown, name: unknown) => {
@@ -1345,8 +1357,8 @@ function registerIpc(): void {
     teamSync.restartPresence()
     return state
   })
-  ipcMain.handle('team-sync:focus', (_event, folder: unknown) =>
-    teamSync.focus(typeof folder === 'string' && folder ? folder : null)
+  ipcMain.handle('team-sync:focus', (_event, folder: unknown, workItem: unknown) =>
+    teamSync.focus(typeof folder === 'string' && folder ? folder : null, isWorkItemRef(workItem) ? workItem : null)
   )
   ipcMain.handle('team-sync:dismiss', (_event, id: unknown) => teamSync.dismiss(String(id ?? '')))
   ipcMain.handle('team-sync:serve', (_event, folder: unknown, devCommand: unknown) => {

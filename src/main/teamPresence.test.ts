@@ -157,4 +157,18 @@ describe('TeamPresence', () => {
     await bia.presence.setFocus(null)
     await waitFor(() => ana.presence.peers().length === 0)
   })
+
+  it('o WI da conversa chega ao colega, mesmo sem projeto', async () => {
+    const relay = await startRelay()
+    const ana = person(relay, ANA, 'Ana', [BIA])
+    const bia = person(relay, BIA, 'Bia', [ANA])
+    ana.presence.start()
+    bia.presence.start()
+    const workItem = { provider: 'azure-boards', id: '1234', title: 'Corrigir login', url: 'https://dev.azure.com/o/p/_workitems/edit/1234' }
+    bia.presence.setWorkItem(workItem)
+    await waitFor(() => ana.presence.allPeers()[0]?.workItem?.id === '1234')
+    expect(ana.presence.peers()).toEqual([])
+    bia.presence.setWorkItem(null)
+    await waitFor(() => ana.presence.allPeers()[0]?.workItem === null)
+  })
 })

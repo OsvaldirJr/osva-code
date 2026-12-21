@@ -5,6 +5,7 @@ import { randomUUID } from 'crypto'
 import { spawn } from 'child_process'
 import type { SyncAuthor, TeamSyncClientState, TeamSyncState } from '../shared/teamSync'
 import type { TeamPeer } from '../shared/teamPresence'
+import type { WorkItemRef } from '../shared/workItems'
 import { pushEvent, type PeerRef, type TeamChatEvent } from '../shared/teamSyncFeed'
 import { TeamSyncClient } from './teamSyncClient'
 import { TeamSyncHost, type TeamSyncHostOptions } from './teamSyncHost'
@@ -74,6 +75,7 @@ export class TeamSyncService {
       host: this.host?.state() ?? null,
       client: this.client?.state() ?? null,
       peers: this.focusPeers(),
+      team: this.presence?.allPeers() ?? [],
       events: [...this.events]
     }
   }
@@ -87,8 +89,9 @@ export class TeamSyncService {
     this.emit()
   }
 
-  async focus(folder: string | null): Promise<void> {
+  async focus(folder: string | null, workItem: WorkItemRef | null = null): Promise<void> {
     if (!this.presence) return
+    this.presence.setWorkItem(workItem)
     if (this.presence.focus().folder === folder) return
     await this.presence.setFocus(folder)
     this.servingSeen.clear()
@@ -389,7 +392,7 @@ export class TeamSyncService {
   }
 
   private emit(): void {
-    const session = { host: this.host?.state() ?? null, client: this.client?.state() ?? null, peers: [], events: [] }
+    const session = { host: this.host?.state() ?? null, client: this.client?.state() ?? null, peers: [], team: [], events: [] }
     this.collectSessionEvents(session)
     this.syncServing(session)
     this.publish(this.state())

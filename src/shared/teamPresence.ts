@@ -6,6 +6,7 @@
 
 import nacl from 'tweetnacl'
 import { fromBase64, toBase64, utf8Decode, utf8Encode } from './remoteCrypto'
+import { isWorkItemRef, type WorkItemRef } from './workItems'
 
 export interface PresenceServing {
   /** Convite da sessão ao vivo (osvacode-team:…), só para quem recebe o recado. */
@@ -22,6 +23,8 @@ export interface TeamPeer {
   branch: string | null
   head: string
   serving: PresenceServing | null
+  /** Work Item da conversa aberta no app do colega. */
+  workItem: WorkItemRef | null
   at: string
 }
 
@@ -35,6 +38,8 @@ export interface PresenceNote {
   branch: string | null
   head: string
   serving: PresenceServing | null
+  /** WI da conversa aberta (opcional: apps antigos não mandam). */
+  workItem?: WorkItemRef | null
   at: string
 }
 
@@ -113,6 +118,7 @@ export function isPresenceNote(value: unknown): value is PresenceNote {
     (value.branch === null || typeof value.branch === 'string') &&
     typeof value.head === 'string' &&
     isServing(value.serving) &&
+    (value.workItem === undefined || value.workItem === null || isWorkItemRef(value.workItem)) &&
     typeof value.at === 'string'
   )
 }

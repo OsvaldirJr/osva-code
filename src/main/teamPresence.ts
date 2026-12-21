@@ -15,6 +15,7 @@ import {
   type TeamPeer
 } from '../shared/teamPresence'
 import { fromBase64, toBase64 } from '../shared/remoteCrypto'
+import type { WorkItemRef } from '../shared/workItems'
 
 export type { TeamPeer }
 
@@ -88,6 +89,7 @@ export class TeamPresence {
   private info: ProjectInfo | null = null
   private serving: PresenceServing | null = null
   private servingInfo: ProjectInfo | null = null
+  private workItem: WorkItemRef | null = null
   /** Chave pública (base64) de cada colega online. */
   private readonly keysOnline = new Map<string, string>()
   private readonly notes = new Map<string, PresenceNote>()
@@ -127,6 +129,13 @@ export class TeamPresence {
     this.announce()
   }
 
+  /** WI da conversa aberta: vai no próximo aviso a cada colega. */
+  setWorkItem(workItem: WorkItemRef | null): void {
+    const same = JSON.stringify(workItem) === JSON.stringify(this.workItem)
+    this.workItem = workItem
+    if (!same) this.announce()
+  }
+
   /** Servindo uma pasta: enquanto durar, o recado fala do projeto dela, mesmo com outra conversa aberta. */
   async setServing(serving: PresenceServing | null, folder: string | null = null): Promise<void> {
     this.serving = serving
@@ -135,11 +144,16 @@ export class TeamPresence {
     this.announce()
   }
 
+  /** Colegas online com projeto em foco. */
   peers(): TeamPeer[] {
+    return this.allPeers().filter((peer) => peer.project)
+  }
+
+  /** Todos os colegas online que mandaram aviso, com ou sem projeto (lista da Equipe). */
+  allPeers(): TeamPeer[] {
     const members = this.deps.members()
     const list: TeamPeer[] = []
     for (const [code, note] of this.notes) {
-      if (!note.project) continue
       const member = members.find((item) => item.code === code)
       if (!member) continue
       list.push({
@@ -150,6 +164,7 @@ export class TeamPresence {
         branch: note.branch,
         head: note.head,
         serving: note.serving,
+        workItem: note.workItem ?? null,
         at: note.at
       })
     }
@@ -268,6 +283,7 @@ export class TeamPresence {
       branch: info?.branch ?? null,
       head: info?.head ?? '',
       serving: info ? this.serving : null,
+      workItem: this.workItem,
       at: new Date().toISOString()
     }
   }

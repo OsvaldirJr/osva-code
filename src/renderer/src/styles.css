@@ -11942,3 +11942,168 @@ button.danger.small {
 .team-chat-close:hover {
   color: var(--text);
 }
+
+/* ---------- Work Item da conversa (embaixo do chat) ---------- */
+.work-item-chip {
+  position: relative;
+  display: inline-flex;
+  min-width: 0;
+}
+
+.work-item-trigger {
+  max-width: 260px;
+}
+
+.work-item-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.work-item-detected {
+  font-size: 10.5px;
+  padding: 0 5px;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  color: var(--text-dim);
+}
+
+.work-item-popover {
+  position: absolute;
+  left: 0;
+  bottom: calc(100% + 10px);
+  z-index: 40;
+  width: 340px;
+  max-height: 380px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px;
+  border-radius: 12px;
+  background: var(--bg-popover);
+  border: 1px solid var(--border-strong);
+  box-shadow: var(--shadow);
+}
+
+.work-item-search {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 6px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  color: var(--text-dim);
+}
+
+.work-item-search input {
+  flex: 1;
+  border: none;
+  background: none;
+  padding: 6px 0;
+  color: var(--text);
+  outline: none;
+}
+
+.work-item-groups {
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.work-item-group-title {
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  color: var(--text-dim);
+  padding: 2px 4px;
+}
+
+.work-item-option {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  width: 100%;
+  padding: 6px;
+  border: none;
+  border-radius: 8px;
+  background: none;
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+}
+
+.work-item-option:hover,
+.work-item-option.active {
+  background: var(--bg-hover);
+}
+
+.work-item-option-id {
+  font-variant-numeric: tabular-nums;
+  color: var(--text-dim);
+  font-size: 12px;
+  flex-shrink: 0;
+}
+
+.work-item-option-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 13px;
+}
+
+.work-item-option-state {
+  font-size: 11px;
+  color: var(--text-dim);
+  flex-shrink: 0;
+}
+
+.work-item-hint,
+.work-item-error {
+  margin: 0;
+  padding: 2px 4px;
+  font-size: 12px;
+  color: var(--text-dim);
+}
+
+.work-item-error {
+  color: var(--err);
+}
+
+.work-item-actions {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+  border-top: 1px solid var(--border);
+  padding-top: 6px;
+}
+
+/* ---------- Equipe: o que cada colega está fazendo ---------- */
+.team-peer-activity {
+  font-size: 12px;
+  color: var(--text-dim);
+}
+
+.team-peer-activity.offline {
+  opacity: 0.7;
+}
+
+.team-peer-online {
+  color: var(--ok);
+}
+
+.link-button {
+  border: none;
+  background: none;
+  padding: 0;
+  color: var(--accent);
+  cursor: pointer;
+  font: inherit;
+}
+
+.link-button:hover {
+  text-decoration: underline;
+}

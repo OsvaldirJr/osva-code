@@ -180,8 +180,9 @@ const api: OsvaCodeApi = {
     ipcRenderer.on('cli:updates-changed', listener)
     return () => ipcRenderer.removeListener('cli:updates-changed', listener)
   },
+  workItemsProviders: () => ipcRenderer.invoke('work-items:providers'),
   workItemsList: () => ipcRenderer.invoke('work-items:list'),
-  workItemsGet: (id, repo) => ipcRenderer.invoke('work-items:get', id, repo),
+  workItemsGet: (id, folder) => ipcRenderer.invoke('work-items:get', id, folder),
   workItemsDetect: (folder) => ipcRenderer.invoke('work-items:detect', folder),
   teamGet: () => ipcRenderer.invoke('team:get'),
   teamAdd: (code, name) => ipcRenderer.invoke('team:add', code, name),
@@ -199,7 +200,7 @@ const api: OsvaCodeApi = {
   teamSyncLeave: () => ipcRenderer.invoke('team-sync:leave'),
   teamSyncSync: (auto, allowNoGate) => ipcRenderer.invoke('team-sync:sync', auto, allowNoGate),
   teamSyncSetAuto: (on) => ipcRenderer.invoke('team-sync:set-auto', on),
-  teamSyncFocus: (folder) => ipcRenderer.invoke('team-sync:focus', folder),
+  teamSyncFocus: (folder, workItem) => ipcRenderer.invoke('team-sync:focus', folder, workItem ?? null),
   teamSyncDismiss: (eventId) => ipcRenderer.invoke('team-sync:dismiss', eventId),
   teamSyncServe: (folder, devCommand) => ipcRenderer.invoke('team-sync:serve', folder, devCommand),
   teamSyncUsePeer: (folder, peerCode) => ipcRenderer.invoke('team-sync:use-peer', folder, peerCode),

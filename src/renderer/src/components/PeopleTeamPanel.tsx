@@ -1,6 +1,27 @@
 import { useEffect, useState } from 'react'
 import { Check, Copy, Pencil, Plus, Radio, Trash2, UserRound, X } from 'lucide-react'
 import { normalizeTeamCode, type TeamState } from '../../../shared/team'
+import type { TeamPeer } from '../../../shared/teamPresence'
+import { useTeamSync } from '../teamSyncStore'
+
+/** O que o colega está fazendo agora: projeto, branch e Work Item (só quem está online). */
+function PeerActivity({ peer }: { peer: TeamPeer | undefined }): JSX.Element {
+  if (!peer) return <span className="team-peer-activity offline">offline</span>
+  const where = peer.repo ? `${peer.repo}${peer.branch ? ` · ${peer.branch}` : ''}` : 'sem projeto aberto'
+  return (
+    <span className="team-peer-activity">
+      <span className="team-peer-online">online</span> · {where}
+      {peer.workItem && (
+        <>
+          {' · '}
+          <button type="button" className="link-button" title={peer.workItem.url} onClick={() => void window.api.openLink(peer.workItem?.url ?? '')}>
+            WI {peer.workItem.id} · {peer.workItem.title}
+          </button>
+        </>
+      )}
+    </span>
+  )
+}
 
 function errorText(err: unknown, fallback: string): string {
   if (!(err instanceof Error)) return fallback
@@ -21,6 +42,7 @@ export function PeopleTeamPanel(): JSX.Element {
   const [editingName, setEditingName] = useState('')
   const [confirmRemove, setConfirmRemove] = useState<string | null>(null)
   const [askRelay, setAskRelay] = useState(false)
+  const { team: online } = useTeamSync()
 
   useEffect(() => {
     window.api
@@ -195,6 +217,7 @@ export function PeopleTeamPanel(): JSX.Element {
                   <span className="cli-profile-sub">
                     {member.code} · adicionado em {new Date(member.addedAt).toLocaleDateString('pt-BR')}
                   </span>
+                  {team.relay.enabled && <PeerActivity peer={online.find((peer) => peer.code === member.code)} />}
                 </div>
                 <div className="cli-profile-row-actions">
                   {editing ? (

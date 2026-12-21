@@ -50,7 +50,7 @@ import type {
   TerminalToolStatus
 } from './types'
 import type { TeamState } from './team'
-import type { WorkItem } from './workItems'
+import type { WorkItem, WorkItemRef } from './workItems'
 import type { TeamSyncState } from './teamSync'
 import type {
   MiniAppCallMethod,
@@ -267,10 +267,12 @@ export interface OsvaCodeApi {
   /** Avisa quando uma atualização (manual ou automática) começa ou termina. */
   onCliUpdatesChanged: (callback: () => void) => () => void
   /** Equipe de pessoas: código pessoal fixo deste usuário e colegas adicionados. */
+  /** Plugins que fornecem Work Items agora (servidor no ar com as duas ferramentas). */
+  workItemsProviders: () => Promise<{ id: string; name: string }[]>
   /** Meus Work Items ativos em cada plugin que fornece WIs (erro por plugin, sem esconder os outros). */
   workItemsList: () => Promise<{ provider: string; name: string; items: WorkItem[]; error: string | null }[]>
-  /** Um Work Item pelo id; `repo` = origin normalizado da pasta (para ids como #45). */
-  workItemsGet: (id: string, repo?: string) => Promise<WorkItem | null>
+  /** Um Work Item pelo id; a pasta dá o repositório (para ids como #45 do GitHub). */
+  workItemsGet: (id: string, folder?: string) => Promise<WorkItem | null>
   /** WI provável pelo nome da branch da pasta (null sem plugin, sem branch ou sem acerto). */
   workItemsDetect: (folder: string) => Promise<WorkItem | null>
   teamGet: () => Promise<TeamState>
@@ -294,7 +296,7 @@ export interface OsvaCodeApi {
   teamSyncSync: (auto: boolean, allowNoGate: boolean) => Promise<{ state: TeamSyncState; message: string | null }>
   teamSyncSetAuto: (on: boolean) => Promise<void>
   /** Pasta da conversa aberta: a presença da Equipe anuncia e procura colegas nesse projeto. */
-  teamSyncFocus: (folder: string | null) => Promise<void>
+  teamSyncFocus: (folder: string | null, workItem?: WorkItemRef | null) => Promise<void>
   /** Some com um cartão da sessão no chat. */
   teamSyncDismiss: (eventId: string) => Promise<void>
   /** "Disponibilizar para o time": abre a sessão como Host (com túnel) e anuncia aos colegas. */
