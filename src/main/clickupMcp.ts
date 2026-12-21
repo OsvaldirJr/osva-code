@@ -314,6 +314,97 @@ async function findCards(args: Json): Promise<string> {
   ].join('\n')
 }
 
+// ---------- Work Items (contrato do OsvaCode) ----------
+
+const MAX_WORK_ITEMS = 50
+
+interface WorkItemOut {
+  id: string
+  title: string
+  state: string
+  assignee: string | null
+  url: string
+}
+
+function workItemOf(task: Json): WorkItemOut {
+  const status = isRecord(task.status) ? str(task.status.status) : ''
+  const [first] = records(task.assignees)
+  return {
+    id: str(task.custom_id) || str(task.id),
+    title: str(task.name),
+    state: status,
+    assignee: first ? str(first.username) || str(first.email) || null : null,
+    url: str(task.url)
+  }
+}
+
+/** Id numérico do usuário: o dono do token ou quem tem o e-mail/id/nome informado num dos workspaces. */
+async function userIdFor(person: string, teams: Json[]): Promise<string> {
+  if (!person) {
+    const user = (await clickup('/user')).user
+    const id = isRecord(user) ? (num(user.id) ?? str(user.id)) : ''
+    if (!id) throw new Error('Não deu para descobrir o usuário do token do ClickUp.')
+    return String(id)
+  }
+  const wanted = person.trim().toLowerCase()
+  for (const team of teams) {
+    for (const member of records(team.members)) {
+      const user = isRecord(member.user) ? member.user : {}
+      const id = String(num(user.id) ?? str(user.id))
+      if ([id, str(user.email).toLowerCase(), str(user.username).toLowerCase()].includes(wanted)) return id
+    }
+  }
+  throw new Error(`Ninguém com "${person}" nos workspaces deste token do ClickUp.`)
+}
+
+async function activeWorkItems(args: Json): Promise<string> {
+  const teams = records((await clickup('/team')).teams)
+  const userId = await userIdFor(str(args.pessoa), teams)
+  const items: WorkItemOut[] = []
+  for (const team of teams) {
+    if (items.length >= MAX_WORK_ITEMS) break
+    const query = new URLSearchParams({
+      'assignees[]': userId,
+      include_closed: 'false',
+      subtasks: 'true',
+      order_by: 'updated',
+      reverse: 'false',
+      page: '0'
+    })
+    const data = await clickup(`/team/${encodeURIComponent(str(team.id))}/task?${query.toString()}`)
+    items.push(...records(data.tasks).map(workItemOf))
+  }
+  return JSON.stringify({ items: items.slice(0, MAX_WORK_ITEMS) })
+}
+
+/** Erro de "não existe" vira null; token recusado continua erro. */
+async function taskOrNull(path: string): Promise<Json | null> {
+  try {
+    return await clickup(path)
+  } catch (err) {
+    if (err instanceof Error && err.message.includes('(401)')) throw err
+    return null
+  }
+}
+
+async function workItemById(args: Json): Promise<string> {
+  const id = str(args.id).trim()
+  // id da tarefa (com ou sem "CU-"): letras e números, com pelo menos uma letra
+  const plain = /^(?:CU-)?([a-z0-9]{6,12})$/i.exec(id)
+  if (plain && /[a-z]/i.test(plain[1])) {
+    const task = await taskOrNull(`/task/${plain[1]}`)
+    return JSON.stringify({ item: task && str(task.id) ? workItemOf(task) : null })
+  }
+  // id customizado (PROJ-12): precisa do workspace
+  if (/^[A-Z][A-Z0-9]+-\d+$/i.test(id)) {
+    for (const team of records((await clickup('/team')).teams)) {
+      const task = await taskOrNull(`/task/${encodeURIComponent(id)}?custom_task_ids=true&team_id=${encodeURIComponent(str(team.id))}`)
+      if (task && str(task.id)) return JSON.stringify({ item: workItemOf(task) })
+    }
+  }
+  return JSON.stringify({ item: null })
+}
+
 // ---------- Servidor ----------
 
 interface ToolDef {
@@ -323,6 +414,28 @@ interface ToolDef {
 }
 
 const TOOLS: ToolDef[] = [
+  {
+    name: 'workitems_ativos',
+    description:
+      'Work Items do OsvaCode: tarefas não fechadas atribuídas a uma pessoa nos workspaces do token (sem "pessoa", ao dono do token). Devolve JSON { items: [{ id, title, state, assignee, url }] }.',
+    inputSchema: {
+      type: 'object',
+      properties: { pessoa: { type: 'string', description: 'E-mail, nome de usuário ou id no ClickUp (opcional).' } }
+    }
+  },
+  {
+    name: 'workitem_por_id',
+    description:
+      'Work Items do OsvaCode: busca uma tarefa pelo id (86abc12de, CU-86abc12de ou id customizado como PROJ-12). Devolve JSON { item: { id, title, state, assignee, url } | null }.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        id: { type: 'string', description: 'Id da tarefa.' },
+        repo: { type: 'string', description: 'Repositório da pasta (ignorado pelo ClickUp).' }
+      },
+      required: ['id']
+    }
+  },
   {
     name: 'conversas_do_dia',
     description:
@@ -370,6 +483,10 @@ const TOOLS: ToolDef[] = [
 
 async function runTool(name: string, args: Json): Promise<string> {
   switch (name) {
+    case 'workitems_ativos':
+      return activeWorkItems(args)
+    case 'workitem_por_id':
+      return workItemById(args)
     case 'conversas_do_dia':
       return conversationsOfDay(args)
     case 'clickup_listar_locais':

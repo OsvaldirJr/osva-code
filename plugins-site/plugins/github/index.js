@@ -203,8 +203,57 @@ const LIMIT = { type: 'integer', minimum: 1, maximum: 100, description: 'Quantos
 const PAGE = int('Página de resultados (padrão 1).')
 const STATE = str('Padrão: open.', { enum: ['open', 'closed', 'all'] })
 
+// ---------------------------------------------------------------- Work Items (contrato do OsvaCode)
+
+/** Issue no formato padrão de Work Item do OsvaCode; id = dono/repo#número. */
+function workItemView(issue) {
+  const repo = String(issue.repository_url ?? '').replace(/^https:\/\/api\.github\.com\/repos\//, '')
+  return {
+    id: `${repo}#${issue.number}`,
+    title: issue.title,
+    state: issue.state,
+    assignee: issue.assignee?.login ?? null,
+    url: issue.html_url
+  }
+}
+
+const LOGIN_RE = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$/
+
+async function activeWorkItems(a) {
+  const person = a.pessoa ? String(a.pessoa).trim().replace(/^@/, '') : ''
+  if (person && !LOGIN_RE.test(person)) throw new Error('Informe "pessoa" como o login do GitHub (ex.: ana-silva).')
+  const q = `is:open is:issue assignee:${person || '@me'}`
+  const data = await api('/search/issues', { query: { q, per_page: 50, sort: 'updated', order: 'desc' } })
+  return { items: data.items.map(workItemView) }
+}
+
+/** "dono/repo#45", ou "45"/"#45" com repo = "github.com/dono/repo" (origin da pasta). */
+function parseWorkItemId(id, repo) {
+  const full = /^([A-Za-z0-9][A-Za-z0-9-]{0,38}\/[A-Za-z0-9._-]{1,100})#(\d{1,9})$/.exec(id)
+  if (full) return { repo: full[1], number: full[2] }
+  const short = /^#?(\d{1,9})$/.exec(id)
+  const origin = /^github\.com\/([^/]+\/[^/]+)$/i.exec(String(repo ?? '').trim())
+  if (short && origin && REPO_RE.test(origin[1])) return { repo: origin[1], number: short[1] }
+  return null
+}
+
+async function workItemById(a) {
+  const parsed = parseWorkItemId(String(a.id).trim(), a.repo)
+  if (!parsed) return { item: null }
+  try {
+    return { item: workItemView(await api(`/repos/${parsed.repo}/issues/${parsed.number}`)) }
+  } catch (err) {
+    if (err instanceof Error && err.message.includes('(404)')) return { item: null }
+    throw err
+  }
+}
+
 /** [nome, descrição, propriedades, obrigatórios, execução, escreve?] */
 const DEFINITIONS = [
+  ['workitems_ativos', 'Work Items do OsvaCode: issues abertas atribuídas a uma pessoa (sem "pessoa", à conta conectada), mais recentes primeiro. Devolve JSON { items: [{ id, title, state, assignee, url }] } com id no formato dono/repo#número.',
+    { pessoa: str('Login do GitHub (opcional).') }, [], activeWorkItems],
+  ['workitem_por_id', 'Work Items do OsvaCode: busca uma issue pelo id (dono/repo#45, ou 45 com "repo"). Devolve JSON { item: { id, title, state, assignee, url } | null }.',
+    { id: str('dono/repo#número, #número ou número.'), repo: str('Origin da pasta, ex.: github.com/dono/repo (opcional).') }, ['id'], workItemById],
   ['get_me', 'Mostra qual conta do GitHub está conectada.', {}, [], async () => {
     const u = await api('/user')
     return { login: u.login, name: u.name, url: u.html_url, public_repos: u.public_repos }
