@@ -5,6 +5,8 @@ import { randomUUID } from 'crypto'
 import { spawn } from 'child_process'
 import type { SyncAuthor, TeamSyncClientState, TeamSyncState } from '../shared/teamSync'
 import type { TeamPeer } from '../shared/teamPresence'
+import type { WorkItemRef } from '../shared/workItems'
+import type { WatchInvite } from '../shared/teamWatch'
 import { pushEvent, type PeerRef, type TeamChatEvent } from '../shared/teamSyncFeed'
 import { TeamSyncClient } from './teamSyncClient'
 import { TeamSyncHost, type TeamSyncHostOptions } from './teamSyncHost'
@@ -74,6 +76,7 @@ export class TeamSyncService {
       host: this.host?.state() ?? null,
       client: this.client?.state() ?? null,
       peers: this.focusPeers(),
+      team: this.presence?.allPeers() ?? [],
       events: [...this.events]
     }
   }
@@ -87,13 +90,29 @@ export class TeamSyncService {
     this.emit()
   }
 
-  async focus(folder: string | null): Promise<void> {
+  async focus(folder: string | null, workItem: WorkItemRef | null = null): Promise<void> {
     if (!this.presence) return
+    this.presence.setWorkItem(workItem)
     if (this.presence.focus().folder === folder) return
     await this.presence.setFocus(folder)
     this.servingSeen.clear()
     // quem já está servindo o projeto aparece como cartão ao abrir a conversa
     this.peersChanged()
+  }
+
+  /** Aviso no chat (cartão efêmero), usado pela sessão compartilhada. */
+  warn(text: string): void {
+    this.addEvent({ kind: 'warn', text })
+  }
+
+  /** Convite da sessão compartilhada só leitura, por colega (null = ninguém). */
+  setWatchInvite(invite: ((code: string) => WatchInvite | null) | null): void {
+    this.presence?.setWatchInvite(invite)
+  }
+
+  /** Colega online (qualquer projeto), com o convite que ele me mandou. */
+  teamPeer(code: string): TeamPeer | null {
+    return this.presence?.allPeers().find((peer) => peer.code === code) ?? null
   }
 
   /** Um servidor local subiu nesta pasta (terminal ou ferramenta do agente). */
@@ -389,7 +408,7 @@ export class TeamSyncService {
   }
 
   private emit(): void {
-    const session = { host: this.host?.state() ?? null, client: this.client?.state() ?? null, peers: [], events: [] }
+    const session = { host: this.host?.state() ?? null, client: this.client?.state() ?? null, peers: [], team: [], events: [] }
     this.collectSessionEvents(session)
     this.syncServing(session)
     this.publish(this.state())

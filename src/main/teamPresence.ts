@@ -15,6 +15,8 @@ import {
   type TeamPeer
 } from '../shared/teamPresence'
 import { fromBase64, toBase64 } from '../shared/remoteCrypto'
+import type { WorkItemRef } from '../shared/workItems'
+import type { WatchInvite } from '../shared/teamWatch'
 
 export type { TeamPeer }
 
@@ -88,6 +90,9 @@ export class TeamPresence {
   private info: ProjectInfo | null = null
   private serving: PresenceServing | null = null
   private servingInfo: ProjectInfo | null = null
+  private workItem: WorkItemRef | null = null
+  /** Convite de sessão compartilhada para cada colega (null = esse colega não foi escolhido). */
+  private watchInvite: (code: string) => WatchInvite | null = () => null
   /** Chave pública (base64) de cada colega online. */
   private readonly keysOnline = new Map<string, string>()
   private readonly notes = new Map<string, PresenceNote>()
@@ -127,6 +132,19 @@ export class TeamPresence {
     this.announce()
   }
 
+  /** WI da conversa aberta: vai no próximo aviso a cada colega. */
+  setWorkItem(workItem: WorkItemRef | null): void {
+    const same = JSON.stringify(workItem) === JSON.stringify(this.workItem)
+    this.workItem = workItem
+    if (!same) this.announce()
+  }
+
+  /** Troca quem recebe o convite da sessão compartilhada e avisa todos na hora. */
+  setWatchInvite(invite: ((code: string) => WatchInvite | null) | null): void {
+    this.watchInvite = invite ?? (() => null)
+    this.announce()
+  }
+
   /** Servindo uma pasta: enquanto durar, o recado fala do projeto dela, mesmo com outra conversa aberta. */
   async setServing(serving: PresenceServing | null, folder: string | null = null): Promise<void> {
     this.serving = serving
@@ -135,11 +153,16 @@ export class TeamPresence {
     this.announce()
   }
 
+  /** Colegas online com projeto em foco. */
   peers(): TeamPeer[] {
+    return this.allPeers().filter((peer) => peer.project)
+  }
+
+  /** Todos os colegas online que mandaram aviso, com ou sem projeto (lista da Equipe). */
+  allPeers(): TeamPeer[] {
     const members = this.deps.members()
     const list: TeamPeer[] = []
     for (const [code, note] of this.notes) {
-      if (!note.project) continue
       const member = members.find((item) => item.code === code)
       if (!member) continue
       list.push({
@@ -150,6 +173,8 @@ export class TeamPresence {
         branch: note.branch,
         head: note.head,
         serving: note.serving,
+        workItem: note.workItem ?? null,
+        watch: note.watch ?? null,
         at: note.at
       })
     }
@@ -258,7 +283,7 @@ export class TeamPresence {
     }
   }
 
-  private note(): PresenceNote {
+  private note(code: string): PresenceNote {
     const info = (this.serving ? this.servingInfo : null) ?? this.info
     return {
       v: 1,
@@ -268,6 +293,8 @@ export class TeamPresence {
       branch: info?.branch ?? null,
       head: info?.head ?? '',
       serving: info ? this.serving : null,
+      workItem: this.workItem,
+      watch: this.watchInvite(code),
       at: new Date().toISOString()
     }
   }
@@ -276,7 +303,7 @@ export class TeamPresence {
     const ws = this.ws
     const pub = this.keysOnline.get(code)
     if (!ws || ws.readyState !== WebSocket.OPEN || !pub) return
-    const sealed = sealNote(this.note(), fromBase64(pub), this.deps.keys().secretKey)
+    const sealed = sealNote(this.note(code), fromBase64(pub), this.deps.keys().secretKey)
     ws.send(JSON.stringify({ t: 'post', to: code, nonce: sealed.nonce, box: sealed.box }))
   }
 

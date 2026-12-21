@@ -1,11 +1,110 @@
 import { useEffect, useState } from 'react'
-import { Check, Copy, Pencil, Plus, Radio, Trash2, UserRound, X } from 'lucide-react'
-import { normalizeTeamCode, type TeamState } from '../../../shared/team'
+import { Check, Copy, Pencil, Plus, Radio, ShieldAlert, ShieldCheck, Trash2, UserRound, X } from 'lucide-react'
+import { isKeyConfirmed, normalizeTeamCode, safetyCode, type TeamMember, type TeamState } from '../../../shared/team'
+import type { TeamPeer } from '../../../shared/teamPresence'
+import { useTeamSync } from '../teamSyncStore'
+import { watchPeer } from '../teamWatchStore'
+
+/** O que o colega está fazendo agora: projeto, branch e Work Item (só quem está online). */
+function PeerActivity({ peer, canWatch }: { peer: TeamPeer | undefined; canWatch: boolean }): JSX.Element {
+  const [watchError, setWatchError] = useState('')
+  if (!peer) return <span className="team-peer-activity offline">offline</span>
+  const where = peer.repo ? `${peer.repo}${peer.branch ? ` · ${peer.branch}` : ''}` : 'sem projeto aberto'
+  return (
+    <span className="team-peer-activity">
+      <span className="team-peer-online">online</span> · {where}
+      {peer.workItem && (
+        <>
+          {' · '}
+          <button type="button" className="link-button" title={peer.workItem.url} onClick={() => void window.api.openLink(peer.workItem?.url ?? '')}>
+            WI {peer.workItem.id} · {peer.workItem.title}
+          </button>
+        </>
+      )}
+      {peer.watch && canWatch && (
+        <>
+          {' · '}
+          <button
+            type="button"
+            className="link-button"
+            onClick={() => {
+              setWatchError('')
+              watchPeer(peer.code).catch((err: unknown) => setWatchError(errorText(err, 'Não deu para assistir.')))
+            }}
+          >
+            Assistir “{peer.watch.title}”
+          </button>
+        </>
+      )}
+      {watchError && <span className="cli-account-error"> {watchError}</span>}
+    </span>
+  )
+}
 
 function errorText(err: unknown, fallback: string): string {
   if (!(err instanceof Error)) return fallback
   // o Electron embrulha o erro do main: "Error invoking remote method 'x': Error: mensagem"
   return err.message.replace(/^Error invoking remote method '[^']+': (Error: )?/, '') || fallback
+}
+
+interface KeyCheckProps {
+  member: TeamMember
+  myKey: string | null
+  busy: boolean
+  onConfirm: (confirmed: boolean) => void
+  onClose: () => void
+}
+
+/** Conferência explícita: as duas pessoas comparam o mesmo código e cada uma confirma no seu app. */
+function KeyCheck({ member, myKey, busy, onConfirm, onClose }: KeyCheckProps): JSX.Element {
+  const [different, setDifferent] = useState(false)
+  if (!member.publicKey || !myKey) {
+    return (
+      <div className="team-key-check">
+        <p>A chave de {member.name} aparece quando essa pessoa ficar online com o relay da equipe ligado.</p>
+        <button type="button" className="ghost small" onClick={onClose}>
+          Fechar
+        </button>
+      </div>
+    )
+  }
+  const confirmed = isKeyConfirmed(member)
+  return (
+    <div className="team-key-check">
+      <p>
+        Compare este código com o que aparece no app de {member.name}, por chamada ou pessoalmente. Não confira por
+        mensagem enviada pelo próprio OsvaCode.
+      </p>
+      <code className="team-safety-code">{safetyCode(myKey, member.publicKey)}</code>
+      {different ? (
+        <p className="cli-account-error">
+          Não confirme. Os códigos diferentes indicam que a chave guardada não é de {member.name}: remova a pessoa e
+          adicione de novo pelo código pessoal dela.
+        </p>
+      ) : (
+        <p className="help">São iguais?</p>
+      )}
+      <div className="cli-profile-row-actions">
+        {confirmed ? (
+          <button type="button" className="ghost small" disabled={busy} onClick={() => onConfirm(false)}>
+            Desfazer confirmação
+          </button>
+        ) : (
+          <>
+            <button type="button" className="send small" disabled={busy || different} onClick={() => onConfirm(true)}>
+              <ShieldCheck size={12} /> Confirmar
+            </button>
+            <button type="button" className="ghost small" onClick={() => setDifferent(true)}>
+              São diferentes
+            </button>
+          </>
+        )}
+        <button type="button" className="ghost small" onClick={onClose}>
+          Fechar
+        </button>
+      </div>
+    </div>
+  )
 }
 
 /** Equipe de pessoas: o código pessoal (fixo) e os colegas adicionados pelo código deles. */
@@ -21,6 +120,8 @@ export function PeopleTeamPanel(): JSX.Element {
   const [editingName, setEditingName] = useState('')
   const [confirmRemove, setConfirmRemove] = useState<string | null>(null)
   const [askRelay, setAskRelay] = useState(false)
+  const { team: online } = useTeamSync()
+  const [checkingKey, setCheckingKey] = useState<string | null>(null)
 
   useEffect(() => {
     window.api
@@ -190,11 +291,34 @@ export function PeopleTeamPanel(): JSX.Element {
                   ) : (
                     <span className="cli-profile-name">
                       <UserRound size={13} /> {member.name}
+                      {isKeyConfirmed(member) ? (
+                        <span className="team-key-badge ok" title="Chave conferida pelo código de segurança">
+                          <ShieldCheck size={11} /> confirmado
+                        </span>
+                      ) : (
+                        <span className="team-key-badge" title="Confira a chave para poder compartilhar sessões">
+                          <ShieldAlert size={11} /> não confirmado
+                        </span>
+                      )}
                     </span>
                   )}
                   <span className="cli-profile-sub">
                     {member.code} · adicionado em {new Date(member.addedAt).toLocaleDateString('pt-BR')}
                   </span>
+                  {team.relay.enabled && <PeerActivity peer={online.find((peer) => peer.code === member.code)} canWatch={isKeyConfirmed(member)} />}
+                  {checkingKey === member.code && (
+                    <KeyCheck
+                      member={member}
+                      myKey={team.publicKey}
+                      busy={busy}
+                      onClose={() => setCheckingKey(null)}
+                      onConfirm={(confirmed) =>
+                        void act(() => window.api.teamConfirmKey(member.code, confirmed), 'Não deu para gravar.').then(
+                          (ok) => ok && setCheckingKey(null)
+                        )
+                      }
+                    />
+                  )}
                 </div>
                 <div className="cli-profile-row-actions">
                   {editing ? (
@@ -225,6 +349,14 @@ export function PeopleTeamPanel(): JSX.Element {
                     </>
                   ) : (
                     <>
+                      <button
+                        type="button"
+                        className="ghost small"
+                        title="Conferir a chave pelo código de segurança"
+                        onClick={() => setCheckingKey(checkingKey === member.code ? null : member.code)}
+                      >
+                        Conferir chave
+                      </button>
                       <button
                         type="button"
                         className="ghost small"

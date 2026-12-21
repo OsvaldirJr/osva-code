@@ -14,7 +14,15 @@ function peersLine(peers: TeamPeer[]): string {
   const verb = peers.length === 1 ? 'está' : 'estão'
   const branches = new Set(peers.map((peer) => peer.branch ?? ''))
   const branch = branches.size === 1 ? peers[0]?.branch : null
-  return `${names} ${verb} neste projeto agora${branch ? ` · branch ${branch}` : ''}`
+  const only = peers.length === 1 ? peers[0] : null
+  const workItem = only?.workItem ? ` · WI ${only.workItem.id} · ${only.workItem.title}` : ''
+  return `${names} ${verb} neste projeto agora${branch ? ` · branch ${branch}` : ''}${workItem}`
+}
+
+/** Uma linha por colega para a dica: branch e WI. */
+export function peerDetail(peer: TeamPeer): string {
+  const workItem = peer.workItem ? ` · WI ${peer.workItem.id} · ${peer.workItem.title}` : ''
+  return `${peer.name}: ${peer.branch ?? 'sem branch'}${workItem}`
 }
 
 /**
@@ -26,7 +34,7 @@ export function TeamChatStrip({ onOpen }: { onOpen: () => void }): JSX.Element |
   if (host?.running || client?.folder) return <TeamSyncBar onOpen={onOpen} />
   if (peers.length === 0) return null
   return (
-    <div className="team-chat-strip" title={peers.map((peer) => `${peer.name}: ${peer.branch ?? 'sem branch'}`).join('\n')}>
+    <div className="team-chat-strip" title={peers.map(peerDetail).join('\n')}>
       <Users size={13} />
       <span>{peersLine(peers)}</span>
     </div>

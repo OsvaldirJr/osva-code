@@ -384,7 +384,11 @@ export interface PluginItem {
   /** Plugin que vem com o OsvaCode e aparece no catálogo mesmo sem servidor. */
   builtin?: boolean
   enabled?: boolean
+  /** O que o plugin fornece ao app além das ferramentas (ex.: Work Items, ver shared/workItems.ts). */
+  provides?: PluginCapability[]
 }
+
+export type PluginCapability = 'workItems'
 
 export interface PluginsConfig {
   /** URL do servidor de catálogo de plugins. */

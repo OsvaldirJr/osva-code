@@ -58,6 +58,7 @@ import {
 import { listCliUpdates, startCliAutoUpdates, updateCli } from './cliUpdates'
 import {
   addTeamMember,
+  confirmTeamKey,
   getTeam,
   pinTeamKey,
   removeTeamMember,
@@ -69,6 +70,12 @@ import {
 } from './team'
 import { DevServerSeen } from './devServerSeen'
 import { TeamSyncService } from './teamSyncService'
+import { detectWorkItem, getWorkItemById, listActiveWorkItems, type WorkItemDeps } from './workItems'
+import { readProjectInfo } from './teamPresence'
+import { TeamWatchHost, type WatchContent } from './teamWatchHost'
+import { TeamWatchViewer } from './teamWatchViewer'
+import { isRemoteMessage, WATCH_DURATIONS_MIN, type TeamWatchState } from '../shared/teamWatch'
+import { isWorkItemRef, WORK_ITEM_BY_ID_TOOL, WORK_ITEMS_ACTIVE_TOOL, type WorkItem } from '../shared/workItems'
 import {
   createCliProfile,
   deleteCliProfile,
@@ -219,20 +226,56 @@ const teamSyncIdentity = (): { code: string; name: string } => ({
   code: getTeam(session).code,
   name: session?.user.name?.trim() || 'Sem nome'
 })
+/** Relay da equipe ligado (com conta): endereço base; senão null. */
+const teamRelayUrl = (): string | null => {
+  const relay = teamRelay(session)
+  return session && relay.enabled ? relay.url : null
+}
 const teamSync = new TeamSyncService(
   teamSyncIdentity,
   (state) => mainWindow?.webContents.send('team-sync:state', state),
   {
-    relayUrl: () => {
-      const relay = teamRelay(session)
-      return session && relay.enabled ? relay.url : null
-    },
+    relayUrl: teamRelayUrl,
     me: teamSyncIdentity,
     keys: () => teamKeyPair(session),
     members: () => (session ? teamMembers(session) : []),
     pin: (code, publicKey) => pinTeamKey(session, code, publicKey)
   }
 )
+// Sessão compartilhada só leitura (canal /watch do relay): quem compartilha e quem assiste.
+const teamWatchState = (): TeamWatchState => ({ host: teamWatchHost.state(), viewer: teamWatchViewer.state() })
+const publishTeamWatch = (): void => mainWindow?.webContents.send('team-watch:state', teamWatchState())
+const teamWatchHost = new TeamWatchHost({
+  relayUrl: teamRelayUrl,
+  keys: () => teamKeyPair(session),
+  members: () => (session ? teamMembers(session) : []),
+  setInvite: (invite) => teamSync.setWatchInvite(invite),
+  onChange: publishTeamWatch,
+  onWarn: (text) => teamSync.warn(text)
+})
+const teamWatchViewer = new TeamWatchViewer({
+  relayUrl: teamRelayUrl,
+  me: () => ({ code: getTeam(session).code }),
+  keys: () => teamKeyPair(session),
+  members: () => (session ? teamMembers(session) : []),
+  invite: (peerCode) => teamSync.teamPeer(peerCode)?.watch ?? null,
+  onChange: publishTeamWatch
+})
+
+/** Conteúdo da conversa compartilhada vindo da tela; o que não tiver o formato é descartado. */
+function watchContent(raw: unknown): WatchContent | null {
+  if (typeof raw !== 'object' || raw === null) return null
+  const item: Record<string, unknown> = { ...raw }
+  if (typeof item.conversationId !== 'string' || typeof item.title !== 'string' || !Array.isArray(item.messages)) return null
+  return {
+    conversationId: item.conversationId,
+    title: item.title.slice(0, 300),
+    workItem: isWorkItemRef(item.workItem) ? item.workItem : null,
+    running: item.running === true,
+    messages: item.messages.filter(isRemoteMessage)
+  }
+}
+
 // Servidor local subindo no terminal ou numa ferramenta do agente: vira pergunta no chat.
 const devServerSeen = new DevServerSeen(({ folder, url }) => void teamSync.devSeen(folder, url))
 /** Pasta de cada terminal aberto (a saída chega só com o id da sessão). */
@@ -535,6 +578,30 @@ function emitTo(requestId: string, event: StreamEvent): void {
 function activeProvider() {
   return settings.providers.find((p) => p.id === settings.activeProviderId) ?? settings.providers[0]
 }
+
+/**
+ * Plugins que fornecem Work Items: servidor no ar com as duas ferramentas de nome fixo, na ordem
+ * da lista de plugins instalados.
+ */
+function workItemDeps(): WorkItemDeps {
+  const toolOf = (provider: string, tool: string) =>
+    mcp.listNamespacedTools().find((entry) => entry.serverId === `plugin-${provider}` && entry.tool.name === tool)
+  return {
+    providers: () =>
+      (settings.plugins?.installed ?? [])
+        .filter((plugin) => plugin.enabled !== false)
+        .filter((plugin) => toolOf(plugin.id, WORK_ITEMS_ACTIVE_TOOL) && toolOf(plugin.id, WORK_ITEM_BY_ID_TOOL))
+        .map((plugin) => ({ id: plugin.id, name: plugin.name })),
+    call: (provider, tool, args) => {
+      const entry = toolOf(provider, tool)
+      if (!entry) return Promise.reject(new Error('Plugin de Work Items desconectado.'))
+      return mcp.callTool(entry.fullName, args)
+    }
+  }
+}
+
+/** WI detectado por pasta|branch nesta execução (null = a branch não tem WI). */
+const detectedWorkItems = new Map<string, WorkItem | null>()
 
 function allMcpServers() {
   return [...settings.mcpServers, ...pluginMcpServers(settings.plugins?.installed)]
@@ -1291,6 +1358,46 @@ function registerIpc(): void {
     if (!isCliAgentId(agent)) throw new Error('CLI desconhecido.')
     return updateCli(agent, settings.terminal)
   })
+  ipcMain.handle('work-items:providers', () => workItemDeps().providers())
+  ipcMain.handle('work-items:list', () => listActiveWorkItems(workItemDeps()))
+  ipcMain.handle('work-items:get', async (_event, id: unknown, folder: unknown) => {
+    const info = typeof folder === 'string' && folder ? await readProjectInfo(folder) : null
+    return getWorkItemById(workItemDeps(), String(id ?? ''), info?.repo ?? null)
+  })
+  ipcMain.handle('work-items:detect', async (_event, folder: unknown) => {
+    if (typeof folder !== 'string' || !folder) return null
+    const deps = workItemDeps()
+    if (deps.providers().length === 0) return null
+    const [info, branch] = await Promise.all([readProjectInfo(folder), currentGitBranch(folder)])
+    if (!branch) return null
+    // uma consulta por pasta e branch nesta execução: trocar de conversa não chama a API de novo
+    const key = `${folder}|${branch}`
+    const cached = detectedWorkItems.get(key)
+    if (cached !== undefined) return cached
+    const found = await detectWorkItem(deps, branch, info?.repo ?? null)
+    detectedWorkItems.set(key, found)
+    return found
+  })
+  ipcMain.handle('team-watch:state', () => teamWatchState())
+  ipcMain.handle('team-watch:start', async (_event, raw: unknown, allowed: unknown, minutes: unknown) => {
+    const content = watchContent(raw)
+    if (!content) throw new Error('Conversa inválida para compartilhar.')
+    const codes = Array.isArray(allowed) ? allowed.filter((code): code is string => typeof code === 'string') : []
+    const duration = WATCH_DURATIONS_MIN.find((value) => value === minutes) ?? 60
+    await teamWatchHost.start({ ...content, allowed: codes, minutes: duration })
+    return teamWatchState()
+  })
+  ipcMain.handle('team-watch:publish', (_event, raw: unknown) => {
+    const content = watchContent(raw)
+    if (content) teamWatchHost.publish(content)
+  })
+  ipcMain.handle('team-watch:revoke', (_event, code: unknown) => teamWatchHost.revoke(String(code ?? '')))
+  ipcMain.handle('team-watch:stop', () => teamWatchHost.stop())
+  ipcMain.handle('team-watch:watch', (_event, code: unknown) => {
+    teamWatchViewer.watch(String(code ?? ''))
+    return teamWatchState()
+  })
+  ipcMain.handle('team-watch:leave', () => teamWatchViewer.leave())
   ipcMain.handle('team:get', () => getTeam(session))
   ipcMain.handle('team:add', (_event, code: unknown, name: unknown) => {
     const state = addTeamMember(session, String(code ?? ''), String(name ?? ''))
@@ -1305,13 +1412,18 @@ function registerIpc(): void {
     teamSync.restartPresence()
     return state
   })
+  ipcMain.handle('team:confirm-key', (_event, code: unknown, confirmed: unknown) => {
+    const state = confirmTeamKey(session, String(code ?? ''), confirmed === true)
+    teamSync.restartPresence()
+    return state
+  })
   ipcMain.handle('team:set-relay', (_event, enabled: unknown, url: unknown) => {
     const state = setTeamRelay(session, enabled === true, typeof url === 'string' ? url : undefined)
     teamSync.restartPresence()
     return state
   })
-  ipcMain.handle('team-sync:focus', (_event, folder: unknown) =>
-    teamSync.focus(typeof folder === 'string' && folder ? folder : null)
+  ipcMain.handle('team-sync:focus', (_event, folder: unknown, workItem: unknown) =>
+    teamSync.focus(typeof folder === 'string' && folder ? folder : null, isWorkItemRef(workItem) ? workItem : null)
   )
   ipcMain.handle('team-sync:dismiss', (_event, id: unknown) => teamSync.dismiss(String(id ?? '')))
   ipcMain.handle('team-sync:serve', (_event, folder: unknown, devCommand: unknown) => {
@@ -1707,6 +1819,8 @@ app.on('before-quit', () => {
   stopTunnel()
   remoteHost?.shutdown()
   remoteClient.shutdown()
+  teamWatchHost.stop()
+  teamWatchViewer.leave()
   teamSync.shutdown()
   closeAllTerminals()
   closeAllCliAgents()

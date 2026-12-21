@@ -65,6 +65,12 @@ import {
 } from './components/ToolCallCard'
 import { AutoModeBadge, PermissionModeSelect, nextPermissionMode } from './components/PermissionModeSelect'
 import { GitBranchBadge } from './components/GitBranchBadge'
+import { WorkItemChip } from './components/WorkItemChip'
+import { TeamShareButton } from './components/TeamShareButton'
+import { TeamWatchBar } from './components/TeamWatchBar'
+import { TeamWatchView } from './components/TeamWatchView'
+import { TEAM_WATCH_OPEN_EVENT, useTeamWatchPublisher } from './teamWatchStore'
+import type { WorkItemRef } from '../../shared/workItems'
 import { PLAN_APPROVED_MESSAGE, PlanApproval } from './components/PlanApproval'
 import { ErrorBubble } from './components/ErrorBubble'
 import { SettingsModal, type SettingsTab } from './components/SettingsModal'
@@ -325,6 +331,8 @@ export interface Conversation {
   usage?: ConversationUsage
   /** Modo de permissão desta conversa. Ausente = o padrão das Configurações. */
   permissionMode?: PermissionMode
+  /** Work Item da conversa. Ausente = detectar pela branch; null = "Sem WI" escolhido. */
+  workItem?: WorkItemRef | null
 }
 
 export interface ConversationUsage {
@@ -1792,10 +1800,13 @@ export default function App(): JSX.Element {
   const active = conversations.find((c) => c.id === activeId) ?? null
   const activeKind = active ? conversationKind(active) : null
   const activeFolder = active?.folder ?? null
-  // a presença da Equipe acompanha a pasta da conversa aberta (efeito externo: anuncia no relay)
+  const activeWorkItem = active?.workItem ?? null
+  const activeWorkItemKey = activeWorkItem ? `${activeWorkItem.provider}|${activeWorkItem.id}|${activeWorkItem.title}` : ''
+  // a presença da Equipe acompanha a pasta e o WI da conversa aberta (efeito externo: anuncia no relay)
   useEffect(() => {
-    void window.api.teamSyncFocus(activeFolder)
-  }, [activeFolder])
+    void window.api.teamSyncFocus(activeFolder, activeWorkItem)
+    // a chave resume o WI: o objeto muda de identidade a cada gravação da conversa
+  }, [activeFolder, activeWorkItemKey])
   const openTeamSettings = (): void => {
     setSettingsTab('equipes')
     setSettingsOpen(true)
@@ -3046,6 +3057,15 @@ export default function App(): JSX.Element {
     [sendToConversation]
   )
 
+  // sessão compartilhada só leitura: manda as mudanças da conversa compartilhada aos colegas
+  useTeamWatchPublisher(conversations, running)
+  // "Assistir" vindo das Configurações: fecha o painel para a aba de quem assiste aparecer
+  useEffect(() => {
+    const onWatch = (): void => setSettingsOpen(false)
+    window.addEventListener(TEAM_WATCH_OPEN_EVENT, onWatch)
+    return () => window.removeEventListener(TEAM_WATCH_OPEN_EVENT, onWatch)
+  }, [])
+
   useRemoteMirror({
     conversations,
     running,
@@ -3334,6 +3354,17 @@ export default function App(): JSX.Element {
         cliSessions: Object.keys(otherSessions).length > 0 ? otherSessions : undefined,
         updatedAt: Date.now()
       }
+    })
+    conversationsRef.current = nextConversations
+    setConversations(nextConversations)
+  }, [])
+
+  /** WI da conversa (escolhido, detectado, "Sem WI" = null, ou de volta à detecção = undefined). */
+  const changeConversationWorkItem = useCallback((conversationId: string, workItem: WorkItemRef | null | undefined): void => {
+    const nextConversations = conversationsRef.current.map((c) => {
+      if (c.id !== conversationId) return c
+      const { workItem: _previous, ...rest } = c
+      return workItem === undefined ? rest : { ...rest, workItem }
     })
     conversationsRef.current = nextConversations
     setConversations(nextConversations)
@@ -4098,6 +4129,7 @@ export default function App(): JSX.Element {
 
   return (
     <div className="app">
+      <TeamWatchView />
       <div className="app-body">
       {settings && (
         <Sidebar
@@ -4459,6 +4491,7 @@ export default function App(): JSX.Element {
           </div>
         )}
         {section === 'chats' && <TeamChatStrip onOpen={openTeamSettings} />}
+        {section === 'chats' && <TeamWatchBar />}
         {section === 'chats' && (
         <>
         {agentStage ? (
@@ -5147,6 +5180,16 @@ export default function App(): JSX.Element {
                 </button>
               )}
               {activeKind === 'dev' && <GitBranchBadge folder={active?.folder} busy={busy} />}
+              {activeKind === 'dev' && active && (
+                <WorkItemChip
+                  key={active.id}
+                  folder={active.folder}
+                  workItem={active.workItem}
+                  busy={busy}
+                  onChange={(workItem) => changeConversationWorkItem(active.id, workItem)}
+                />
+              )}
+              {activeKind === 'dev' && active && <TeamShareButton conversation={active} running={busy} />}
               {activeKind === 'dev' && !terminalModeActive && <PermissionModeSelect mode={mode} onChange={setMode} />}
             </div>
             <div className="composer-usage" ref={usageRef}>

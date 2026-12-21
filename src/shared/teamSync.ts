@@ -132,6 +132,8 @@ export interface TeamSyncState {
   client: TeamSyncClientState | null
   /** Colegas da Equipe no mesmo projeto da conversa em foco. */
   peers: TeamPeer[]
+  /** Todos os colegas da Equipe online (qualquer projeto), com o WI de cada um. */
+  team: TeamPeer[]
   /** Acontecimentos para o chat (cartões efêmeros). */
   events: TeamChatEvent[]
 }

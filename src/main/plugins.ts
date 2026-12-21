@@ -6,6 +6,7 @@ import { basename, dirname, isAbsolute, join, relative, resolve } from 'path'
 import { promisify } from 'util'
 import { gunzip } from 'zlib'
 import { missingPluginSettings } from '../shared/types'
+import { normalizeProvides } from '../shared/workItems'
 import type { McpServerConfig, PluginCatalogResult, PluginItem, PluginSetting } from '../shared/types'
 
 const gunzipAsync = promisify(gunzip)
@@ -23,6 +24,7 @@ export const BUILTIN_PLUGINS: PluginItem[] = [
     author: 'OsvaCode',
     category: 'Produtividade',
     builtin: true,
+    provides: ['workItems'],
     mcp: { command: `${BUILTIN_PREFIX}clickup`, args: [] },
     settings: [
       {
@@ -118,6 +120,7 @@ export function normalizePlugin(entry: unknown): PluginItem | null {
   }
 
   const settings = normalizeSettings(obj.settings)
+  const provides = normalizeProvides(obj.provides)
 
   return {
     id,
@@ -128,7 +131,8 @@ export function normalizePlugin(entry: unknown): PluginItem | null {
     ...(category ? { category } : {}),
     ...(logo ? { logo } : {}),
     ...(mcp ? { mcp } : {}),
-    ...(settings.length > 0 ? { settings } : {})
+    ...(settings.length > 0 ? { settings } : {}),
+    ...(provides.length > 0 ? { provides } : {})
   }
 }
 

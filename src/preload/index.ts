@@ -16,6 +16,7 @@ import type {
 } from '../shared/remote'
 import type { UpdateStatus } from '../shared/updates'
 import type { TeamSyncState } from '../shared/teamSync'
+import type { TeamWatchState } from '../shared/teamWatch'
 
 const api: OsvaCodeApi = {
   getSettings: () => ipcRenderer.invoke('settings:get'),
@@ -180,10 +181,15 @@ const api: OsvaCodeApi = {
     ipcRenderer.on('cli:updates-changed', listener)
     return () => ipcRenderer.removeListener('cli:updates-changed', listener)
   },
+  workItemsProviders: () => ipcRenderer.invoke('work-items:providers'),
+  workItemsList: () => ipcRenderer.invoke('work-items:list'),
+  workItemsGet: (id, folder) => ipcRenderer.invoke('work-items:get', id, folder),
+  workItemsDetect: (folder) => ipcRenderer.invoke('work-items:detect', folder),
   teamGet: () => ipcRenderer.invoke('team:get'),
   teamAdd: (code, name) => ipcRenderer.invoke('team:add', code, name),
   teamRename: (code, name) => ipcRenderer.invoke('team:rename', code, name),
   teamRemove: (code) => ipcRenderer.invoke('team:remove', code),
+  teamConfirmKey: (code, confirmed) => ipcRenderer.invoke('team:confirm-key', code, confirmed),
   teamSetRelay: (enabled, url) => ipcRenderer.invoke('team:set-relay', enabled, url),
   teamSyncGetState: () => ipcRenderer.invoke('team-sync:state'),
   teamSyncHostStart: (opts) => ipcRenderer.invoke('team-sync:host-start', opts),
@@ -196,11 +202,23 @@ const api: OsvaCodeApi = {
   teamSyncLeave: () => ipcRenderer.invoke('team-sync:leave'),
   teamSyncSync: (auto, allowNoGate) => ipcRenderer.invoke('team-sync:sync', auto, allowNoGate),
   teamSyncSetAuto: (on) => ipcRenderer.invoke('team-sync:set-auto', on),
-  teamSyncFocus: (folder) => ipcRenderer.invoke('team-sync:focus', folder),
+  teamSyncFocus: (folder, workItem) => ipcRenderer.invoke('team-sync:focus', folder, workItem ?? null),
   teamSyncDismiss: (eventId) => ipcRenderer.invoke('team-sync:dismiss', eventId),
   teamSyncServe: (folder, devCommand) => ipcRenderer.invoke('team-sync:serve', folder, devCommand),
   teamSyncUsePeer: (folder, peerCode) => ipcRenderer.invoke('team-sync:use-peer', folder, peerCode),
   teamSyncPull: (folder) => ipcRenderer.invoke('team-sync:pull', folder),
+  teamWatchGetState: () => ipcRenderer.invoke('team-watch:state'),
+  teamWatchStart: (content, allowed, minutes) => ipcRenderer.invoke('team-watch:start', content, allowed, minutes),
+  teamWatchPublish: (content) => ipcRenderer.invoke('team-watch:publish', content),
+  teamWatchRevoke: (code) => ipcRenderer.invoke('team-watch:revoke', code),
+  teamWatchStop: () => ipcRenderer.invoke('team-watch:stop'),
+  teamWatchWatch: (code) => ipcRenderer.invoke('team-watch:watch', code),
+  teamWatchLeave: () => ipcRenderer.invoke('team-watch:leave'),
+  onTeamWatchState: (callback) => {
+    const listener = (_event: Electron.IpcRendererEvent, state: TeamWatchState): void => callback(state)
+    ipcRenderer.on('team-watch:state', listener)
+    return () => ipcRenderer.removeListener('team-watch:state', listener)
+  },
   onTeamSyncState: (callback) => {
     const listener = (_event: Electron.IpcRendererEvent, state: TeamSyncState): void => callback(state)
     ipcRenderer.on('team-sync:state', listener)

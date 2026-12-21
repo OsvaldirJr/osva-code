@@ -1,6 +1,6 @@
 {
   "name": "osvacode-plugin-github",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Plugin do OsvaCode que conecta os agentes ao GitHub (servidor MCP, sem dependências)",
   "type": "module",
   "bin": {

@@ -50,7 +50,11 @@ import type {
   TerminalToolStatus
 } from './types'
 import type { TeamState } from './team'
+import type { WorkItem, WorkItemRef } from './workItems'
 import type { TeamSyncState } from './teamSync'
+import type { TeamWatchState } from './teamWatch'
+import type { RemoteMessage } from './remote'
+
 import type {
   MiniAppCallMethod,
   MiniAppImportPreview,
@@ -67,6 +71,15 @@ import type {
   RemoteSnapshot
 } from './remote'
 import type { UpdateStatus } from './updates'
+
+/** O que a tela manda da conversa compartilhada. */
+export interface TeamWatchContent {
+  conversationId: string
+  title: string
+  workItem: WorkItemRef | null
+  running: boolean
+  messages: RemoteMessage[]
+}
 
 /** API exposta pelo preload em window.api. */
 export interface OsvaCodeApi {
@@ -266,12 +279,22 @@ export interface OsvaCodeApi {
   /** Avisa quando uma atualização (manual ou automática) começa ou termina. */
   onCliUpdatesChanged: (callback: () => void) => () => void
   /** Equipe de pessoas: código pessoal fixo deste usuário e colegas adicionados. */
+  /** Plugins que fornecem Work Items agora (servidor no ar com as duas ferramentas). */
+  workItemsProviders: () => Promise<{ id: string; name: string }[]>
+  /** Meus Work Items ativos em cada plugin que fornece WIs (erro por plugin, sem esconder os outros). */
+  workItemsList: () => Promise<{ provider: string; name: string; items: WorkItem[]; error: string | null }[]>
+  /** Um Work Item pelo id; a pasta dá o repositório (para ids como #45 do GitHub). */
+  workItemsGet: (id: string, folder?: string) => Promise<WorkItem | null>
+  /** WI provável pelo nome da branch da pasta (null sem plugin, sem branch ou sem acerto). */
+  workItemsDetect: (folder: string) => Promise<WorkItem | null>
   teamGet: () => Promise<TeamState>
   teamAdd: (code: string, name: string) => Promise<TeamState>
   teamRename: (code: string, name: string) => Promise<TeamState>
   teamRemove: (code: string) => Promise<TeamState>
   /** Liga/desliga o relay da equipe (obrigatório para adicionar pessoas); url vazia = o da VPS. */
   teamSetRelay: (enabled: boolean, url?: string) => Promise<TeamState>
+  /** Marca/desmarca a chave do colega como conferida pelo código de segurança. */
+  teamConfirmKey: (code: string, confirmed: boolean) => Promise<TeamState>
   /** Sessão ao vivo em equipe: Host roda o projeto e recebe os envios validados dos participantes. */
   teamSyncGetState: () => Promise<TeamSyncState>
   teamSyncHostStart: (opts: { folder: string; devCommand: string; port?: number; useTunnel: boolean }) => Promise<TeamSyncState>
@@ -287,7 +310,7 @@ export interface OsvaCodeApi {
   teamSyncSync: (auto: boolean, allowNoGate: boolean) => Promise<{ state: TeamSyncState; message: string | null }>
   teamSyncSetAuto: (on: boolean) => Promise<void>
   /** Pasta da conversa aberta: a presença da Equipe anuncia e procura colegas nesse projeto. */
-  teamSyncFocus: (folder: string | null) => Promise<void>
+  teamSyncFocus: (folder: string | null, workItem?: WorkItemRef | null) => Promise<void>
   /** Some com um cartão da sessão no chat. */
   teamSyncDismiss: (eventId: string) => Promise<void>
   /** "Disponibilizar para o time": abre a sessão como Host (com túnel) e anuncia aos colegas. */
@@ -297,6 +320,18 @@ export interface OsvaCodeApi {
   /** git pull --ff-only na pasta, para ficar no mesmo commit do colega. */
   teamSyncPull: (folder: string) => Promise<{ ok: boolean; output: string }>
   onTeamSyncState: (callback: (state: TeamSyncState) => void) => () => void
+  /** Sessão compartilhada só leitura: estado de quem compartilha e de quem assiste. */
+  teamWatchGetState: () => Promise<TeamWatchState>
+  /** Compartilha a conversa com os colegas escolhidos (só os de chave confirmada entram). */
+  teamWatchStart: (content: TeamWatchContent, allowed: string[], minutes: number) => Promise<TeamWatchState>
+  /** A conversa compartilhada mudou (o main junta e manda no máximo a cada 250 ms). */
+  teamWatchPublish: (content: TeamWatchContent) => Promise<void>
+  teamWatchRevoke: (code: string) => Promise<void>
+  teamWatchStop: () => Promise<void>
+  /** Assiste à sessão que o colega compartilhou comigo. */
+  teamWatchWatch: (code: string) => Promise<TeamWatchState>
+  teamWatchLeave: () => Promise<void>
+  onTeamWatchState: (callback: (state: TeamWatchState) => void) => () => void
   terminalStart: (input: {
     sessionId: string
     target: TerminalTarget

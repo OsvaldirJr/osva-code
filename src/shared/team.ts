@@ -7,7 +7,9 @@
  * Funções puras: o main gera e guarda o código; a tela só valida e formata.
  */
 
+import nacl from 'tweetnacl'
 import { REMOTE_DEFAULT_RELAY_URL } from './remote'
+import { utf8Encode } from './remoteCrypto'
 
 const ALPHABET = '0123456789ABCDEFGHJKMNPQRSTVWXYZ'
 const DATA_LENGTH = 9
@@ -19,6 +21,8 @@ export interface TeamMember {
   addedAt: string
   /** Chave pública (nacl.box, base64) guardada na primeira vez que o colega apareceu no relay. */
   publicKey?: string
+  /** A chave que as duas pessoas conferiram pelo código de segurança e marcaram como confirmada. */
+  confirmedKey?: string
 }
 
 /** Relay da equipe: por onde os colegas se acham (separado do acesso remoto por código). */
@@ -56,6 +60,30 @@ export interface TeamState {
   linkedToAccount: boolean
   members: TeamMember[]
   relay: TeamRelay
+  /** Minha chave pública da equipe (base64); null até ser gerada. */
+  publicKey: string | null
+}
+
+/** Confirmado = a chave conferida é a mesma guardada agora (chave trocada perde a confirmação). */
+export function isKeyConfirmed(member: TeamMember): boolean {
+  return Boolean(member.publicKey && member.confirmedKey === member.publicKey)
+}
+
+/**
+ * Código de segurança que as duas pessoas comparam (por chamada ou pessoalmente): SHA-512 das
+ * duas chaves em ordem, primeiros 100 bits em Crockford base32, `XXXXX-XXXXX-XXXXX-XXXXX`.
+ * 100 bits: quem controla o relay não consegue gerar uma chave falsa que dê o mesmo código.
+ */
+export function safetyCode(keyA: string, keyB: string): string {
+  const [first, second] = [keyA, keyB].sort()
+  const hash = nacl.hash(utf8Encode(`osvacode-team-safety\n${first}\n${second}`))
+  let out = ''
+  for (let index = 0; index < 20; index++) {
+    let value = 0
+    for (let bit = index * 5; bit < index * 5 + 5; bit++) value = (value << 1) | ((hash[bit >> 3] >> (7 - (bit & 7))) & 1)
+    out += ALPHABET[value]
+  }
+  return out.match(/.{5}/g)?.join('-') ?? out
 }
 
 function checkChar(values: number[]): string {
@@ -120,7 +148,14 @@ export function normalizeTeamMembers(raw: unknown): TeamMember[] {
     if (!code || seen.has(code)) continue
     seen.add(code)
     const publicKey = 'publicKey' in item && typeof item.publicKey === 'string' ? item.publicKey : undefined
-    members.push({ code, name: item.name.trim() || code, addedAt: item.addedAt, ...(publicKey ? { publicKey } : {}) })
+    const confirmedKey = 'confirmedKey' in item && typeof item.confirmedKey === 'string' ? item.confirmedKey : undefined
+    members.push({
+      code,
+      name: item.name.trim() || code,
+      addedAt: item.addedAt,
+      ...(publicKey ? { publicKey } : {}),
+      ...(confirmedKey ? { confirmedKey } : {})
+    })
   }
   return members
 }

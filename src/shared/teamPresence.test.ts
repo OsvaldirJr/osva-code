@@ -70,4 +70,20 @@ describe('recado cifrado', () => {
     expect(isPresenceNote({ ...note, serving: { previewUrl: null } })).toBe(false)
     expect(isPresenceNote({ ...note, serving: null })).toBe(true)
   })
+
+  it('WI é opcional e validado', () => {
+    const workItem = { provider: 'azure-boards', id: '1234', title: 'Corrigir login', url: 'https://dev.azure.com/o/p/_workitems/edit/1234' }
+    expect(isPresenceNote({ ...note, workItem })).toBe(true)
+    expect(isPresenceNote({ ...note, workItem: null })).toBe(true)
+    expect(isPresenceNote(note)).toBe(true)
+    expect(isPresenceNote({ ...note, workItem: { id: '1' } })).toBe(false)
+    expect(isPresenceNote({ ...note, workItem: { ...workItem, url: 'javascript:alert(1)' } })).toBe(false)
+  })
+
+  it('convite de sessão compartilhada é opcional e validado', () => {
+    const watch = { room: 'abcdefghijklmnopqrstuv', title: 'Corrigir login', expiresAt: '2026-12-21T10:00:00.000Z' }
+    expect(isPresenceNote({ ...note, watch })).toBe(true)
+    expect(isPresenceNote({ ...note, watch: null })).toBe(true)
+    expect(isPresenceNote({ ...note, watch: { room: 'x' } })).toBe(false)
+  })
 })
