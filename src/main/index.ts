@@ -58,6 +58,7 @@ import {
 import { listCliUpdates, startCliAutoUpdates, updateCli } from './cliUpdates'
 import {
   addTeamMember,
+  confirmTeamKey,
   getTeam,
   pinTeamKey,
   removeTeamMember,
@@ -1349,6 +1350,11 @@ function registerIpc(): void {
   )
   ipcMain.handle('team:remove', (_event, code: unknown) => {
     const state = removeTeamMember(session, String(code ?? ''))
+    teamSync.restartPresence()
+    return state
+  })
+  ipcMain.handle('team:confirm-key', (_event, code: unknown, confirmed: unknown) => {
+    const state = confirmTeamKey(session, String(code ?? ''), confirmed === true)
     teamSync.restartPresence()
     return state
   })

@@ -12107,3 +12107,43 @@ button.danger.small {
 .link-button:hover {
   text-decoration: underline;
 }
+
+/* ---------- Equipe: conferência de chave ---------- */
+.team-key-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  margin-left: 6px;
+  padding: 0 6px;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  font-size: 10.5px;
+  color: var(--text-dim);
+}
+
+.team-key-badge.ok {
+  color: var(--ok);
+  border-color: var(--ok);
+}
+
+.team-key-check {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 8px;
+  padding: 10px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+}
+
+.team-key-check p {
+  margin: 0;
+  font-size: 12.5px;
+}
+
+.team-safety-code {
+  font-size: 16px;
+  letter-spacing: 0.06em;
+  font-variant-numeric: tabular-nums;
+  user-select: all;
+}

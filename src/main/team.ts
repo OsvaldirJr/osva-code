@@ -118,12 +118,42 @@ function entryFor(session: AuthSession | null): { data: TeamFile; key: string; e
 }
 
 function toState(session: AuthSession | null, entry: TeamEntry): TeamState {
-  return { code: entry.code, linkedToAccount: isLinked(session), members: entry.members, relay: entry.relay }
+  return {
+    code: entry.code,
+    linkedToAccount: isLinked(session),
+    members: entry.members,
+    relay: entry.relay,
+    publicKey: entry.keys?.publicKey ?? null
+  }
 }
 
 export function getTeam(session: AuthSession | null): TeamState {
+  teamKeyPair(session) // a tela mostra o código de segurança, que precisa da minha chave
   const { entry } = entryFor(session)
   return toState(session, entry)
+}
+
+/**
+ * Marca (ou desmarca) a chave do colega como conferida pelo código de segurança. Só vale para a
+ * chave guardada agora: se ela mudar, a confirmação cai sozinha.
+ */
+export function confirmTeamKey(session: AuthSession | null, rawCode: string, confirmed: boolean): TeamState {
+  const { data, key, entry } = entryFor(session)
+  const code = normalizeTeamCode(rawCode)
+  const member = entry.members.find((item) => item.code === code)
+  if (!member) throw new Error('Essa pessoa não está na sua equipe.')
+  if (confirmed && !member.publicKey) throw new Error('A chave aparece quando a pessoa ficar online pela primeira vez.')
+  const next: TeamEntry = {
+    ...entry,
+    members: entry.members.map((item) => {
+      if (item.code !== code) return item
+      const { confirmedKey: _old, ...rest } = item
+      return confirmed && item.publicKey ? { ...rest, confirmedKey: item.publicKey } : rest
+    })
+  }
+  data.users[key] = next
+  writeFile(data)
+  return toState(session, next)
 }
 
 export function addTeamMember(session: AuthSession | null, rawCode: string, rawName: string): TeamState {

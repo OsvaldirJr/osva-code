@@ -188,6 +188,7 @@ const api: OsvaCodeApi = {
   teamAdd: (code, name) => ipcRenderer.invoke('team:add', code, name),
   teamRename: (code, name) => ipcRenderer.invoke('team:rename', code, name),
   teamRemove: (code) => ipcRenderer.invoke('team:remove', code),
+  teamConfirmKey: (code, confirmed) => ipcRenderer.invoke('team:confirm-key', code, confirmed),
   teamSetRelay: (enabled, url) => ipcRenderer.invoke('team:set-relay', enabled, url),
   teamSyncGetState: () => ipcRenderer.invoke('team-sync:state'),
   teamSyncHostStart: (opts) => ipcRenderer.invoke('team-sync:host-start', opts),
