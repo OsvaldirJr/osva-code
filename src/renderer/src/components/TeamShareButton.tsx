@@ -28,11 +28,17 @@ export function TeamShareButton({ conversation, running }: TeamShareButtonProps)
   const [error, setError] = useState('')
   const wrapRef = useRef<HTMLDivElement>(null)
 
+  // Recarrega ao abrir: a chave pode ter sido confirmada depois que a tela montou. Ao abrir, a
+  // escolha inicial (todos os confirmados) sai da lista recém-carregada, não da antiga.
   useEffect(() => {
     let alive = true
     void window.api
       .teamGet()
-      .then((state) => alive && setTeam(state))
+      .then((state) => {
+        if (!alive) return
+        setTeam(state)
+        if (open) setChosen(state.members.filter(isKeyConfirmed).map((member) => member.code))
+      })
       .catch(() => undefined)
     return () => {
       alive = false
@@ -50,10 +56,8 @@ export function TeamShareButton({ conversation, running }: TeamShareButtonProps)
 
   if (!team?.relay.enabled || team.members.length === 0) return null
   const sharingThis = host?.conversationId === conversation.id
-  const confirmed = team.members.filter(isKeyConfirmed)
-
   const openDialog = (): void => {
-    setChosen(confirmed.map((member) => member.code))
+    setChosen(team.members.filter(isKeyConfirmed).map((member) => member.code))
     setError('')
     setOpen(true)
   }
