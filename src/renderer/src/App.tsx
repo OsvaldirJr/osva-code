@@ -5169,6 +5169,7 @@ export default function App(): JSX.Element {
               {activeKind === 'dev' && <GitBranchBadge folder={active?.folder} busy={busy} />}
               {activeKind === 'dev' && active && (
                 <WorkItemChip
+                  key={active.id}
                   folder={active.folder}
                   workItem={active.workItem}
                   busy={busy}

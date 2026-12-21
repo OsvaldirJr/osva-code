@@ -38,16 +38,22 @@ export function WorkItemChip({ folder, workItem, busy, onChange }: WorkItemChipP
   const onChangeRef = useRef(onChange)
   onChangeRef.current = onChange
 
+  // os plugins sobem em segundo plano depois que o app abre: confere de novo até aparecer um
   useEffect(() => {
     let alive = true
-    void window.api
-      .workItemsProviders()
-      .then((list) => alive && setHasProviders(list.length > 0))
-      .catch(() => undefined)
+    const check = (): void => {
+      void window.api
+        .workItemsProviders()
+        .then((list) => alive && setHasProviders(list.length > 0))
+        .catch(() => undefined)
+    }
+    check()
+    const timer = hasProviders ? null : window.setInterval(check, 15_000)
     return () => {
       alive = false
+      if (timer !== null) window.clearInterval(timer)
     }
-  }, [open, folder])
+  }, [open, folder, hasProviders])
 
   useEffect(() => {
     const onCheckout = (): void => setCheckout((value) => value + 1)
