@@ -30,7 +30,7 @@ sudo apt-get install -y nodejs
 ```bash
 sudo useradd --system --home /opt/osvacode-relay --shell /usr/sbin/nologin osvarelay
 sudo mkdir -p /opt/osvacode-relay
-# copie server.js, package.json e favicon.ico desta pasta para /opt/osvacode-relay (scp, git, etc.)
+# copie server.js, team.js, watch.js, package.json e favicon.ico desta pasta para /opt/osvacode-relay (scp, git, etc.)
 cd /opt/osvacode-relay
 sudo npm install --omit=dev
 sudo chown -R osvarelay:osvarelay /opt/osvacode-relay
@@ -154,5 +154,17 @@ manda a cada um um recado cifrado (`nacl.box`) dizendo em que projeto está e se
 projeto para o time. O relay só entrega: não abre os recados, não sabe o projeto de ninguém e
 não guarda nada em disco (os recados somem quando o remetente desconecta). Código em `team.js`.
 
-Atualizar uma VPS que já roda o relay: copie `server.js` e `team.js` e reinicie o serviço
-(`sudo systemctl restart osvacode-relay`). Não há dependência nova.
+## Sessão compartilhada só leitura (`/watch`)
+
+Um colega pode **assistir** a uma conversa de outro, sem poder mexer em nada. Quem compartilha
+abre uma sala (`open`); o id dela vai só no aviso de presença cifrado para os colegas escolhidos.
+O espectador entra (`join`) e o relay avisa o host, que manda um quadro cifrado (`nacl.box` com a
+chave guardada e confirmada daquele colega) para cada espectador (`to` → `frame`). O espectador só
+pode mandar recados pequenos (`up`, até 1 KB); o host pode derrubar um espectador (`kick`).
+
+Limites: 8 espectadores por sala, 5 salas por IP, quadro de até 256 KB, 40 quadros/s do host e
+5/s do espectador, espectador com mais de 1 MB na fila é desconectado. O relay não abre nada nem
+guarda nada em disco. Código em `watch.js`.
+
+Atualizar uma VPS que já roda o relay: copie `server.js`, `team.js` e `watch.js` e reinicie o
+serviço (`sudo systemctl restart osvacode-relay`). Não há dependência nova.

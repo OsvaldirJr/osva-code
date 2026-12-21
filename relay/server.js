@@ -19,6 +19,7 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { WebSocketServer, WebSocket } from 'ws'
 import { createTeamHub } from './team.js'
+import { createWatchHub } from './watch.js'
 
 const PORT = Number(process.env.PORT || 8787)
 /** Por padrão só escuta localmente: o Caddy/Nginx na frente cuida do HTTPS. */
@@ -43,6 +44,10 @@ const REGISTER_PER_MINUTE = 20
 const TEAM_PER_MINUTE = 20
 /** Quadro máximo do /team: recados pequenos e cifrados. */
 const TEAM_MAX_FRAME = 32 * 1024
+/** Conexões /watch (sessão compartilhada) por IP por minuto. */
+const WATCH_PER_MINUTE = 30
+/** Quadro máximo do /watch: a caixa vai até 256 KB, mais o envelope JSON. */
+const WATCH_MAX_FRAME = 260 * 1024
 
 const OFFLINE_MESSAGE = 'O computador está desligado, sem internet ou com o OsvaCode fechado.'
 
@@ -388,6 +393,19 @@ server.on('upgrade', (request, socket, head) => {
     })
     return
   }
+  if (url.pathname === '/watch') {
+    if (rateLimited(`watch:${address}`, WATCH_PER_MINUTE)) {
+      socket.destroy()
+      return
+    }
+    watchWss.handleUpgrade(request, socket, head, (ws) => {
+      alive.set(ws, true)
+      ws.on('pong', () => alive.set(ws, true))
+      ws.on('error', () => ws.terminate())
+      handleWatch(ws, address)
+    })
+    return
+  }
   if (!['/host', '/accept', '/connect'].includes(url.pathname)) {
     socket.destroy()
     return
@@ -429,9 +447,37 @@ function handleTeam(ws) {
   ws.on('close', () => teamHub.close(conn))
 }
 
+// Sessão compartilhada só leitura entre colegas (ver watch.js).
+const watchHub = createWatchHub()
+const watchWss = new WebSocketServer({ noServer: true, maxPayload: WATCH_MAX_FRAME })
+
+/** @param {WebSocket} ws @param {string} address */
+function handleWatch(ws, address) {
+  const conn = watchHub.connect({
+    send: (msg) => sendJson(ws, msg),
+    close: (code, reason) => closeWith(ws, code, reason),
+    ip: address,
+    buffered: () => ws.bufferedAmount
+  })
+  ws.on('message', (data) => {
+    let parsed
+    try {
+      parsed = JSON.parse(data.toString())
+    } catch {
+      return
+    }
+    watchHub.message(conn, parsed)
+  })
+  ws.on('close', () => watchHub.close(conn))
+  // quem não abre nem entra numa sala logo não fica ocupando o relay
+  setTimeout(() => {
+    if (conn.role === null && ws.readyState === WebSocket.OPEN) closeWith(ws, 1008, 'sem sala')
+  }, FIRST_FRAME_TIMEOUT_MS).unref()
+}
+
 // Derruba conexões mortas (rede caiu sem fechar) e mantém proxies sem cortar por ociosidade.
 setInterval(() => {
-  for (const ws of [...wss.clients, ...teamWss.clients]) {
+  for (const ws of [...wss.clients, ...teamWss.clients, ...watchWss.clients]) {
     if (!alive.get(ws)) {
       ws.terminate()
       continue
