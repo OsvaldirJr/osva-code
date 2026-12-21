@@ -7,6 +7,7 @@
 import nacl from 'tweetnacl'
 import { fromBase64, toBase64, utf8Decode, utf8Encode } from './remoteCrypto'
 import { isWorkItemRef, type WorkItemRef } from './workItems'
+import { isWatchInvite, type WatchInvite } from './teamWatch'
 
 export interface PresenceServing {
   /** Convite da sessão ao vivo (osvacode-team:…), só para quem recebe o recado. */
@@ -25,6 +26,8 @@ export interface TeamPeer {
   serving: PresenceServing | null
   /** Work Item da conversa aberta no app do colega. */
   workItem: WorkItemRef | null
+  /** Sessão que o colega está compartilhando comigo (só vem se eu fui escolhido). */
+  watch: WatchInvite | null
   at: string
 }
 
@@ -40,6 +43,8 @@ export interface PresenceNote {
   serving: PresenceServing | null
   /** WI da conversa aberta (opcional: apps antigos não mandam). */
   workItem?: WorkItemRef | null
+  /** Convite para assistir à sessão compartilhada (opcional; só no aviso de quem foi escolhido). */
+  watch?: WatchInvite | null
   at: string
 }
 
@@ -119,6 +124,7 @@ export function isPresenceNote(value: unknown): value is PresenceNote {
     typeof value.head === 'string' &&
     isServing(value.serving) &&
     (value.workItem === undefined || value.workItem === null || isWorkItemRef(value.workItem)) &&
+    (value.watch === undefined || value.watch === null || isWatchInvite(value.watch)) &&
     typeof value.at === 'string'
   )
 }

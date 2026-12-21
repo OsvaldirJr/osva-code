@@ -79,4 +79,11 @@ describe('recado cifrado', () => {
     expect(isPresenceNote({ ...note, workItem: { id: '1' } })).toBe(false)
     expect(isPresenceNote({ ...note, workItem: { ...workItem, url: 'javascript:alert(1)' } })).toBe(false)
   })
+
+  it('convite de sessão compartilhada é opcional e validado', () => {
+    const watch = { room: 'abcdefghijklmnopqrstuv', title: 'Corrigir login', expiresAt: '2026-12-21T10:00:00.000Z' }
+    expect(isPresenceNote({ ...note, watch })).toBe(true)
+    expect(isPresenceNote({ ...note, watch: null })).toBe(true)
+    expect(isPresenceNote({ ...note, watch: { room: 'x' } })).toBe(false)
+  })
 })

@@ -6,6 +6,7 @@ import { spawn } from 'child_process'
 import type { SyncAuthor, TeamSyncClientState, TeamSyncState } from '../shared/teamSync'
 import type { TeamPeer } from '../shared/teamPresence'
 import type { WorkItemRef } from '../shared/workItems'
+import type { WatchInvite } from '../shared/teamWatch'
 import { pushEvent, type PeerRef, type TeamChatEvent } from '../shared/teamSyncFeed'
 import { TeamSyncClient } from './teamSyncClient'
 import { TeamSyncHost, type TeamSyncHostOptions } from './teamSyncHost'
@@ -97,6 +98,16 @@ export class TeamSyncService {
     this.servingSeen.clear()
     // quem já está servindo o projeto aparece como cartão ao abrir a conversa
     this.peersChanged()
+  }
+
+  /** Convite da sessão compartilhada só leitura, por colega (null = ninguém). */
+  setWatchInvite(invite: ((code: string) => WatchInvite | null) | null): void {
+    this.presence?.setWatchInvite(invite)
+  }
+
+  /** Colega online (qualquer projeto), com o convite que ele me mandou. */
+  teamPeer(code: string): TeamPeer | null {
+    return this.presence?.allPeers().find((peer) => peer.code === code) ?? null
   }
 
   /** Um servidor local subiu nesta pasta (terminal ou ferramenta do agente). */
