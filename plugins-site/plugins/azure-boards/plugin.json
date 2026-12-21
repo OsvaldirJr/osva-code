@@ -1,0 +1,37 @@
+{
+  "id": "azure-boards",
+  "name": "Azure Boards",
+  "description": "Traz os seus Work Items do Azure Boards para o OsvaCode: cada conversa pode ficar ligada a um WI (escolhido na lista ou detectado pelo nome da branch) e a Equipe vê em qual WI cada pessoa está. Só leitura; o token só é enviado à sua organização do Azure DevOps.",
+  "version": "1.0.0",
+  "author": "OsvaCode",
+  "category": "Integrações",
+  "provides": ["workItems"],
+  "logo": "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNCAyNCI+PHJlY3QgeD0iMiIgeT0iMyIgd2lkdGg9IjIwIiBoZWlnaHQ9IjE4IiByeD0iMyIgZmlsbD0iIzAwNzhENCIvPjxyZWN0IHg9IjUiIHk9IjYiIHdpZHRoPSI0IiBoZWlnaHQ9IjEyIiByeD0iMSIgZmlsbD0iI2ZmZiIvPjxyZWN0IHg9IjEwIiB5PSI2IiB3aWR0aD0iNCIgaGVpZ2h0PSI4IiByeD0iMSIgZmlsbD0iI2ZmZiIvPjxyZWN0IHg9IjE1IiB5PSI2IiB3aWR0aD0iNCIgaGVpZ2h0PSI1IiByeD0iMSIgZmlsbD0iI2ZmZiIvPjwvc3ZnPgo=",
+  "mcp": {
+    "command": "npx",
+    "args": ["-y", "https://plugins.osvacode.tech/pacotes/osvacode-plugin-azure-boards-1.0.0.tgz"]
+  },
+  "settings": [
+    {
+      "key": "AZURE_DEVOPS_ORG_URL",
+      "label": "Endereço da organização",
+      "required": true,
+      "placeholder": "https://dev.azure.com/minha-org",
+      "help": "O endereço que aparece no navegador ao abrir o Azure DevOps, até o nome da organização."
+    },
+    {
+      "key": "AZURE_DEVOPS_PROJECT",
+      "label": "Projeto (opcional)",
+      "placeholder": "Meu Projeto",
+      "help": "Mostra só os Work Items deste projeto. Vazio = todos os projetos da organização."
+    },
+    {
+      "key": "AZURE_DEVOPS_PAT",
+      "label": "Token de acesso pessoal (PAT)",
+      "secret": true,
+      "required": true,
+      "placeholder": "token do Azure DevOps",
+      "help": "No Azure DevOps: User settings → Personal access tokens → New Token, com o escopo Work Items: Read."
+    }
+  ]
+}
