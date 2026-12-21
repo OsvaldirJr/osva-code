@@ -50,6 +50,7 @@ import type {
   TerminalToolStatus
 } from './types'
 import type { TeamState } from './team'
+import type { WorkItem } from './workItems'
 import type { TeamSyncState } from './teamSync'
 import type {
   MiniAppCallMethod,
@@ -266,6 +267,12 @@ export interface OsvaCodeApi {
   /** Avisa quando uma atualização (manual ou automática) começa ou termina. */
   onCliUpdatesChanged: (callback: () => void) => () => void
   /** Equipe de pessoas: código pessoal fixo deste usuário e colegas adicionados. */
+  /** Meus Work Items ativos em cada plugin que fornece WIs (erro por plugin, sem esconder os outros). */
+  workItemsList: () => Promise<{ provider: string; name: string; items: WorkItem[]; error: string | null }[]>
+  /** Um Work Item pelo id; `repo` = origin normalizado da pasta (para ids como #45). */
+  workItemsGet: (id: string, repo?: string) => Promise<WorkItem | null>
+  /** WI provável pelo nome da branch da pasta (null sem plugin, sem branch ou sem acerto). */
+  workItemsDetect: (folder: string) => Promise<WorkItem | null>
   teamGet: () => Promise<TeamState>
   teamAdd: (code: string, name: string) => Promise<TeamState>
   teamRename: (code: string, name: string) => Promise<TeamState>

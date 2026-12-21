@@ -69,6 +69,9 @@ import {
 } from './team'
 import { DevServerSeen } from './devServerSeen'
 import { TeamSyncService } from './teamSyncService'
+import { detectWorkItem, getWorkItemById, listActiveWorkItems, type WorkItemDeps } from './workItems'
+import { readProjectInfo } from './teamPresence'
+import { WORK_ITEM_BY_ID_TOOL, WORK_ITEMS_ACTIVE_TOOL } from '../shared/workItems'
 import {
   createCliProfile,
   deleteCliProfile,
@@ -534,6 +537,27 @@ function emitTo(requestId: string, event: StreamEvent): void {
 
 function activeProvider() {
   return settings.providers.find((p) => p.id === settings.activeProviderId) ?? settings.providers[0]
+}
+
+/**
+ * Plugins que fornecem Work Items: servidor no ar com as duas ferramentas de nome fixo, na ordem
+ * da lista de plugins instalados.
+ */
+function workItemDeps(): WorkItemDeps {
+  const toolOf = (provider: string, tool: string) =>
+    mcp.listNamespacedTools().find((entry) => entry.serverId === `plugin-${provider}` && entry.tool.name === tool)
+  return {
+    providers: () =>
+      (settings.plugins?.installed ?? [])
+        .filter((plugin) => plugin.enabled !== false)
+        .filter((plugin) => toolOf(plugin.id, WORK_ITEMS_ACTIVE_TOOL) && toolOf(plugin.id, WORK_ITEM_BY_ID_TOOL))
+        .map((plugin) => ({ id: plugin.id, name: plugin.name })),
+    call: (provider, tool, args) => {
+      const entry = toolOf(provider, tool)
+      if (!entry) return Promise.reject(new Error('Plugin de Work Items desconectado.'))
+      return mcp.callTool(entry.fullName, args)
+    }
+  }
 }
 
 function allMcpServers() {
@@ -1290,6 +1314,17 @@ function registerIpc(): void {
   ipcMain.handle('cli:update', (_event, agent: unknown) => {
     if (!isCliAgentId(agent)) throw new Error('CLI desconhecido.')
     return updateCli(agent, settings.terminal)
+  })
+  ipcMain.handle('work-items:list', () => listActiveWorkItems(workItemDeps()))
+  ipcMain.handle('work-items:get', (_event, id: unknown, repo: unknown) =>
+    getWorkItemById(workItemDeps(), String(id ?? ''), typeof repo === 'string' && repo ? repo : null)
+  )
+  ipcMain.handle('work-items:detect', async (_event, folder: unknown) => {
+    if (typeof folder !== 'string' || !folder) return null
+    const deps = workItemDeps()
+    if (deps.providers().length === 0) return null
+    const [info, branch] = await Promise.all([readProjectInfo(folder), currentGitBranch(folder)])
+    return branch ? detectWorkItem(deps, branch, info?.repo ?? null) : null
   })
   ipcMain.handle('team:get', () => getTeam(session))
   ipcMain.handle('team:add', (_event, code: unknown, name: unknown) => {

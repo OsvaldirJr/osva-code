@@ -180,6 +180,9 @@ const api: OsvaCodeApi = {
     ipcRenderer.on('cli:updates-changed', listener)
     return () => ipcRenderer.removeListener('cli:updates-changed', listener)
   },
+  workItemsList: () => ipcRenderer.invoke('work-items:list'),
+  workItemsGet: (id, repo) => ipcRenderer.invoke('work-items:get', id, repo),
+  workItemsDetect: (folder) => ipcRenderer.invoke('work-items:detect', folder),
   teamGet: () => ipcRenderer.invoke('team:get'),
   teamAdd: (code, name) => ipcRenderer.invoke('team:add', code, name),
   teamRename: (code, name) => ipcRenderer.invoke('team:rename', code, name),
