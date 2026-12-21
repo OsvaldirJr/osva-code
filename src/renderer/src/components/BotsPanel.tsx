@@ -75,7 +75,8 @@ export function BotsPanel({
   const loadMessages = useCallback(
     async (convId: string, botId: string | null): Promise<OpenBotMessage[]> => {
       const list = await window.api.listBotMessages(convId, botId)
-      setMessages(list)
+      // a leitura repete a cada POLL_MS: lista igual não redesenha nem rola a conversa para o fim
+      setMessages((prev) => (JSON.stringify(prev) === JSON.stringify(list) ? prev : list))
       return list
     },
     []

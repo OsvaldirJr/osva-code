@@ -1,9 +1,12 @@
 import { useEffect, useRef, useState } from 'react'
 import type { AppSettings, RemoteChatStub } from '../../../shared/types'
 import { cliAgentLabel } from '../../../shared/types'
-import { folderKey, folderLabel, shortPath, type Conversation } from '../App'
-import { SquarePen, Folder, Trash2, Plug, Settings, Globe, Download, PanelLeftClose, PanelLeftOpen, ChevronDown, ChevronRight, Palette, TerminalSquare, Bot, LayoutGrid } from 'lucide-react'
+import { folderKey, folderLabel, projectFolder, shortPath, worktreeInfo, type Conversation } from '../App'
+import { SquarePen, Folder, GitBranch, Pencil, Trash2, Plug, Settings, Globe, Download, PanelLeftClose, PanelLeftOpen, ChevronDown, ChevronRight, Palette, TerminalSquare, Bot, LayoutGrid, Monitor, Plus } from 'lucide-react'
 import { BrandIcon } from './BrandIcon'
+
+/** Seções do menu lateral; 'computers' é o acesso a outro OsvaCode desktop. */
+export type SidebarSection = 'chats' | 'design' | 'plugins' | 'bots' | 'miniapps' | 'computers'
 
 const SIDEBAR_COLLAPSED_KEY = 'osvacode.sidebar.collapsed'
 const GROUP_COLLAPSED_KEY = 'osvacode.sidebar.groupCollapsed'
@@ -41,28 +44,35 @@ interface ConversationGroup {
   label: string
   title: string
   path: string
+  /** Pasta principal do projeto (vazia no grupo "Sem pasta"). */
+  folder: string
   items: Conversation[]
 }
 
-/** Junta as conversas da mesma pasta. Sem nenhuma pasta, a lista continua solta. */
+/**
+ * Junta as conversas do mesmo projeto. As worktrees de um projeto entram no grupo dele.
+ * Sem nenhuma pasta, a lista continua solta.
+ */
 function groupConversations(list: Conversation[]): ConversationGroup[] {
   const sorted = [...list].sort((a, b) => b.updatedAt - a.updatedAt)
   if (!sorted.some((conversation) => conversation.folder)) {
-    return [{ key: 'all', label: '', title: '', path: '', items: sorted }]
+    return [{ key: 'all', label: '', title: '', path: '', folder: '', items: sorted }]
   }
 
   const groups = new Map<string, ConversationGroup>()
   for (const conversation of sorted) {
-    const key = conversation.folder ? folderKey(conversation.folder) : ''
+    const project = conversation.folder ? projectFolder(conversation.folder) : ''
+    const key = project.toLowerCase()
     let group = groups.get(key)
     if (!group) {
-      const label = conversation.folder ? folderLabel(conversation.folder) : 'Sem pasta'
-      const path = conversation.folder ? shortPath(conversation.folder) : ''
+      const label = project ? folderLabel(project) : 'Sem pasta'
+      const path = project ? shortPath(project) : ''
       group = {
-        key: key || 'none',
+        key: project ? folderKey(project) : 'none',
         label,
-        title: conversation.folder ?? 'Sem pasta de trabalho',
+        title: project || 'Sem pasta de trabalho',
         path: path !== label ? path : '',
+        folder: project,
         items: []
       }
       groups.set(key, group)
@@ -75,7 +85,7 @@ function groupConversations(list: Conversation[]): ConversationGroup[] {
   return [...groups.values()]
     .map((group) => {
       if (!group.title || (counts.get(group.label) ?? 0) < 2) return group
-      const parts = group.title.split('/').filter(Boolean)
+      const parts = group.title.split(/[/\\]+/).filter(Boolean)
       const parent = parts.length >= 2 ? parts[parts.length - 2] : ''
       return parent ? { ...group, label: `${parent}/${group.label}` } : group
     })
@@ -84,6 +94,46 @@ function groupConversations(list: Conversation[]): ConversationGroup[] {
       if (b.key === 'none') return -1
       return (b.items[0]?.updatedAt ?? 0) - (a.items[0]?.updatedAt ?? 0)
     })
+}
+
+/** Campo que troca o título da conversa no próprio menu. Enter ou clicar fora salva; Esc cancela. */
+function ConversationTitleEditor({
+  initial,
+  onSave,
+  onCancel
+}: {
+  initial: string
+  onSave: (title: string) => void
+  onCancel: () => void
+}): JSX.Element {
+  const [value, setValue] = useState(initial)
+  const done = useRef(false)
+  const finish = (save: boolean): void => {
+    if (done.current) return
+    done.current = true
+    const next = value.trim()
+    if (save && next && next !== initial) onSave(next)
+    else onCancel()
+  }
+  return (
+    <input
+      className="conversation-title-input"
+      value={value}
+      maxLength={120}
+      autoFocus
+      aria-label="Título da conversa"
+      onFocus={(e) => e.currentTarget.select()}
+      onChange={(e) => setValue(e.target.value)}
+      onClick={(e) => e.stopPropagation()}
+      onDoubleClick={(e) => e.stopPropagation()}
+      onKeyDown={(e) => {
+        e.stopPropagation()
+        if (e.key === 'Enter') finish(true)
+        else if (e.key === 'Escape') finish(false)
+      }}
+      onBlur={() => finish(true)}
+    />
+  )
 }
 
 export function Sidebar({
@@ -97,7 +147,9 @@ export function Sidebar({
   onImportRemote,
   onSelect,
   onNew,
+  onNewInFolder,
   onDelete,
+  onRename,
   onOpenSettings,
   section,
   onSectionChange,
@@ -115,14 +167,18 @@ export function Sidebar({
   onImportRemote: (remote: RemoteChatStub) => void
   onSelect: (id: string) => void
   onNew: () => void
+  /** Nova conversa direto na pasta do projeto (o "+" do grupo). */
+  onNewInFolder?: (folder: string) => void
   onDelete: (id: string) => void
+  onRename: (id: string, title: string) => void
   onOpenSettings: () => void
-  section: 'chats' | 'design' | 'plugins' | 'bots' | 'miniapps'
-  onSectionChange: (section: 'chats' | 'design' | 'plugins' | 'bots' | 'miniapps') => void
+  section: SidebarSection
+  onSectionChange: (section: SidebarSection) => void
   /** Com os documentos abertos, a lista de conversas fica só nos ícones. */
   documentsOpen?: boolean
 }): JSX.Element {
   const [query, setQuery] = useState('')
+  const [editingId, setEditingId] = useState<string | null>(null)
   const [collapsed, setCollapsed] = useState(readSidebarCollapsed)
   const [collapsedGroups, setCollapsedGroups] = useState<string[]>(readCollapsedGroups)
   const collapsedBeforeDocs = useRef<boolean | null>(null)
@@ -238,6 +294,14 @@ export function Sidebar({
         >
           <Bot size={16} /> <span>Bots</span>
         </button>
+        <button
+          type="button"
+          title="Computadores: acessar outro OsvaCode desktop"
+          className={section === 'computers' ? 'active' : ''}
+          onClick={() => onSectionChange(section === 'computers' ? 'chats' : 'computers')}
+        >
+          <Monitor size={16} /> <span>Computadores</span>
+        </button>
       </nav>
 
       <input
@@ -264,46 +328,104 @@ export function Sidebar({
           return (
           <div key={group.key} className={`conversation-group${group.label ? ' grouped' : ''}`}>
             {group.label && (
-              <button
-                type="button"
-                className="conversation-group-title"
-                title={group.title}
-                aria-expanded={!folded}
-                onClick={() => toggleGroup(group.key)}
-              >
-                {folded ? <ChevronRight size={14} /> : <ChevronDown size={14} />}
-                <Folder size={12} />
-                <span className="conversation-group-text">
-                  <span className="conversation-group-label">{group.label}</span>
-                  {group.path && <span className="conversation-group-path">{group.path}</span>}
-                </span>
-                <span className="conversation-group-count">{group.items.length}</span>
-              </button>
+              <div className="conversation-group-head">
+                <button
+                  type="button"
+                  className="conversation-group-title"
+                  title={group.title}
+                  aria-expanded={!folded}
+                  onClick={() => toggleGroup(group.key)}
+                >
+                  {folded ? <ChevronRight size={14} /> : <ChevronDown size={14} />}
+                  <Folder size={12} />
+                  <span className="conversation-group-text">
+                    <span className="conversation-group-label">{group.label}</span>
+                    {group.path && <span className="conversation-group-path">{group.path}</span>}
+                  </span>
+                  <span className="conversation-group-count">{group.items.length}</span>
+                </button>
+                {group.folder && onNewInFolder && (
+                  <button
+                    type="button"
+                    className="conversation-group-new"
+                    title={`Nova conversa em ${group.title}`}
+                    aria-label={`Nova conversa em ${group.label}`}
+                    onClick={() => {
+                      onSectionChange('chats')
+                      onNewInFolder(group.folder)
+                    }}
+                  >
+                    <Plus size={14} />
+                  </button>
+                )}
+              </div>
             )}
             {!folded && group.items.map((c) => {
               const cliRunning = c.cliTarget ? runningTerminals?.includes(`${c.id}:${c.cliTarget}`) : false
               const cliLabel =
                 c.cliAgent ? cliAgentLabel(c.cliAgent, c.cliModel) : c.cliTarget === 'shell' ? 'Shell' : null
+              const worktree = c.folder ? worktreeInfo(c.folder) : null
+              const editing = editingId === c.id
               return (
               <div
                 key={c.id}
-                className={`conversation-item ${c.id === activeId ? 'active' : ''} ${c.id === secondaryId ? 'split-active' : ''}`}
-                onClick={() => onSelect(c.id)}
+                className={`conversation-item ${c.id === activeId ? 'active' : ''} ${c.id === secondaryId ? 'split-active' : ''} ${editing ? 'editing' : ''}`}
+                onClick={() => {
+                  if (!editing) onSelect(c.id)
+                }}
               >
                 <div className="conversation-text">
-                  <span className="conversation-title">
-                    {(generatingIds.includes(c.id) || cliRunning) && <span className="generating-dot" />}
-                    {c.title}
-                  </span>
+                  {editing ? (
+                    <ConversationTitleEditor
+                      initial={c.title}
+                      onSave={(title) => {
+                        onRename(c.id, title)
+                        setEditingId(null)
+                      }}
+                      onCancel={() => setEditingId(null)}
+                    />
+                  ) : (
+                    <span
+                      className="conversation-title"
+                      title="Dois cliques para renomear"
+                      onDoubleClick={(e) => {
+                        e.stopPropagation()
+                        setEditingId(c.id)
+                      }}
+                    >
+                      {(generatingIds.includes(c.id) || cliRunning) && <span className="generating-dot" />}
+                      <span className="conversation-title-text">{c.title}</span>
+                    </span>
+                  )}
                   <span className="conversation-meta-row">
                     {cliLabel && (
                       <span className="conversation-cli-badge" title={c.cliAgent ? `Conversa com ${cliLabel}` : 'Sessão do Shell'}>
                         {c.cliTarget === 'shell' && <TerminalSquare size={10} />} {cliLabel}
                       </span>
                     )}
+                    {worktree && (
+                      <span className="conversation-worktree-badge" title={`Worktree em ${c.folder}`}>
+                        <GitBranch size={10} /> {worktree.name}
+                      </span>
+                    )}
                     <span className="conversation-when">{formatWhen(c.updatedAt)}</span>
                   </span>
                 </div>
+                {!editing && (
+                  <button
+                    type="button"
+                    className="conversation-delete conversation-rename"
+                    title="Renomear conversa"
+                    aria-label="Renomear conversa"
+                    onClick={(e) => {
+                      e.stopPropagation()
+                      setEditingId(c.id)
+                    }}
+                    style={{ display: 'flex', alignItems: 'center', justifyContent: 'center' }}
+                  >
+                    <Pencil size={14} />
+                  </button>
+                )}
                 <button
                   className="conversation-delete"
                   title="Apagar conversa"

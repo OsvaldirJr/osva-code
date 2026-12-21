@@ -11,6 +11,7 @@ import type {
   CliLimit,
   CliLimits,
   FileChange,
+  McpServerConfig,
   PermissionKind,
   PermissionMode,
   PermissionPreview,
@@ -19,6 +20,7 @@ import type {
 } from '../shared/types'
 import { CLI_AGENT_LABEL } from '../shared/types'
 import { beginFileChange } from './changes'
+import { detectDevServerUrl } from './teamSyncDevServer'
 import type { PermissionRequest } from './chat'
 import {
   clearLocalProfileAuth,
@@ -28,6 +30,7 @@ import {
   resolveProfileId
 } from './cliProfiles'
 import { summarizeToolResult } from './humanizer'
+import { acpBrowserServer, BROWSER_MCP_LABELS, BROWSER_MCP_NAME, BROWSER_MCP_SAFE_TOOLS, browserToolIn } from './browserMcp'
 import { claudePermissionMode, modeDenialMessage, pickAcpMode, type ModeChannel } from './permissionModes'
 import { subagentPrompt } from './subagents'
 import { findAllBinaries, findBinary, findOpenCode, loadNodePty, resolveShellPath, SESSION_ENV } from './terminal'
@@ -60,9 +63,13 @@ export interface CliRunOptions {
   mode?: ModeChannel
   /** Compacta o contexto em vez de responder (o Claude usa o /compact dele; os outros resumem). */
   compact?: boolean
+  /** Servidores MCP extras (plugins) entregues ao CLI; por enquanto só o Claude os recebe. */
+  mcpServers?: McpServerConfig[]
   emit: (event: StreamEvent) => void
   requestPermission: (request: PermissionRequest) => Promise<'allow' | 'deny'>
   signal: AbortSignal
+  /** Servidor MCP do navegador interno (só o Claude usa). */
+  browserMcp?: { url: string; token: string } | null
 }
 
 type Json = Record<string, unknown>
@@ -106,6 +113,11 @@ export function findCliAgent(agent: CliAgentId, config?: TerminalCliConfig): str
 /** Saída de um comando curto do CLI (`--version`, `--help`), guardada por binário e data de modificação. */
 const probeCache = new Map<string, string>()
 
+/** Depois de atualizar um CLI: o binário pode ser o mesmo arquivo com outra versão por trás. */
+export function clearCliProbeCache(): void {
+  probeCache.clear()
+}
+
 function probeCli(command: string[], flag: string): string {
   const [file, ...rest] = command
   let stamp = ''
@@ -135,12 +147,12 @@ function probeCli(command: string[], flag: string): string {
   return out
 }
 
-function parseVersion(text: string): number[] | null {
+export function parseVersion(text: string): number[] | null {
   const match = /(\d+)\.(\d+)\.(\d+)/.exec(text)
   return match ? match.slice(1).map(Number) : null
 }
 
-function compareVersions(a: number[] | null, b: number[] | null): number {
+export function compareVersions(a: number[] | null, b: number[] | null): number {
   if (!a || !b) return a ? 1 : b ? -1 : 0
   for (let i = 0; i < 3; i++) if (a[i] !== b[i]) return a[i] - b[i]
   return 0
@@ -236,7 +248,7 @@ function friendlyCliError(agent: CliAgentId, raw: string): string {
   return `O ${label} encerrou com erro: ${raw.trim().slice(-600) || 'sem detalhes'}`
 }
 
-function launch(
+export function launch(
   command: string[],
   cwd: string,
   extraEnv?: Record<string, string>
@@ -258,7 +270,7 @@ function launch(
   return spawn(file, args, { cwd, env, windowsHide: true, detached: process.platform !== 'win32' })
 }
 
-function killTree(child: ChildProcessWithoutNullStreams): void {
+export function killTree(child: ChildProcessWithoutNullStreams): void {
   if (child.exitCode !== null || child.signalCode !== null || !child.pid) return
   if (process.platform === 'win32') {
     execFile('taskkill', ['/PID', String(child.pid), '/T', '/F'], () => {})
@@ -1040,6 +1052,16 @@ const KIND_LABEL: Record<string, string> = {
   think: 'Pensar'
 }
 
+const BROWSER_TOOL_PREFIX = `mcp__${BROWSER_MCP_NAME}__`
+
+/** Rótulo do cartão; as ferramentas do navegador interno ganham nome em português. */
+function toolLabel(name: string): string {
+  if (name.startsWith(BROWSER_TOOL_PREFIX)) {
+    return BROWSER_MCP_LABELS[name.slice(BROWSER_TOOL_PREFIX.length)] ?? name.slice(BROWSER_TOOL_PREFIX.length)
+  }
+  return TOOL_LABEL[name] ?? name
+}
+
 function explainInput(name: string, input: Json): string {
   const detail =
     str(input.command) || str(input.file_path) || str(input.path) || str(input.pattern) || str(input.query) || str(input.url)
@@ -1156,6 +1178,11 @@ class ToolCards {
       return
     }
     if (ok && finish) for (const change of finish()) this.options.emit({ type: 'file-change', change })
+    if (ok) {
+      // servidor local subiu por um comando do agente: o main pergunta se é para usar o do time
+      const url = text.split(/\r?\n/).map(detectDevServerUrl).find((item) => item !== null)
+      if (url) this.options.emit({ type: 'dev-server', url })
+    }
     this.options.emit({
       type: 'tool-end',
       callId,
@@ -1351,6 +1378,11 @@ function drive(
 
 // ---------- Claude: stream-json ----------
 
+/** O que o modelo responde quando acha que o turno é só um aviso automático, sem pedido do usuário. */
+const NO_RESPONSE_REPLY = 'no response requested.'
+const RETRY_NOTE =
+  'A mensagem anterior era minha (do usuário), não só um aviso automático. Responda a ela:\n\n'
+
 async function runClaude(command: string[], options: CliRunOptions, cards: ToolCards): Promise<void> {
   const { emit, resume } = options
   const temp = mkdtempSync(join(tmpdir(), 'osvacode-'))
@@ -1385,6 +1417,27 @@ async function runClaude(command: string[], options: CliRunOptions, cards: ToolC
   if (options.effort && /^[a-z]+$/.test(options.effort)) args.push('--effort', options.effort)
   if (resume && /^[\w-]+$/.test(resume.sessionId)) args.push('--resume', resume.sessionId)
   if (options.subagent && /^[\w:.-]+$/.test(options.subagent)) args.push('--agent', options.subagent)
+  // navegador interno e MCPs dos plugins entram junto com os MCPs do usuário (sem --strict-mcp-config)
+  const mcpServers: Record<string, unknown> = {}
+  for (const server of options.mcpServers ?? []) {
+    if (server.enabled) mcpServers[server.id] = { command: server.command, args: server.args, env: server.env ?? {} }
+  }
+  if (options.browserMcp) {
+    mcpServers[BROWSER_MCP_NAME] = {
+      type: 'http',
+      url: options.browserMcp.url,
+      headers: { Authorization: `Bearer ${options.browserMcp.token}` }
+    }
+  }
+  if (Object.keys(mcpServers).length > 0 && /--mcp-config/.test(help)) {
+    // o arquivo tem tokens: só do usuário, apagado junto com a pasta temporária
+    const mcpFile = join(temp, 'mcp.json')
+    writeFileSync(mcpFile, JSON.stringify({ mcpServers }), { encoding: 'utf8', mode: 0o600 })
+    args.push('--mcp-config', mcpFile)
+    if (options.browserMcp) {
+      args.push('--allowedTools', BROWSER_MCP_SAFE_TOOLS.map((tool) => `${BROWSER_TOOL_PREFIX}${tool}`).join(','))
+    }
+  }
 
   try {
     await drive([...command, ...args], options, killTree, (child, finish, stderr) => {
@@ -1402,6 +1455,14 @@ async function runClaude(command: string[], options: CliRunOptions, cards: ToolC
       let streamed = false
       let answered = false
       let needsBreak = false
+      // Ao retomar a sessão, o CLI pode pôr antes da mensagem um aviso automático (tarefa em
+      // segundo plano que parou etc.) dizendo que não há entrada do usuário; o modelo então
+      // responde só "No response requested.". O começo da resposta fica guardado até dar para
+      // saber se é isso; se for (ou se vier vazia, sem ferramentas), a mensagem é reenviada uma vez.
+      let holding = !options.compact
+      let held = ''
+      let usedTools = false
+      let retried = false
       let lastUsage: Json = {}
       let boundary: { trigger: 'manual' | 'auto'; pre: number | null; post: number | null } | null = null
       const flushCompact = (summary: string): void => {
@@ -1416,12 +1477,28 @@ async function runClaude(command: string[], options: CliRunOptions, cards: ToolC
         })
         boundary = null
       }
-      const writeText = (text: string): void => {
-        if (!text) return
+      const emitText = (text: string): void => {
         answered = true
         emit({ type: 'token', text: needsBreak ? `\n\n${text}` : text })
         needsBreak = false
       }
+      const releaseHeld = (): void => {
+        holding = false
+        const text = held
+        held = ''
+        if (text) emitText(text)
+      }
+      const writeText = (text: string): void => {
+        if (!text) return
+        if (holding) {
+          held += text
+          if (NO_RESPONSE_REPLY.startsWith(held.trimStart().toLowerCase())) return
+          releaseHeld()
+          return
+        }
+        emitText(text)
+      }
+      const prompt = buildPrompt(options.history, resume?.seen ?? 0)
 
       readLines(child, (message) => {
         if (options.signal.aborted) return
@@ -1473,6 +1550,8 @@ async function runClaude(command: string[], options: CliRunOptions, cards: ToolC
                 writeText(local ? commandText(str(block.text)) : str(block.text))
               }
               if (block.type === 'tool_use') {
+                usedTools = true
+                releaseHeld()
                 const name = str(block.name)
                 if (name === 'ToolSearch') continue
                 const input = obj(block.input)
@@ -1481,7 +1560,7 @@ async function runClaude(command: string[], options: CliRunOptions, cards: ToolC
                 const claudePlansDir = join(cliProfileDataDir('claude', options.config), 'plans')
                 if (/[\\/]\.claude[\\/]plans[\\/]/.test(filePath) || filePath.startsWith(claudePlansDir)) continue
                 if (/^(Edit|Write|MultiEdit)$/.test(name)) cards.watch(str(block.id), str(input.file_path))
-                cards.start(str(block.id), TOOL_LABEL[name] ?? name, explainInput(name, input))
+                cards.start(str(block.id), toolLabel(name), explainInput(name, input))
                 needsBreak = false // o cartão já separa os textos
               }
             }
@@ -1490,7 +1569,8 @@ async function runClaude(command: string[], options: CliRunOptions, cards: ToolC
           case 'user':
             for (const block of list(obj(message.message).content)) {
               if (block.type === 'tool_result') {
-                cards.end(str(block.tool_use_id), block.is_error !== true, textOf(block.content))
+                const output = textOf(block.content)
+                cards.end(str(block.tool_use_id), block.is_error !== true, output)
               }
             }
             break
@@ -1513,7 +1593,7 @@ async function runClaude(command: string[], options: CliRunOptions, cards: ToolC
             const callId = str(request.tool_use_id) || randomUUID()
             const kind = claudeKind(name)
             void cards
-              .ask(callId, name, TOOL_LABEL[name] ?? name, explainInput(name, input), {
+              .ask(callId, name, toolLabel(name), explainInput(name, input), {
                 kind,
                 path: str(input.file_path) || str(input.notebook_path) || undefined,
                 preview: claudePreview(name, input),
@@ -1540,10 +1620,29 @@ async function runClaude(command: string[], options: CliRunOptions, cards: ToolC
             }
             const sessionId = str(message.session_id)
             flushCompact('')
+            const last = options.history[options.history.length - 1]?.content ?? ''
+            const silent = held.trim().replace(/\.$/, '').toLowerCase() === NO_RESPONSE_REPLY.replace(/\.$/, '')
+            if (
+              !retried &&
+              !usedTools &&
+              !options.compact &&
+              !isCliCommand(last) &&
+              (silent || (!answered && !held && !str(message.result).trim()))
+            ) {
+              // Mesma sessão, mesmo processo: o segundo turno já não tem o aviso na frente.
+              retried = true
+              held = ''
+              holding = false
+              writeLine(child, {
+                type: 'user',
+                message: { role: 'user', content: [{ type: 'text', text: `${RETRY_NOTE}${prompt.text || 'Veja o anexo.'}` }] }
+              })
+              break
+            }
+            releaseHeld()
             // Rede de segurança: nunca terminar em silêncio se o CLI respondeu algo.
             if (!answered && !options.compact) writeText(commandText(str(message.result)) || 'O Claude terminou sem escrever uma resposta.')
             // Um comando não leva o contexto pendente; a sessão só avança se não havia nenhum.
-            const last = options.history[options.history.length - 1]?.content ?? ''
             const pendingContext = (resume?.seen ?? 0) < options.history.length - 1
             if (sessionId && !(isCliCommand(last) && pendingContext)) emit({ type: 'cli-session', agent: 'claude', sessionId })
             const totals = obj(message.usage)
@@ -1576,7 +1675,6 @@ async function runClaude(command: string[], options: CliRunOptions, cards: ToolC
         if (resume && /no conversation found/i.test(stderr())) finish(new StaleSession(stderr()))
       })
 
-      const prompt = buildPrompt(options.history, resume?.seen ?? 0)
       writeLine(child, {
         type: 'user',
         message: {
@@ -1636,7 +1734,12 @@ async function runAcp(command: string[], options: CliRunOptions, cards: ToolCard
         if (sessionId) writeLine(child, { jsonrpc: '2.0', method: 'session/cancel', params: { sessionId } })
       }
 
-      const toolName = (tool: Json): string => KIND_LABEL[str(tool.kind)] ?? (str(tool.title) || 'Ferramenta')
+      const browserTool = (tool: Json): string | null => browserToolIn(`${str(tool.title)} ${str(tool.toolName)}`)
+      const toolName = (tool: Json): string => {
+        const browser = browserTool(tool)
+        if (browser) return BROWSER_MCP_LABELS[browser] ?? browser
+        return KIND_LABEL[str(tool.kind)] ?? (str(tool.title) || 'Ferramenta')
+      }
       const explain = (tool: Json): string => {
         const title = str(tool.title)
         const input = obj(tool.rawInput)
@@ -1665,8 +1768,11 @@ async function runAcp(command: string[], options: CliRunOptions, cards: ToolCard
         const path =
           str(list(tool.locations)[0]?.path) || str(list(tool.content).find((item) => item.type === 'diff')?.path)
         // sem canal de modo (ex.: resumo da compactação) vale a regra antiga: nada de escrita
+        const browser = browserTool(tool)
         const allowed =
-          !options.mode && !options.allowFileWrites && WRITE_KINDS.has(str(tool.kind))
+          browser && BROWSER_MCP_SAFE_TOOLS.includes(browser)
+            ? true // abrir, ler e tirar print no navegador interno não pede permissão
+            : !options.mode && !options.allowFileWrites && WRITE_KINDS.has(str(tool.kind))
             ? false
             : await cards.ask(callId, str(tool.kind) || str(tool.title) || 'other', toolName(tool), explain(tool), {
                 kind: acpKind(str(tool.kind)),
@@ -1728,11 +1834,15 @@ async function runAcp(command: string[], options: CliRunOptions, cards: ToolCard
         })
         const capabilities = obj(init.agentCapabilities)
         const canLoad = capabilities.loadSession === true
+        // o navegador interno entra como servidor MCP da sessão (HTTP se o CLI aceitar, senão stdio)
+        const mcpServers = options.browserMcp
+          ? [acpBrowserServer(options.browserMcp, obj(capabilities.mcpCapabilities).http === true)]
+          : []
         const openSession = async (): Promise<Json> => {
           if (resume && canLoad) {
             replaying = true // o CLI repete a conversa antiga, que já está na tela
             try {
-              const loaded = await call('session/load', { sessionId: resume.sessionId, cwd: options.cwd, mcpServers: [] })
+              const loaded = await call('session/load', { sessionId: resume.sessionId, cwd: options.cwd, mcpServers })
               sessionId = resume.sessionId
               return loaded
             } catch (err) {
@@ -1742,7 +1852,7 @@ async function runAcp(command: string[], options: CliRunOptions, cards: ToolCard
               replaying = false
             }
           }
-          const created = await call('session/new', { cwd: options.cwd, mcpServers: [] })
+          const created = await call('session/new', { cwd: options.cwd, mcpServers })
           sessionId = str(created.sessionId)
           return created
         }

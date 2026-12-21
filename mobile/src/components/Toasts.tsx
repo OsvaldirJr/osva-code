@@ -1,32 +1,20 @@
 import { Pressable, StyleSheet, Text, View } from 'react-native'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
-import { useRemote, useRemoteStore } from '../connection/RemoteContext'
-import { useTheme } from '../theme/ThemeContext'
+import { useHosts, useHostsStore } from '../connection/RemoteContext'
+import { colors, radius } from '../theme'
 
 /** Avisos curtos no topo (erros do host, falhas locais). Toque para fechar. */
 export function Toasts() {
-  const store = useRemoteStore()
-  const { palette } = useTheme()
-  const toasts = useRemote((s) => s.toasts)
+  const store = useHostsStore()
+  const { toasts } = useHosts()
   const insets = useSafeAreaInsets()
   if (toasts.length === 0) return null
-
   return (
-    <View pointerEvents="box-none" style={[styles.wrap, { top: insets.top + 8 }]}>
+    <View pointerEvents="box-none" style={[styles.wrap, { top: insets.top + 10 }]}>
       {toasts.map((toast) => (
-        <Pressable
-          key={toast.id}
-          onPress={() => store.dismissToast(toast.id)}
-          style={[
-            styles.toast,
-            {
-              backgroundColor: palette.popover,
-              borderColor: palette.dangerBorder,
-              borderLeftColor: palette.danger
-            }
-          ]}
-        >
-          <Text style={[styles.text, { color: palette.text }]}>{toast.message}</Text>
+        <Pressable key={toast.id} onPress={() => store.dismissToast(toast.id)} style={styles.toast}>
+          <View style={styles.dot} />
+          <Text style={styles.text}>{toast.message}</Text>
         </Pressable>
       ))}
     </View>
@@ -36,15 +24,20 @@ export function Toasts() {
 const styles = StyleSheet.create({
   wrap: { position: 'absolute', left: 14, right: 14, gap: 8, zIndex: 100 },
   toast: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    backgroundColor: '#25141a',
+    borderColor: colors.dangerBorder,
     borderWidth: 1,
-    borderLeftWidth: 4,
-    borderRadius: 12,
+    borderRadius: radius.md,
     paddingHorizontal: 14,
     paddingVertical: 11,
     shadowColor: '#000',
-    shadowOpacity: 0.35,
+    shadowOpacity: 0.45,
     shadowRadius: 10,
-    elevation: 8
+    elevation: 6
   },
-  text: { fontSize: 14, lineHeight: 19, fontWeight: '500' }
+  dot: { width: 8, height: 8, borderRadius: 4, backgroundColor: colors.danger },
+  text: { flex: 1, color: colors.text, fontSize: 13.5, lineHeight: 19 }
 })

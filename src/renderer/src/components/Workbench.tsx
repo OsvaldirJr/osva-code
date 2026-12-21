@@ -10,6 +10,7 @@ import {
   FileText,
   Folder,
   FolderOpen,
+  FolderSearch,
   Gamepad2,
   Globe,
   RotateCw,
@@ -19,25 +20,63 @@ import {
   X
 } from 'lucide-react'
 import type {
+  BrowserBounds,
   BrowserState,
   DiffLine,
   FileChange,
   TerminalCliConfig,
   TerminalTarget,
   WorkspaceDocument,
-  WorkspaceFileContent
+  WorkspaceFileContent,
+  WorkspaceFileStatus
 } from '../../../shared/types'
 import { artifactFromChange, type Artifact, type ArtifactDraft, type ArtifactSource } from '../artifacts'
+import { useBrowserCovered } from '../browserCover'
 import { ArtifactPanel } from './ArtifactPanel'
 import { FileEditor } from './FileEditor'
 import { GamePreview } from './GamePreview'
+import { GIT_CHECKOUT_EVENT } from './GitBranchBadge'
 import { IntegratedTerminal } from './IntegratedTerminal'
+import { REVEAL_LABEL, openItemMenu } from '../revealPath'
 
-function folderName(path: string): string {
-  return path.split(/[/\\]/).filter(Boolean).pop() ?? path
-}
+import { folderLabel as folderName } from '../App'
+
+/** Propriedades de CSS cuja transição pode mudar o tamanho ou a posição do painel do navegador. */
+const LAYOUT_PROPERTY = /^(width|height|min-|max-|flex|margin|padding|inset|left|right|top|bottom|transform|translate|grid|all$)/
 
 export type WorkbenchTab = 'files' | 'changes' | 'artifacts' | 'browser' | 'game' | 'terminal'
+
+type StatusMap = Record<string, WorkspaceFileStatus>
+
+const STATUS_LETTER: Record<WorkspaceFileStatus, string> = { added: 'N', modified: 'M' }
+const STATUS_HINT: Record<WorkspaceFileStatus, string> = {
+  added: 'Arquivo novo (ainda não está em nenhum commit)',
+  modified: 'Arquivo modificado desde o último commit'
+}
+
+/**
+ * Situação de cada arquivo e de cada pasta com algo alterado dentro. Com git vale o que o git
+ * diz; sem git, as alterações que o agente fez nesta conversa.
+ */
+function workspaceStatus(git: StatusMap | null, changes: FileChange[]): { files: StatusMap; folders: StatusMap } {
+  const files: StatusMap = git
+    ? git
+    : Object.fromEntries(
+        changes
+          .filter((change) => change.kind !== 'deleted')
+          .map((change) => [change.path, change.kind === 'added' ? 'added' : 'modified'] as const)
+      )
+  const folders: StatusMap = {}
+  for (const [path, status] of Object.entries(files)) {
+    const parts = path.split('/')
+    for (let i = 1; i < parts.length; i++) {
+      const dir = parts.slice(0, i).join('/')
+      // pasta só fica "nova" se tudo o que mudou dentro dela for novo
+      folders[dir] = folders[dir] === 'modified' || status === 'modified' ? 'modified' : 'added'
+    }
+  }
+  return { files, folders }
+}
 
 export interface CommandRun {
   command: string
@@ -162,6 +201,7 @@ export function Workbench({
   const [urlFocused, setUrlFocused] = useState(false)
   const [selectedPath, setSelectedPath] = useState<string | null>(null)
   const [documents, setDocuments] = useState<WorkspaceDocument[]>([])
+  const [gitStatus, setGitStatus] = useState<{ folder: string; files: StatusMap | null } | null>(null)
   const [docsLoading, setDocsLoading] = useState(false)
   const [docFilter, setDocFilter] = useState('')
   const [expandedDirs, setExpandedDirs] = useState<string[]>([])
@@ -173,6 +213,18 @@ export function Workbench({
   const saveDocRef = useRef<(() => Promise<void>) | null>(null)
   const [terminalSubView, setTerminalSubView] = useState<'interactive' | 'model-logs'>('interactive')
   const embedded = typeof window.api?.setBrowserBounds === 'function'
+  // modais de tela cheia chegam por `covered`; cartões flutuantes (rodapé etc.) pelo browserCover
+  const floatingCover = useBrowserCovered()
+  const hidden = covered || floatingCover
+
+  const refreshGitStatus = (): void => {
+    if (!folder || typeof window.api?.gitStatus !== 'function') return
+    const target = folder
+    void window.api
+      .gitStatus(target)
+      .then((files) => setGitStatus({ folder: target, files }))
+      .catch(() => setGitStatus({ folder: target, files: null }))
+  }
 
   const refreshDocuments = (): void => {
     if (!folder || typeof window.api?.listWorkspaceFiles !== 'function') {
@@ -180,6 +232,7 @@ export function Workbench({
       return
     }
     setDocsLoading(true)
+    refreshGitStatus()
     void window.api
       .listWorkspaceFiles(folder)
       .then(setDocuments)
@@ -191,6 +244,22 @@ export function Workbench({
       refreshDocuments()
     }
   }, [folder, tab, changes.length])
+
+  // Ao voltar para a janela (commit ou edição feitos por fora), só as cores são relidas.
+  useEffect(() => {
+    if (tab !== 'files') return
+    window.addEventListener('focus', refreshGitStatus)
+    return () => window.removeEventListener('focus', refreshGitStatus)
+  }, [folder, tab])
+
+  // Trocar de branch pelo seletor do chat muda os arquivos da pasta: relê a lista inteira.
+  useEffect(() => {
+    if (tab !== 'files') return
+    window.addEventListener(GIT_CHECKOUT_EVENT, refreshDocuments)
+    return () => window.removeEventListener(GIT_CHECKOUT_EVENT, refreshDocuments)
+  }, [folder, tab])
+
+  const status = workspaceStatus(gitStatus && gitStatus.folder === folder ? gitStatus.files : null, changes)
 
   useEffect(() => {
     setOpenDoc(null)
@@ -279,29 +348,73 @@ export function Workbench({
 
   useEffect(() => {
     const node = viewportRef.current
-    if (!embedded || !node || tab !== 'browser' || covered) {
+    if (!embedded || !node || tab !== 'browser' || hidden) {
       if (embedded) void window.api.setBrowserBounds(null)
       return
     }
-    const report = (): void => {
-      const rect = node.getBoundingClientRect()
-      void window.api.setBrowserBounds({
-        x: rect.x,
-        y: rect.y,
-        width: rect.width,
-        height: rect.height
+    // No Windows, mover a view nativa roda na thread que também entrega teclado e mouse à
+    // janela. Mandar uma posição a cada quadro enfileirava esses movimentos e a janela
+    // inteira deixava de responder. Agora vai no máximo um pedido por vez; enquanto ele
+    // não volta, só a posição mais recente fica guardada para o próximo.
+    let disposed = false
+    let sending = false
+    let queued: BrowserBounds | null = null
+    const sendBounds = (bounds: BrowserBounds): void => {
+      if (sending) {
+        queued = bounds
+        return
+      }
+      sending = true
+      void window.api.setBrowserBounds(bounds).finally(() => {
+        sending = false
+        const next = queued
+        queued = null
+        if (next && !disposed) sendBounds(next)
       })
     }
-    report()
-    const observer = new ResizeObserver(report)
+    let last = ''
+    const report = (): void => {
+      const rect = node.getBoundingClientRect()
+      const key = [rect.x, rect.y, rect.width, rect.height].map(Math.round).join(',')
+      if (key === last) return
+      last = key
+      sendBounds({ x: rect.x, y: rect.y, width: rect.width, height: rect.height })
+    }
+    // O ResizeObserver só vê mudança de tamanho. Quando o menu lateral abre ou fecha
+    // (largura animada), o painel muda de lugar com o mesmo tamanho e a página ficava
+    // presa na posição antiga, por cima do chat. Por isso, depois de qualquer mudança
+    // de layout, a posição é acompanhada quadro a quadro até a animação acabar.
+    let frame = 0
+    let framesLeft = 0
+    const tick = (): void => {
+      report()
+      framesLeft -= 1
+      frame = framesLeft > 0 ? requestAnimationFrame(tick) : 0
+    }
+    const follow = (): void => {
+      framesLeft = 30 // ~0,5 s: cobre as transições do layout (até 0,25 s)
+      if (!frame) frame = requestAnimationFrame(tick)
+    }
+    // Transições de cor, opacidade ou sombra (hover, botões, indicadores do chat) acontecem o
+    // tempo todo e não movem o painel: só as de tamanho e posição disparam o acompanhamento.
+    const onLayoutEvent = (event: Event): void => {
+      if (event instanceof TransitionEvent && !LAYOUT_PROPERTY.test(event.propertyName)) return
+      follow()
+    }
+    follow()
+    const observer = new ResizeObserver(follow)
     observer.observe(node)
-    window.addEventListener('resize', report)
+    observer.observe(document.body)
+    const layoutEvents = ['resize', 'transitionrun', 'transitionend', 'animationend'] as const
+    for (const name of layoutEvents) window.addEventListener(name, onLayoutEvent, true)
     return () => {
+      disposed = true
+      if (frame) cancelAnimationFrame(frame)
       observer.disconnect()
-      window.removeEventListener('resize', report)
+      for (const name of layoutEvents) window.removeEventListener(name, onLayoutEvent, true)
       void window.api.setBrowserBounds(null)
     }
-  }, [embedded, tab, covered])
+  }, [embedded, tab, hidden])
 
   const selected = changes.find((change) => change.path === selectedPath) ?? null
 
@@ -449,10 +562,23 @@ export function Workbench({
                     <button type="button" onClick={closeDocument}>
                       <ArrowLeft size={14} /> Documentos
                     </button>
-                    <span className={docDirty ? 'doc-title dirty' : 'doc-title'} title={openDoc.path}>
+                    <span
+                      className={docDirty ? 'doc-title dirty' : 'doc-title'}
+                      title={openDoc.path}
+                      onContextMenu={(event) => openItemMenu(event, folder, openDoc.path)}
+                    >
                       {openDoc.name}
                       {docDirty ? ' ●' : ''}
                     </span>
+                    <button
+                      type="button"
+                      className="docs-action-btn"
+                      title={REVEAL_LABEL}
+                      aria-label={REVEAL_LABEL}
+                      onClick={() => void window.api.revealWorkspaceItem(folder, openDoc.path, 'reveal')}
+                    >
+                      <FolderSearch size={13} />
+                    </button>
                     {(openDoc.kind === 'text' || openDoc.kind === 'markdown') && !openDoc.truncated && (
                       <button
                         type="button"
@@ -488,6 +614,22 @@ export function Workbench({
                     ) : (
                       <div className="workbench-empty">
                         {openDoc.message || 'Não dá para mostrar este arquivo aqui.'}
+                        <div className="doc-reveal-actions">
+                          <button
+                            type="button"
+                            className="folder-chip"
+                            onClick={() => void window.api.revealWorkspaceItem(folder, openDoc.path, 'reveal')}
+                          >
+                            <FolderSearch size={14} /> {REVEAL_LABEL}
+                          </button>
+                          <button
+                            type="button"
+                            className="folder-chip"
+                            onClick={() => void window.api.revealWorkspaceItem(folder, openDoc.path, 'folder')}
+                          >
+                            <FolderOpen size={14} /> Abrir pasta
+                          </button>
+                        </div>
                       </div>
                     )}
                   </div>
@@ -520,13 +662,25 @@ export function Workbench({
                   }
                   const row = (doc: WorkspaceDocument, depth: number): JSX.Element => {
                     const expanded = !needle && doc.kind === 'folder' && expandedDirs.includes(doc.path)
+                    const docStatus = doc.kind === 'folder' ? status.folders[doc.path] : status.files[doc.path]
+                    const baseTitle =
+                      doc.kind === 'folder'
+                        ? expanded
+                          ? `Recolher ${doc.path}`
+                          : `Expandir ${doc.path}`
+                        : `Abrir ${doc.path}`
                     return (
                       <div key={doc.path}>
                         <div
-                          className={`docs-item ${doc.kind}${expanded ? ' expanded' : ''}`}
+                          className={`docs-item ${doc.kind}${expanded ? ' expanded' : ''}${docStatus ? ` status-${docStatus}` : ''}`}
                           style={{ paddingLeft: 9 + depth * 16 }}
-                          title={doc.kind === 'folder' ? (expanded ? `Recolher ${doc.path}` : `Expandir ${doc.path}`) : `Abrir ${doc.path}`}
+                          title={
+                            docStatus
+                              ? `${baseTitle}\n${doc.kind === 'folder' ? 'Tem arquivos alterados dentro' : STATUS_HINT[docStatus]}`
+                              : baseTitle
+                          }
                           aria-expanded={doc.kind === 'folder' ? expanded : undefined}
+                          onContextMenu={(event) => openItemMenu(event, folder, doc.path)}
                           onClick={() => {
                             if (doc.kind === 'folder') {
                               toggleDir(doc.path)
@@ -562,6 +716,14 @@ export function Workbench({
                           </div>
                           {doc.kind === 'file' && (
                             <span className="docs-item-size">{formatBytes(doc.size)}</span>
+                          )}
+                          {docStatus && doc.kind === 'file' && (
+                            <span className="docs-item-status" aria-label={STATUS_HINT[docStatus]}>
+                              {STATUS_LETTER[docStatus]}
+                            </span>
+                          )}
+                          {docStatus && doc.kind === 'folder' && (
+                            <span className="docs-item-dot" aria-label="Tem arquivos alterados dentro" />
                           )}
                         </div>
                         {expanded &&
@@ -603,6 +765,9 @@ export function Workbench({
                     className={change.path === selected?.path ? 'active' : ''}
                     title={change.path}
                     onClick={() => setSelectedPath(change.path)}
+                    onContextMenu={
+                      change.kind === 'deleted' ? undefined : (event) => openItemMenu(event, folder, change.path)
+                    }
                   >
                     <span className="change-name">{change.path.split('/').pop()}</span>
                     <span className={`change-kind ${change.kind}`}>{kindLabel(change.kind)}</span>
@@ -636,6 +801,15 @@ export function Workbench({
                           }}
                         >
                           Abrir
+                        </button>
+                      )}
+                      {selected.kind !== 'deleted' && (
+                        <button
+                          title={`${REVEAL_LABEL} (botão direito para mais opções)`}
+                          onClick={() => void window.api.revealWorkspaceItem(folder ?? null, selected.path, 'reveal')}
+                          onContextMenu={(event) => openItemMenu(event, folder, selected.path)}
+                        >
+                          {REVEAL_LABEL}
                         </button>
                       )}
                       {embedded && selected.kind !== 'deleted' && (

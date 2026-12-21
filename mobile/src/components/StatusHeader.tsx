@@ -1,81 +1,70 @@
+import { useState } from 'react'
 import { Pressable, StyleSheet, Text, View } from 'react-native'
-import type { ConnectionState } from '../connection/RemoteConnection'
 import { useRemote, useRemoteStore } from '../connection/RemoteContext'
+import type { ConnectionState } from '../connection/RemoteConnection'
 import { shortPath } from '../format'
-import { mono } from '../theme'
-import { useTheme } from '../theme/ThemeContext'
+import { colors, mono, radius } from '../theme'
 import { BrandLogo } from './BrandLogo'
+import { CONNECTION_LABEL, dotColor } from './connectionStatus'
+import { HostSwitcher, useOtherHostWaiting } from './HostSwitcher'
+import { ChevronIcon } from './Icons'
 
-const LABELS: Record<ConnectionState, string> = {
-  idle: 'Desconectado',
-  connecting: 'Conectando…',
-  online: 'Online',
-  offline: 'Offline',
-  paused: 'Pausado'
+function statusPillBg(state: ConnectionState): string {
+  if (state === 'online') return colors.onlineSoft
+  if (state === 'connecting' || state === 'paused') return colors.warningSoft
+  return colors.dangerSoft
 }
 
-/** Barra superior com marca OsvaCode, computador conectado, pasta ativa e latência. */
+/** Barra superior com o computador (toque para trocar), status da conexão em pill e pasta ativa. */
 export function StatusHeader() {
   const store = useRemoteStore()
-  const { palette } = useTheme()
   const { host, status, connection, connectionDetail, latencyMs } = useRemote()
   const name = status?.hostName || host?.hostName || 'Computador'
+  const [switching, setSwitching] = useState(false)
+  const otherWaiting = useOtherHostWaiting()
   const canRetry = connection === 'offline'
-
-  const statusColor =
-    connection === 'online'
-      ? palette.online
-      : connection === 'connecting'
-        ? palette.connecting
-        : connection === 'paused'
-          ? palette.warning
-          : palette.offline
-
-  const statusBg =
-    connection === 'online'
-      ? palette.mintSoft
-      : connection === 'connecting' || connection === 'paused'
-        ? palette.warningBg
-        : palette.dangerBg
-
-  const statusText =
-    connection === 'online'
-      ? latencyMs !== null
-        ? `${latencyMs} ms`
-        : 'Online'
-      : canRetry
-        ? 'Reconectar'
-        : LABELS[connection]
+  const dot = dotColor(connection)
 
   return (
     <Pressable
-      onPress={canRetry ? () => store.connection.retryNow() : undefined}
-      style={[styles.wrap, { backgroundColor: palette.panel, borderBottomColor: palette.border }]}
-      accessibilityHint={canRetry ? 'Toque para tentar de novo' : undefined}
+      onPress={() => setSwitching(true)}
+      style={styles.wrap}
+      accessibilityRole="button"
+      accessibilityLabel={`${name}. Trocar de computador`}
     >
       <View style={styles.row}>
-        <BrandLogo size={32} />
-        <View style={styles.info}>
-          <Text style={[styles.name, { color: palette.text }]} numberOfLines={1}>
-            {name}
-          </Text>
+        <BrandLogo size={38} />
+        <View style={styles.titleCol}>
+          <View style={styles.nameRow}>
+            <Text style={styles.name} numberOfLines={1}>
+              {name}
+            </Text>
+            <ChevronIcon size={13} direction="down" />
+            {otherWaiting ? <View style={styles.badge} accessibilityLabel="Outro computador aguarda aprovação" /> : null}
+          </View>
           {connection !== 'online' && connectionDetail ? (
-            <Text style={[styles.detail, { color: palette.offline }]} numberOfLines={1}>
+            <Text style={styles.detail} numberOfLines={1}>
               {connectionDetail}
             </Text>
           ) : status?.cwd ? (
-            <Text style={[styles.cwd, { color: palette.muted }]} numberOfLines={1} ellipsizeMode="head">
+            <Text style={styles.cwd} numberOfLines={1} ellipsizeMode="head">
               {shortPath(status.cwd)}
             </Text>
-          ) : (
-            <Text style={[styles.cwd, { color: palette.muted }]}>OsvaCode</Text>
-          )}
+          ) : null}
         </View>
-        <View style={[styles.pill, { backgroundColor: statusBg, borderColor: palette.border }]}>
-          <View style={[styles.dot, { backgroundColor: statusColor }]} />
-          <Text style={[styles.state, { color: statusColor }]}>{statusText}</Text>
-        </View>
+        <Pressable
+          onPress={canRetry ? () => store.connection.retryNow() : () => setSwitching(true)}
+          hitSlop={8}
+          accessibilityHint={canRetry ? 'Toque para tentar de novo' : undefined}
+          style={[styles.statusPill, { backgroundColor: statusPillBg(connection) }]}
+        >
+          <View style={[styles.dot, { backgroundColor: dot }]} />
+          <Text style={[styles.state, { color: dot }]}>
+            {connection === 'online' && latencyMs !== null ? `${latencyMs} ms` : canRetry ? 'Reconectar' : CONNECTION_LABEL[connection]}
+          </Text>
+        </Pressable>
       </View>
+      <HostSwitcher visible={switching} onClose={() => setSwitching(false)} />
     </Pressable>
   )
 }
@@ -84,22 +73,25 @@ const styles = StyleSheet.create({
   wrap: {
     paddingHorizontal: 16,
     paddingVertical: 11,
-    borderBottomWidth: StyleSheet.hairlineWidth
+    backgroundColor: colors.bg,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: colors.border
   },
   row: { flexDirection: 'row', alignItems: 'center', gap: 11 },
-  info: { flex: 1, minWidth: 0 },
-  name: { fontSize: 16, fontWeight: '700', letterSpacing: -0.25 },
-  cwd: { marginTop: 1, fontSize: 12, fontFamily: mono },
-  detail: { marginTop: 1, fontSize: 12 },
-  pill: {
+  titleCol: { flex: 1, gap: 1 },
+  nameRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  name: { flexShrink: 1, color: colors.text, fontSize: 16, fontWeight: '700', letterSpacing: -0.2 },
+  badge: { width: 8, height: 8, borderRadius: 4, backgroundColor: colors.warning },
+  cwd: { color: colors.muted, fontSize: 11.5, fontFamily: mono },
+  detail: { color: colors.offline, fontSize: 11.5, fontWeight: '500' },
+  statusPill: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
     paddingHorizontal: 10,
     paddingVertical: 5,
-    borderRadius: 999,
-    borderWidth: StyleSheet.hairlineWidth
+    borderRadius: radius.pill
   },
-  dot: { width: 7, height: 7, borderRadius: 3.5 },
-  state: { fontSize: 12, fontWeight: '600', fontVariant: ['tabular-nums'] }
+  dot: { width: 7, height: 7, borderRadius: 4 },
+  state: { fontSize: 11.5, fontWeight: '600', fontVariant: ['tabular-nums'] }
 })

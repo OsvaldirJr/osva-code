@@ -1,6 +1,7 @@
 import type {
   CliSubagent,
   AppSettings,
+  BackgroundState,
   AuthSession,
   BrowserBounds,
   BrowserState,
@@ -17,10 +18,13 @@ import type {
   CliAuthStatus,
   CliLimits,
   CliProfile,
+  CliUpdateInfo,
   CliUsageStatus,
   FileChange,
+  GitBranchInfo,
   PickedAttachment,
   PluginCatalogResult,
+  PluginInstallRequest,
   ChatSendOptions,
   DecisionProviderConfig,
   DecisionRequest,
@@ -37,6 +41,7 @@ import type {
   SyncMessage,
   SyncPushPayload,
   WorkspaceDocument,
+  WorkspaceFileStatus,
   WorkspaceFileContent,
   TerminalCliConfig,
   TerminalEvent,
@@ -44,6 +49,8 @@ import type {
   TerminalTarget,
   TerminalToolStatus
 } from './types'
+import type { TeamState } from './team'
+import type { TeamSyncState } from './teamSync'
 import type {
   MiniAppCallMethod,
   MiniAppImportPreview,
@@ -51,10 +58,12 @@ import type {
   MiniAppSummary
 } from './miniApps'
 import type {
+  RemoteClientEvent,
+  RemoteClientRequest,
+  RemoteClientState,
   RemoteHostState,
   RemotePairingOffer,
   RemoteRendererCommand,
-  RemoteSessionSummary,
   RemoteSnapshot
 } from './remote'
 import type { UpdateStatus } from './updates'
@@ -86,7 +95,16 @@ export interface OsvaCodeApi {
   /** Lê um JSON de automatização escolhido pelo usuário. Null se cancelar. */
   openShareFile: () => Promise<string | null>
   /** Imagem, arquivo ou pasta para anexar na mensagem. Null se o usuário cancelar. */
-  pickAttachment: (kind: 'image' | 'file' | 'folder') => Promise<PickedAttachment[] | null>
+  pickAttachment: (kind: 'image' | 'file' | 'folder' | 'media') => Promise<PickedAttachment[] | null>
+  /** Recorta o trecho num arquivo novo (ao lado do original). */
+  mediaTrim: (id: string, start: number, end: number) => Promise<import('./media').MediaTrimResult>
+  /** Som do trecho em PCM float32 mono 16 kHz, para a transcrição. */
+  mediaPcm: (id: string, start: number, end: number) => Promise<Uint8Array>
+  mediaClose: (id: string) => Promise<void>
+  /** Abre outro arquivo de mídia no editor (ex.: o recorte recém-criado). */
+  mediaOpen: (path: string) => Promise<import('./media').MediaInfo>
+  /** Endereço de uma cópia tocável, para formatos que o player da tela não abre. */
+  mediaPreview: (id: string) => Promise<string>
   /** Salva a orquestração num .osvaflow escolhido pelo usuário. False se cancelar. */
   exportFlowFile: (fileName: string, content: string) => Promise<boolean>
   /** Abre um .osvaflow e devolve o texto. Null se o usuário cancelar. */
@@ -147,6 +165,11 @@ export interface OsvaCodeApi {
   /** Entra em modo anônimo/local: sem conta e sem Open WebUI; conversas ficam só neste computador. */
   loginAnonymous: () => Promise<AuthSession>
   logout: () => Promise<void>
+  /** JSON das conversas salvas do usuário (arquivo em userData), ou null se ainda não houver. */
+  conversationsLoad: (userId: string) => Promise<string | null>
+  conversationsSave: (userId: string, json: string) => Promise<void>
+  /** Gravação síncrona para o fechamento da janela (beforeunload). */
+  conversationsSaveSync: (userId: string, json: string) => void
   onChatEvent: (callback: (payload: ChatEventPayload) => void) => () => void
   /** Porta local dos webhooks de GitHub, Slack e das outras ferramentas. */
   hookPort: () => Promise<number>
@@ -171,10 +194,36 @@ export interface OsvaCodeApi {
   writeWorkspaceFile: (folder: string, relativePath: string, text: string) => Promise<void>
   /** Abre um arquivo (ou a pasta inteira) no VS Code como editor padrão. */
   openInVscode: (folder: string, relativePath?: string) => Promise<{ ok: boolean; error?: string }>
+  /**
+   * Menu do botão direito de um arquivo ou pasta (Mostrar no Finder, Abrir pasta, Copiar
+   * caminho). `path` pode ser absoluto, `~/` ou relativo à pasta de trabalho.
+   */
+  workspaceItemMenu: (folder: string | null, path: string) => Promise<{ ok: boolean }>
+  /** Mostra o item no Finder/Explorador ('reveal') ou abre a pasta dele ('folder'). */
+  revealWorkspaceItem: (
+    folder: string | null,
+    path: string,
+    mode: 'reveal' | 'folder'
+  ) => Promise<{ ok: boolean; error?: string }>
   /** Cria uma worktree git ao lado do repositório para uma conversa isolada. */
-  createWorktree: (folder: string, slug: string) => Promise<{ path: string; branch: string }>
+  /** Cria a worktree em ~/.osvacode/worktrees; `project` é o repositório principal dela. */
+  createWorktree: (folder: string, slug: string) => Promise<{ path: string; branch: string; project: string }>
+  /** Worktrees que o app criou em ~/.osvacode/worktrees, com o projeto de cada uma. */
+  listWorktrees: () => Promise<{ path: string; project: string }[]>
+  /** Branch git atual da pasta; null se não for um repositório. */
+  gitBranch: (folder: string) => Promise<string | null>
+  /** Branches locais da pasta, das mais recentes para as mais antigas; null se não for um repositório. */
+  gitBranches: (folder: string) => Promise<GitBranchInfo[] | null>
+  /** Troca a pasta para outra branch local (git switch). */
+  gitCheckout: (folder: string, branch: string) => Promise<{ ok: boolean; error?: string }>
+  /** Arquivos novos/modificados segundo o git (caminho relativo à pasta); null fora de um repositório. */
+  gitStatus: (folder: string) => Promise<Record<string, WorkspaceFileStatus> | null>
   /** Consulta o catálogo de plugins no servidor configurado. */
   fetchPluginsCatalog: (serverUrl?: string) => Promise<PluginCatalogResult>
+  /** Pega (e limpa) o pedido de instalação vindo de um link osvacode://plugin/install. */
+  takePluginInstallRequest: () => Promise<PluginInstallRequest | null>
+  /** Avisa que chegou um pedido de instalação; busque com takePluginInstallRequest. */
+  onPluginInstallReady: (callback: () => void) => () => void
   /** Abre uma URL http(s) no navegador embutido. Sem esquema, assume https. */
   navigateBrowser: (url: string) => Promise<BrowserState>
   /** Abre um arquivo da pasta de trabalho atual no navegador embutido. */
@@ -185,7 +234,13 @@ export interface OsvaCodeApi {
   getBrowserState: () => Promise<BrowserState>
   /** Abre a URL atual no navegador do sistema. */
   openBrowserExternal: () => Promise<void>
+  /** Abre um link http(s) do chat no navegador interno (ou no do sistema, se ele não estiver pronto). */
+  openLink: (url: string) => Promise<boolean>
+  /** Menu do botão direito de um link: navegador interno, navegador do sistema, copiar. */
+  linkMenu: (url: string) => Promise<void>
   onBrowserState: (callback: (state: BrowserState) => void) => () => void
+  /** Um app local (localhost) foi aberto no navegador interno: a janela deve mostrar essa aba. */
+  onBrowserReveal: (callback: (url: string) => void) => () => void
   /** Emuladores Android e simuladores iOS da máquina; vazio se não houver SDK/Xcode. */
   scanMobileDevices: (folder: string | null) => Promise<import('./devices').MobileDeviceScan>
   /** Liga o dispositivo em processo solto (não trava nem prende o app ao fechar). */
@@ -204,6 +259,44 @@ export interface OsvaCodeApi {
   onGameState: (callback: (state: GameState) => void) => () => void
   onGameLogs: (callback: (logs: GameLogEntry[]) => void) => () => void
   terminalTools: () => Promise<TerminalToolStatus>
+  /** Versão instalada e última publicada de cada CLI; `fresh` consulta o npm de novo. */
+  cliUpdates: (fresh?: boolean) => Promise<CliUpdateInfo[]>
+  /** Atualiza um CLI (comando dele ou npm) e devolve a situação nova. */
+  cliUpdate: (agent: CliAgentId) => Promise<CliUpdateInfo>
+  /** Avisa quando uma atualização (manual ou automática) começa ou termina. */
+  onCliUpdatesChanged: (callback: () => void) => () => void
+  /** Equipe de pessoas: código pessoal fixo deste usuário e colegas adicionados. */
+  teamGet: () => Promise<TeamState>
+  teamAdd: (code: string, name: string) => Promise<TeamState>
+  teamRename: (code: string, name: string) => Promise<TeamState>
+  teamRemove: (code: string) => Promise<TeamState>
+  /** Liga/desliga o relay da equipe (obrigatório para adicionar pessoas); url vazia = o da VPS. */
+  teamSetRelay: (enabled: boolean, url?: string) => Promise<TeamState>
+  /** Sessão ao vivo em equipe: Host roda o projeto e recebe os envios validados dos participantes. */
+  teamSyncGetState: () => Promise<TeamSyncState>
+  teamSyncHostStart: (opts: { folder: string; devCommand: string; port?: number; useTunnel: boolean }) => Promise<TeamSyncState>
+  /** Encerra a sessão; removeWorktree apaga a worktree de integração. */
+  teamSyncHostStop: (removeWorktree: boolean) => Promise<void>
+  teamSyncHostApprove: (batchId: string) => Promise<void>
+  teamSyncHostDiscard: (batchId: string) => Promise<void>
+  teamSyncHostRevert: () => Promise<{ result: string; message: string }>
+  teamSyncHostSetPreview: (url: string | null) => Promise<void>
+  teamSyncJoin: (invite: string, folder: string) => Promise<TeamSyncState>
+  teamSyncLeave: () => Promise<void>
+  /** Checa e envia ao Host (no Host: da pasta dele para a worktree de integração). */
+  teamSyncSync: (auto: boolean, allowNoGate: boolean) => Promise<{ state: TeamSyncState; message: string | null }>
+  teamSyncSetAuto: (on: boolean) => Promise<void>
+  /** Pasta da conversa aberta: a presença da Equipe anuncia e procura colegas nesse projeto. */
+  teamSyncFocus: (folder: string | null) => Promise<void>
+  /** Some com um cartão da sessão no chat. */
+  teamSyncDismiss: (eventId: string) => Promise<void>
+  /** "Disponibilizar para o time": abre a sessão como Host (com túnel) e anuncia aos colegas. */
+  teamSyncServe: (folder: string, devCommand?: string) => Promise<TeamSyncState>
+  /** "Usar o do time": entra na sessão que o colega está disponibilizando. */
+  teamSyncUsePeer: (folder: string, peerCode: string) => Promise<TeamSyncState>
+  /** git pull --ff-only na pasta, para ficar no mesmo commit do colega. */
+  teamSyncPull: (folder: string) => Promise<{ ok: boolean; output: string }>
+  onTeamSyncState: (callback: (state: TeamSyncState) => void) => () => void
   terminalStart: (input: {
     sessionId: string
     target: TerminalTarget
@@ -249,7 +342,15 @@ export interface OsvaCodeApi {
   remoteRevoke: (deviceId: string) => Promise<RemoteHostState>
   /** Abre ou fecha o túnel público até o acesso remoto. */
   remoteSetTunnel: (on: boolean) => Promise<RemoteHostState>
+  /** Liga/desliga o acesso por código pelo relay e troca o endereço dele. */
+  remoteConfigureRelay: (input: { enabled?: boolean; url?: string }) => Promise<RemoteHostState>
+  /** Gera outro token de acesso; o antigo para de valer (quem já pareou continua). */
+  remoteRegenerateToken: () => Promise<RemoteHostState>
   onRemoteState: (callback: (state: RemoteHostState) => void) => () => void
+  /** Se o app abre sozinho com o sistema, escondido na bandeja. */
+  backgroundState: () => Promise<BackgroundState>
+  setOpenAtLogin: (on: boolean) => Promise<BackgroundState>
+
   /** O par acabou de usar o QR: a tela de pareamento fecha. */
   onRemotePaired: (callback: (deviceName: string) => void) => () => void
   /** Estado das conversas para espelhar no celular. */
@@ -257,8 +358,26 @@ export interface OsvaCodeApi {
   onRemoteCommand: (callback: (command: RemoteRendererCommand) => void) => () => void
   /** O prompt vindo do celular não entrou na conversa; o host avisa quem está olhando. */
   remotePromptRejected: (conversationId: string, message: string) => void
-  /** Resposta à criação de conversa pedida pelo celular. */
-  remoteConversationCreated: (ref: string, session: RemoteSessionSummary | null, error?: string) => void
+  /** Resposta ao 'start' do celular: o id da conversa criada, ou o erro. */
+  remoteStartResult: (ref: string, conversationId: string | null, error: string | null) => void
+  /** Acesso a outro OsvaCode desktop: computadores pareados, conexão e o que o outro mostra. */
+  remoteClientState: () => Promise<RemoteClientState>
+  /** Pareia com o link (osvacode://pair?p=…) copiado no Acesso remoto do outro computador. */
+  remoteClientPair: (link: string) => Promise<RemoteClientState>
+  /** Relay usado para conectar por código. Vazio = o padrão do app. */
+  remoteClientSetRelay: (url: string) => Promise<RemoteClientState>
+  remoteClientCancelPairing: () => Promise<RemoteClientState>
+  remoteClientConnect: (hostId: string) => Promise<RemoteClientState>
+  remoteClientDisconnect: () => Promise<RemoteClientState>
+  /** Tenta conectar de novo agora, sem esperar o próximo intervalo. */
+  remoteClientRetry: () => Promise<RemoteClientState>
+  /** Esquece o computador (e pede para ele remover este desktop, se estiver conectado). */
+  remoteClientForget: (hostId: string) => Promise<RemoteClientState>
+  /** Mensagem para o outro computador. False se não estiver conectado. */
+  remoteClientSend: (request: RemoteClientRequest) => Promise<boolean>
+  onRemoteClientState: (callback: (state: RemoteClientState) => void) => () => void
+  /** Saída dos terminais e avisos do outro computador. */
+  onRemoteClientEvent: (callback: (event: RemoteClientEvent) => void) => () => void
   /** Mini Apps instalados em ~/.osvacode/mini-apps. */
   miniAppsList: () => Promise<MiniAppSummary[]>
   /** Pedido do app pela ponte window.osva; a permissão é conferida no processo principal. */

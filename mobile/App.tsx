@@ -9,34 +9,37 @@ import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-cont
 import type { RemoteSessionSummary } from '../src/shared/remote'
 import { REMOTE_PAIR_URL_PREFIX } from '../src/shared/remote'
 import { decodePairingLink } from '../src/shared/remoteCrypto'
-import { RemoteProvider, useRemote, useRemoteStore } from './src/connection/RemoteContext'
-import { RemoteStore } from './src/connection/RemoteStore'
-import { BrandLogo } from './src/components/BrandLogo'
+import { HostsStore } from './src/connection/HostsStore'
+import { HostsProvider, RemoteProvider, useHosts, useHostsStore, useRemote } from './src/connection/RemoteContext'
 import { StatusHeader } from './src/components/StatusHeader'
 import { TabBar, type TabKey } from './src/components/TabBar'
 import { Toasts } from './src/components/Toasts'
 import { ConversationScreen } from './src/screens/ConversationScreen'
+import { NewConversationScreen } from './src/screens/NewConversationScreen'
 import { PairingScreen } from './src/screens/PairingScreen'
 import { SessionsScreen } from './src/screens/SessionsScreen'
 import { SettingsScreen } from './src/screens/SettingsScreen'
 import { TerminalScreen } from './src/screens/TerminalScreen'
 import { TerminalsScreen } from './src/screens/TerminalsScreen'
-import { ThemeProvider, useTheme } from './src/theme/ThemeContext'
+import { colors } from './src/theme'
 
-const store = new RemoteStore()
+const store = new HostsStore()
 
-type Route = { name: 'conversation'; session: RemoteSessionSummary } | { name: 'terminal'; sessionId: string }
+type Route =
+  | { name: 'conversation'; session: RemoteSessionSummary; firstMessage?: string }
+  | { name: 'new' }
+  | { name: 'terminal'; sessionId: string }
 
 /** Liga a conexão ao ciclo de vida do app e aos links osvacode://pair. */
 function useAppLifecycle() {
-  const remote = useRemoteStore()
+  const remote = useHostsStore()
   const url = Linking.useURL()
   const handled = useRef<string | null>(null)
 
   useEffect(() => {
     void remote.init()
     const sub = AppState.addEventListener('change', (state) => {
-      remote.connection.setActive(state === 'active')
+      remote.setForeground(state === 'active')
     })
     return () => sub.remove()
   }, [remote])
@@ -55,12 +58,15 @@ function useAppLifecycle() {
 
 function MainTabs() {
   const insets = useSafeAreaInsets()
-  const { palette } = useTheme()
   const sessions = useRemote((s) => s.sessions)
   const [tab, setTab] = useState<TabKey>('sessions')
   const [route, setRoute] = useState<Route | null>(null)
   const back = useCallback(() => setRoute(null), [])
   const openTerminal = useCallback((sessionId: string) => setRoute({ name: 'terminal', sessionId }), [])
+  const openStarted = useCallback(
+    (session: RemoteSessionSummary, firstMessage: string) => setRoute({ name: 'conversation', session, firstMessage }),
+    []
+  )
 
   useEffect(() => {
     if (!route) return
@@ -73,9 +79,11 @@ function MainTabs() {
 
   if (route) {
     return (
-      <View style={[styles.flex, { backgroundColor: palette.bg, paddingTop: insets.top }]}>
+      <View style={[styles.flex, { paddingTop: insets.top }]}>
         {route.name === 'conversation' ? (
-          <ConversationScreen key={route.session.id} session={route.session} onBack={back} />
+          <ConversationScreen key={route.session.id} session={route.session} firstMessage={route.firstMessage} onBack={back} />
+        ) : route.name === 'new' ? (
+          <NewConversationScreen onBack={back} onStarted={openStarted} />
         ) : (
           <TerminalScreen key={route.sessionId} sessionId={route.sessionId} onBack={back} />
         )}
@@ -84,10 +92,15 @@ function MainTabs() {
   }
 
   return (
-    <View style={[styles.flex, { backgroundColor: palette.bg, paddingTop: insets.top }]}>
+    <View style={[styles.flex, { paddingTop: insets.top }]}>
       <StatusHeader />
       <View style={styles.flex}>
-        {tab === 'sessions' ? <SessionsScreen onOpen={(session) => setRoute({ name: 'conversation', session })} /> : null}
+        {tab === 'sessions' ? (
+          <SessionsScreen
+            onOpen={(session) => setRoute({ name: 'conversation', session })}
+            onNew={() => setRoute({ name: 'new' })}
+          />
+        ) : null}
         {tab === 'terminals' ? <TerminalsScreen onOpen={openTerminal} /> : null}
         {tab === 'settings' ? <SettingsScreen /> : null}
       </View>
@@ -98,28 +111,29 @@ function MainTabs() {
 
 function Root() {
   useAppLifecycle()
-  const { palette } = useTheme()
-  const phase = useRemote((s) => s.phase)
-  const pairingHost = useRemote((s) => s.pairingHost)
+  const { loading, active, adding, pairingHost } = useHosts()
 
   let content
-  if (phase === 'loading') {
+  if (loading) {
     content = (
-      <View style={[styles.flex, styles.center, { backgroundColor: palette.bg }]}>
-        <BrandLogo size={68} />
-        <Text style={[styles.loadingTitle, { color: palette.text }]}>OsvaCode</Text>
-        <ActivityIndicator color={palette.accent} style={styles.spinner} />
+      <View style={[styles.flex, styles.center]}>
+        <ActivityIndicator color={colors.accent} />
+        <Text style={styles.loading}>OsvaCode</Text>
       </View>
     )
-  } else if (phase === 'unpaired' || pairingHost) {
+  } else if (!active || adding || pairingHost) {
     content = <PairingScreen />
   } else {
-    content = <MainTabs />
+    // a chave refaz as telas ao trocar: nada do computador anterior fica aberto
+    content = (
+      <RemoteProvider key={active.id} store={active}>
+        <MainTabs />
+      </RemoteProvider>
+    )
   }
 
   return (
-    <View style={[styles.flex, { backgroundColor: palette.bg }]}>
-      <StatusBar style={palette.isDark ? 'light' : 'dark'} />
+    <View style={styles.flex}>
       {content}
       <Toasts />
     </View>
@@ -129,18 +143,16 @@ function Root() {
 export default function App() {
   return (
     <SafeAreaProvider>
-      <RemoteProvider store={store}>
-        <ThemeProvider>
-          <Root />
-        </ThemeProvider>
-      </RemoteProvider>
+      <HostsProvider store={store}>
+        <StatusBar style="light" />
+        <Root />
+      </HostsProvider>
     </SafeAreaProvider>
   )
 }
 
 const styles = StyleSheet.create({
-  flex: { flex: 1 },
+  flex: { flex: 1, backgroundColor: colors.bg },
   center: { alignItems: 'center', justifyContent: 'center', gap: 12 },
-  loadingTitle: { fontSize: 22, fontWeight: '700', letterSpacing: -0.4 },
-  spinner: { marginTop: 6 }
+  loading: { color: colors.muted, fontSize: 14 }
 })

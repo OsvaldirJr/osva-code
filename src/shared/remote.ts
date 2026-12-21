@@ -22,8 +22,6 @@
 //
 // Binários (challenge, nonce, box, chaves) vão em base64 padrão.
 
-import type { AppearanceSettings } from './appearance'
-
 export const REMOTE_PROTOCOL_VERSION = 1
 /** Porta padrão do acesso remoto; se estiver ocupada, o host tenta as 10 seguintes. */
 export const REMOTE_DEFAULT_PORT = 47400
@@ -35,6 +33,61 @@ export const REMOTE_PAIR_URL_PREFIX = 'osvacode://pair?p='
 export const REMOTE_PAIRING_TTL_MS = 2 * 60_000
 /** Cabeçalho que pula a tela de aviso do localtunnel. */
 export const REMOTE_TUNNEL_BYPASS_HEADER = 'bypass-tunnel-reminder'
+
+// ---------------------------------------------------------------------------
+// Relay: endereço fixo + código de acesso (ID do computador + token)
+// ---------------------------------------------------------------------------
+//
+// O computador (host) mantém uma conexão de controle aberta com o relay, registrada com
+// um ID fixo de 9 dígitos e um segredo só dele. Quem quer acessar abre
+// wss://<relay>/connect?id=<ID>; o relay avisa o host, que abre uma conexão de dados
+// (/accept) para aquele acesso, e daí em diante o relay só repassa os quadros nos dois
+// sentidos. O aperto de mão e a criptografia continuam os mesmos de ponta a ponta:
+// o relay nunca vê o token nem as chaves.
+//
+// Pareamento por código: o quadro 'pair' leva offerId = REMOTE_TOKEN_OFFER_ID e a caixa é
+// cifrada com a chave derivada do token (remoteCrypto.tokenKey). O token tem 80 bits:
+// não dá para adivinhar nem testando offline, e o host trava depois de muitas tentativas.
+
+/** offerId reservado: o pareamento usa o token de acesso fixo do computador, não um QR. */
+export const REMOTE_TOKEN_OFFER_ID = 'token'
+/** Servidor relay padrão já embutido no app (usado quando o campo fica vazio). Vazio = cada app configura o seu. */
+export const REMOTE_DEFAULT_RELAY_URL = 'wss://relay.osvacode.tech'
+/** Caminhos do relay: conexão de controle do host, conexão de dados do host e acesso. */
+export const RELAY_PATH_HOST = '/host'
+export const RELAY_PATH_ACCEPT = '/accept'
+export const RELAY_PATH_CONNECT = '/connect'
+export const RELAY_PROTOCOL_VERSION = 1
+
+/** Host → relay, sempre o primeiro quadro de cada conexão. */
+export type RelayHostFrame =
+  | { t: 'register'; v: number; id: string; secret: string }
+  | { t: 'accept'; v: number; id: string; secret: string; conn: string }
+
+/** Relay → host. */
+export type RelayServerFrame =
+  | { t: 'registered'; id: string }
+  | { t: 'incoming'; conn: string; address: string }
+  | { t: 'ready' }
+  | { t: 'error'; code: RelayErrorCode; message: string }
+
+export type RelayErrorCode = 'id-taken' | 'invalid' | 'version' | 'unknown-conn' | 'replaced'
+
+/** Situação da ligação deste computador com o relay. */
+export type RemoteRelayStatus = 'off' | 'connecting' | 'online' | 'error'
+
+export interface RemoteRelayState {
+  /** Acesso por código ligado. */
+  enabled: boolean
+  /** Endereço do relay (wss://…). */
+  url: string
+  /** ID fixo deste computador (9 dígitos). */
+  hostId: string
+  /** Token de acesso atual (16 caracteres). Fica só na tela deste computador. */
+  token: string
+  status: RemoteRelayStatus
+  error: string | null
+}
 
 /** Conteúdo do QR (antes de virar base64url). */
 export interface RemotePairingPayload {
@@ -63,7 +116,8 @@ export type RemoteClearFrame =
   | { t: 'denied'; reason: RemoteDeniedReason; message: string }
   | { t: 'enc'; n: string; b: string }
 
-export type RemoteDeniedReason = 'expired' | 'revoked' | 'paused' | 'invalid' | 'version'
+/** 'offline' vem do relay: o computador não está conectado a ele agora. */
+export type RemoteDeniedReason = 'expired' | 'revoked' | 'paused' | 'invalid' | 'version' | 'offline'
 
 /** Corpo cifrado do quadro 'pair'. */
 export interface RemotePairRequest {
@@ -95,12 +149,50 @@ export interface RemoteEnvelope<M> {
 
 export type RemotePermissionDecision = 'allow' | 'allow-always' | 'deny'
 
+/** Imagem enviada pelo celular: JPEG/PNG em base64 (sem o prefixo data:), já reduzida no aparelho. */
+export interface RemoteImage {
+  mime: string
+  data: string
+}
+
+/** Áudio gravado no celular (m4a/aac em base64): o computador transcreve com o Whisper local. */
+export interface RemoteAudio {
+  mime: string
+  data: string
+  /** Duração em segundos, só para mostrar e validar. */
+  seconds: number
+}
+
+/** Limites dos anexos do celular (o quadro inteiro precisa caber em REMOTE_MAX_FRAME_BYTES). */
+export const REMOTE_MAX_IMAGES = 4
+/** Tamanho máximo de cada imagem em base64 (~1,5 MB de arquivo). */
+export const REMOTE_MAX_IMAGE_CHARS = 2_000_000
+/** Gravação mais longa aceita. */
+export const REMOTE_MAX_AUDIO_SECONDS = 300
+/** Tamanho máximo do áudio em base64 (~3 MB de arquivo). */
+export const REMOTE_MAX_AUDIO_CHARS = 4_000_000
+/** Maior quadro que o host aceita: 4 imagens + áudio, cifrados e em base64, com folga. */
+export const REMOTE_MAX_FRAME_BYTES = 24 * 1024 * 1024
+
 export type RemoteClientMessage =
   /** O app mede a latência com o eco do `at`. */
   | { type: 'ping'; at: number }
   /** Passa a receber as mensagens desta conversa (null = nenhuma). */
-  | { type: 'subscribe'; conversationId: string | null }
-  | { type: 'prompt'; conversationId: string; text: string }
+  | {
+      type: 'subscribe'
+      conversationId: string | null
+      /** Este app desenha as visualizações do chat; sem isso o host manda um aviso no lugar do HTML. */
+      views?: boolean
+    }
+  /** `text` pode vir vazio quando há imagem ou áudio. */
+  | { type: 'prompt'; conversationId: string; text: string; images?: RemoteImage[]; audio?: RemoteAudio }
+  /**
+   * Cria uma conversa no computador já com a primeira mensagem, num pedido só (o rascunho nasce no
+   * celular). `folder` null = a pasta da conversa aberta no computador. `ref` é gerado pelo celular:
+   * reenviar o mesmo ref depois de cair a conexão não cria outra conversa. Resposta: 'started' ou
+   * 'error' com o mesmo ref.
+   */
+  | { type: 'start'; ref: string; text: string; folder: string | null }
   | { type: 'abort'; conversationId: string }
   | { type: 'permission'; permissionId: string; decision: RemotePermissionDecision }
   /** Abre um shell novo no computador. `ref` volta no 'term-opened' para o app casar a resposta. */
@@ -113,8 +205,6 @@ export type RemoteClientMessage =
   /** Encerra o processo do terminal no computador. */
   | { type: 'term-close'; sessionId: string }
   | { type: 'term-list' }
-  /** Cria uma nova conversa no computador dentro de uma das pastas abertas. */
-  | { type: 'conversation-create'; ref: string; folder: string }
   /** O celular esqueceu este computador: o host remove o dispositivo e fecha a conexão. */
   | { type: 'forget' }
 
@@ -129,7 +219,8 @@ export type RemoteHostMessage =
   | { type: 'sessions'; items: RemoteSessionSummary[] }
   /** Estado inteiro da conversa assinada; chega de novo a cada mudança (com streaming, ~4 por segundo). */
   | { type: 'conversation'; conversation: RemoteConversation }
-  | { type: 'conversation-created'; ref: string; session: RemoteSessionSummary }
+  /** A conversa pedida com 'start' foi criada e a mensagem já foi enviada. */
+  | { type: 'started'; ref: string; conversationId: string }
   | { type: 'terminals'; items: RemoteTerminalInfo[] }
   | { type: 'term-opened'; ref: string; session: RemoteTerminalInfo }
   /** Saída acumulada do terminal, enviada ao abrir/anexar antes dos 'term-data'. */
@@ -138,13 +229,6 @@ export type RemoteHostMessage =
   | { type: 'term-exit'; sessionId: string; code: number | null }
   /** Erro de um pedido do app, em português para mostrar direto. */
   | { type: 'error'; message: string; ref?: string }
-
-export interface RemoteFolderInfo {
-  path: string
-  label: string
-  conversationCount: number
-  updatedAt: number
-}
 
 export interface RemoteHostStatus {
   hostName: string
@@ -155,10 +239,6 @@ export interface RemoteHostStatus {
   /** Endereços atuais do host (o túnel muda a cada abertura); o app guarda para reconectar. */
   urls: string[]
   appVersion: string
-  /** Pastas atualmente abertas nas conversas do desktop. */
-  folders?: RemoteFolderInfo[]
-  /** Aparência atual configurada no desktop. */
-  appearance?: AppearanceSettings
 }
 
 /** Uma conversa aberta no desktop, como aparece na lista do app. */
@@ -239,6 +319,8 @@ export interface RemoteHostState {
   devices: RemoteDeviceInfo[]
   /** Último erro do servidor ou do túnel, para mostrar na tela. */
   error: string | null
+  /** Acesso por código pelo relay. */
+  relay: RemoteRelayState
 }
 
 export interface RemotePairingOffer {
@@ -257,19 +339,71 @@ export interface RemotePairingOffer {
 export interface RemoteSnapshot {
   activeConversationId: string | null
   cwd: string | null
-  folders?: RemoteFolderInfo[]
-  appearance?: AppearanceSettings
   sessions: RemoteSessionSummary[]
   /** Conversas assinadas por algum dispositivo (ids pedidos em 'watch'). */
   conversations: RemoteConversation[]
 }
+
+// ---------------------------------------------------------------------------
+// Desktop como cliente: este OsvaCode acessa outro OsvaCode desktop (como o celular faz)
+// ---------------------------------------------------------------------------
+
+export type RemoteClientConnection = 'idle' | 'connecting' | 'online' | 'offline' | 'paused'
+
+/** Computador pareado por este desktop, sem a chave (ela fica só no processo principal). */
+export interface RemoteHostEntry {
+  id: string
+  hostName: string
+  urls: string[]
+  pairedAt: number
+  lastConnectedAt: number | null
+}
+
+/** Estado do acesso a outro computador, como a janela mostra. */
+export interface RemoteClientState {
+  hosts: RemoteHostEntry[]
+  /** Relay usado para conectar por código (ID + token). Vazio = não configurado. */
+  relayUrl: string
+  /** Computador escolhido (conectado, conectando ou tentando de novo). */
+  activeHostId: string | null
+  connection: RemoteClientConnection
+  /** Motivo do estado atual (queda, pausa...), em português. */
+  detail: string | null
+  latencyMs: number | null
+  /** Nome do computador sendo pareado agora. */
+  pairingHost: string | null
+  /** Resultado do último pareamento que falhou. */
+  pairError: string | null
+  status: RemoteHostStatus | null
+  sessions: RemoteSessionSummary[]
+  terminals: RemoteTerminalInfo[]
+  /** Conversa assinada, com as mensagens. */
+  conversation: RemoteConversation | null
+}
+
+/** Mensagens que a janela pode mandar ao computador remoto (o resto o processo principal cuida). */
+export type RemoteClientRequest = Exclude<RemoteClientMessage, { type: 'ping' } | { type: 'forget' }>
+
+/** Eventos pontuais do computador remoto que não cabem no estado (terminais e avisos). */
+export type RemoteClientEvent =
+  | Extract<RemoteHostMessage, { type: 'term-opened' | 'term-history' | 'term-data' | 'term-exit' | 'error' }>
+  | { type: 'notice'; message: string }
 
 /** Pedidos do processo principal para a janela do desktop executar. */
 export type RemoteRendererCommand =
   /** Conversas que algum dispositivo está olhando; a janela manda as mensagens delas no snapshot. */
   | { type: 'watch'; conversationIds: string[] }
   /** A janela responde com remotePromptRejected quando não consegue mandar. */
-  | { type: 'prompt'; conversationId: string; text: string; deviceName: string }
+  | {
+      type: 'prompt'
+      conversationId: string
+      text: string
+      deviceName: string
+      /** Imagens como data URL, prontas para a conversa. */
+      images?: { dataUrl: string }[]
+      /** Áudio do celular já aberto como mídia: a janela transcreve e fecha (`mediaClose`). */
+      audio?: import('./media').MediaInfo
+    }
+  /** Cria a conversa na pasta e manda o texto; a janela responde com remoteStartResult. */
+  | { type: 'start'; ref: string; text: string; folder: string; deviceName: string }
   | { type: 'abort'; conversationId: string }
-  /** Cria uma conversa nova numa pasta aberta e responde com remoteConversationCreated. */
-  | { type: 'create-conversation'; ref: string; folder: string }

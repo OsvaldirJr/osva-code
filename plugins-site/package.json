@@ -1,0 +1,14 @@
+{
+  "name": "osvacode-plugins-site",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Site de plugins do OsvaCode: catálogo público, envio de plugins com moderação e o /plugins que o app consome",
+  "type": "module",
+  "main": "server.js",
+  "engines": {
+    "node": ">=18"
+  },
+  "scripts": {
+    "start": "node server.js"
+  }
+}

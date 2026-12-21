@@ -5,5 +5,5 @@
     "noUnusedLocals": true,
     "noFallthroughCasesInSwitch": true
   },
-  "include": ["**/*.ts", "**/*.tsx", "../src/shared/remote.ts", "../src/shared/remoteCrypto.ts", "../src/shared/appearance.ts"]
+  "include": ["**/*.ts", "**/*.tsx", "../src/shared/remote.ts", "../src/shared/remoteCrypto.ts"]
 }

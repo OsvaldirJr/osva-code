@@ -1,5 +1,5 @@
 import { ActivityIndicator, Pressable, StyleSheet, Text, type StyleProp, type ViewStyle } from 'react-native'
-import { useTheme } from '../theme/ThemeContext'
+import { colors, radius } from '../theme'
 
 type Variant = 'primary' | 'secondary' | 'danger' | 'ghost'
 
@@ -14,21 +14,7 @@ interface Props {
 }
 
 export function Button({ label, onPress, variant = 'primary', disabled, loading, small, style }: Props) {
-  const { palette } = useTheme()
   const off = disabled || loading
-
-  const containerStyle =
-    variant === 'primary'
-      ? { backgroundColor: palette.accentDeep, borderColor: 'transparent' }
-      : variant === 'secondary'
-        ? { backgroundColor: palette.panelAlt, borderColor: palette.borderStrong }
-        : variant === 'danger'
-          ? { backgroundColor: palette.dangerBg, borderColor: palette.dangerBorder }
-          : { backgroundColor: 'transparent', borderColor: 'transparent' }
-
-  const textColor =
-    variant === 'primary' ? palette.onAccent : variant === 'danger' ? palette.danger : palette.text
-
   return (
     <Pressable
       accessibilityRole="button"
@@ -38,16 +24,25 @@ export function Button({ label, onPress, variant = 'primary', disabled, loading,
       style={({ pressed }) => [
         styles.base,
         small && styles.small,
-        containerStyle,
+        styles[variant],
         pressed && !off && styles.pressed,
         off && styles.disabled,
         style
       ]}
     >
       {loading ? (
-        <ActivityIndicator size="small" color={textColor} />
+        <ActivityIndicator size="small" color={variant === 'primary' ? colors.accentText : colors.text} />
       ) : (
-        <Text style={[styles.label, small && styles.labelSmall, { color: textColor }]}>{label}</Text>
+        <Text
+          style={[
+            styles.label,
+            small && styles.labelSmall,
+            variant === 'primary' ? styles.labelPrimary : null,
+            variant === 'danger' ? styles.labelDanger : null
+          ]}
+        >
+          {label}
+        </Text>
       )}
     </Pressable>
   )
@@ -55,16 +50,23 @@ export function Button({ label, onPress, variant = 'primary', disabled, loading,
 
 const styles = StyleSheet.create({
   base: {
-    minHeight: 46,
-    paddingHorizontal: 18,
-    borderRadius: 12,
+    minHeight: 44,
+    paddingHorizontal: 16,
+    borderRadius: radius.md,
     alignItems: 'center',
     justifyContent: 'center',
-    borderWidth: 1
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: 'transparent'
   },
-  small: { minHeight: 36, paddingHorizontal: 12, borderRadius: 10 },
-  pressed: { opacity: 0.78, transform: [{ scale: 0.99 }] },
-  disabled: { opacity: 0.45 },
-  label: { fontSize: 15, fontWeight: '600', letterSpacing: -0.1 },
-  labelSmall: { fontSize: 13 }
+  small: { minHeight: 36, paddingHorizontal: 12, borderRadius: radius.sm + 2 },
+  primary: { backgroundColor: colors.accentDeep },
+  secondary: { backgroundColor: colors.surfaceAlt, borderColor: colors.borderStrong },
+  danger: { backgroundColor: colors.dangerSoft, borderColor: colors.dangerBorder },
+  ghost: { backgroundColor: 'transparent' },
+  pressed: { opacity: 0.78 },
+  disabled: { opacity: 0.42 },
+  label: { color: colors.text, fontSize: 14.5, fontWeight: '600' },
+  labelSmall: { fontSize: 13 },
+  labelPrimary: { color: colors.accentText },
+  labelDanger: { color: colors.danger }
 })

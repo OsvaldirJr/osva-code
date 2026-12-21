@@ -8,8 +8,14 @@ import type {
   TerminalEvent
 } from '../shared/types'
 import type { OsvaCodeApi } from '../shared/api'
-import type { RemoteHostState, RemoteRendererCommand } from '../shared/remote'
+import type {
+  RemoteClientEvent,
+  RemoteClientState,
+  RemoteHostState,
+  RemoteRendererCommand
+} from '../shared/remote'
 import type { UpdateStatus } from '../shared/updates'
+import type { TeamSyncState } from '../shared/teamSync'
 
 const api: OsvaCodeApi = {
   getSettings: () => ipcRenderer.invoke('settings:get'),
@@ -28,6 +34,11 @@ const api: OsvaCodeApi = {
   saveShareFile: (defaultName, content) => ipcRenderer.invoke('dialog:saveShareFile', defaultName, content),
   openShareFile: () => ipcRenderer.invoke('dialog:openShareFile'),
   pickAttachment: (kind) => ipcRenderer.invoke('dialog:pickAttachment', kind),
+  mediaTrim: (id, start, end) => ipcRenderer.invoke('media:trim', id, start, end),
+  mediaPcm: (id, start, end) => ipcRenderer.invoke('media:pcm', id, start, end),
+  mediaClose: (id) => ipcRenderer.invoke('media:close', id),
+  mediaOpen: (path) => ipcRenderer.invoke('media:open', path),
+  mediaPreview: (id) => ipcRenderer.invoke('media:preview', id),
   exportFlowFile: (fileName, content) => ipcRenderer.invoke('flow:exportFile', fileName, content),
   importFlowFile: () => ipcRenderer.invoke('flow:importFile'),
   saveArtifact: (folder, defaultName, content) => ipcRenderer.invoke('artifact:save', folder, defaultName, content),
@@ -65,6 +76,11 @@ const api: OsvaCodeApi = {
     ipcRenderer.invoke('auth:signup', name, email, password, serverUrl),
   loginAnonymous: () => ipcRenderer.invoke('auth:anonymous'),
   logout: () => ipcRenderer.invoke('auth:logout'),
+  conversationsLoad: (userId) => ipcRenderer.invoke('conversations:load', userId),
+  conversationsSave: (userId, json) => ipcRenderer.invoke('conversations:save', userId, json),
+  conversationsSaveSync: (userId, json) => {
+    ipcRenderer.sendSync('conversations:save-sync', userId, json)
+  },
   onChatEvent: (callback) => {
     const listener = (_event: Electron.IpcRendererEvent, payload: ChatEventPayload): void =>
       callback(payload)
@@ -95,14 +111,34 @@ const api: OsvaCodeApi = {
     ipcRenderer.invoke('workspace:write-file', folder, relativePath, text),
   openInVscode: (folder, relativePath) =>
     ipcRenderer.invoke('workspace:open-vscode', folder, relativePath),
+  workspaceItemMenu: (folder, path) => ipcRenderer.invoke('workspace:item-menu', folder, path),
+  revealWorkspaceItem: (folder, path, mode) => ipcRenderer.invoke('workspace:reveal-item', folder, path, mode),
   createWorktree: (folder, slug) => ipcRenderer.invoke('workspace:create-worktree', folder, slug),
+  listWorktrees: () => ipcRenderer.invoke('workspace:list-worktrees'),
+  gitBranch: (folder) => ipcRenderer.invoke('workspace:git-branch', folder),
+  gitBranches: (folder) => ipcRenderer.invoke('workspace:git-branches', folder),
+  gitCheckout: (folder, branch) => ipcRenderer.invoke('workspace:git-checkout', folder, branch),
+  gitStatus: (folder) => ipcRenderer.invoke('workspace:git-status', folder),
   fetchPluginsCatalog: (serverUrl) => ipcRenderer.invoke('plugins:catalog', serverUrl),
+  takePluginInstallRequest: () => ipcRenderer.invoke('plugins:take-install-request'),
+  onPluginInstallReady: (callback) => {
+    const listener = (): void => callback()
+    ipcRenderer.on('plugins:install-ready', listener)
+    return () => ipcRenderer.removeListener('plugins:install-ready', listener)
+  },
   navigateBrowser: (url) => ipcRenderer.invoke('browser:navigate', url),
   openBrowserFile: (relativePath) => ipcRenderer.invoke('browser:open-file', relativePath),
   browserCommand: (command) => ipcRenderer.invoke('browser:command', command),
   setBrowserBounds: (bounds) => ipcRenderer.invoke('browser:bounds', bounds),
   getBrowserState: () => ipcRenderer.invoke('browser:state'),
   openBrowserExternal: () => ipcRenderer.invoke('browser:external'),
+  openLink: (url) => ipcRenderer.invoke('browser:open-link', url),
+  linkMenu: (url) => ipcRenderer.invoke('browser:link-menu', url),
+  onBrowserReveal: (callback) => {
+    const listener = (_event: Electron.IpcRendererEvent, url: string): void => callback(url)
+    ipcRenderer.on('browser:reveal', listener)
+    return () => ipcRenderer.removeListener('browser:reveal', listener)
+  },
   onBrowserState: (callback) => {
     const listener = (_event: Electron.IpcRendererEvent, state: BrowserState): void => callback(state)
     ipcRenderer.on('browser:state', listener)
@@ -137,6 +173,39 @@ const api: OsvaCodeApi = {
   cliLogout: (agent, profileId) => ipcRenderer.invoke('cli:logout', agent, profileId),
   listSubagents: (folder) => ipcRenderer.invoke('cli:subagents', folder),
   terminalTools: () => ipcRenderer.invoke('terminal:tools'),
+  cliUpdates: (fresh) => ipcRenderer.invoke('cli:updates', fresh),
+  cliUpdate: (agent) => ipcRenderer.invoke('cli:update', agent),
+  onCliUpdatesChanged: (callback) => {
+    const listener = (): void => callback()
+    ipcRenderer.on('cli:updates-changed', listener)
+    return () => ipcRenderer.removeListener('cli:updates-changed', listener)
+  },
+  teamGet: () => ipcRenderer.invoke('team:get'),
+  teamAdd: (code, name) => ipcRenderer.invoke('team:add', code, name),
+  teamRename: (code, name) => ipcRenderer.invoke('team:rename', code, name),
+  teamRemove: (code) => ipcRenderer.invoke('team:remove', code),
+  teamSetRelay: (enabled, url) => ipcRenderer.invoke('team:set-relay', enabled, url),
+  teamSyncGetState: () => ipcRenderer.invoke('team-sync:state'),
+  teamSyncHostStart: (opts) => ipcRenderer.invoke('team-sync:host-start', opts),
+  teamSyncHostStop: (removeWorktree) => ipcRenderer.invoke('team-sync:host-stop', removeWorktree),
+  teamSyncHostApprove: (batchId) => ipcRenderer.invoke('team-sync:host-approve', batchId),
+  teamSyncHostDiscard: (batchId) => ipcRenderer.invoke('team-sync:host-discard', batchId),
+  teamSyncHostRevert: () => ipcRenderer.invoke('team-sync:host-revert'),
+  teamSyncHostSetPreview: (url) => ipcRenderer.invoke('team-sync:host-preview', url),
+  teamSyncJoin: (invite, folder) => ipcRenderer.invoke('team-sync:join', invite, folder),
+  teamSyncLeave: () => ipcRenderer.invoke('team-sync:leave'),
+  teamSyncSync: (auto, allowNoGate) => ipcRenderer.invoke('team-sync:sync', auto, allowNoGate),
+  teamSyncSetAuto: (on) => ipcRenderer.invoke('team-sync:set-auto', on),
+  teamSyncFocus: (folder) => ipcRenderer.invoke('team-sync:focus', folder),
+  teamSyncDismiss: (eventId) => ipcRenderer.invoke('team-sync:dismiss', eventId),
+  teamSyncServe: (folder, devCommand) => ipcRenderer.invoke('team-sync:serve', folder, devCommand),
+  teamSyncUsePeer: (folder, peerCode) => ipcRenderer.invoke('team-sync:use-peer', folder, peerCode),
+  teamSyncPull: (folder) => ipcRenderer.invoke('team-sync:pull', folder),
+  onTeamSyncState: (callback) => {
+    const listener = (_event: Electron.IpcRendererEvent, state: TeamSyncState): void => callback(state)
+    ipcRenderer.on('team-sync:state', listener)
+    return () => ipcRenderer.removeListener('team-sync:state', listener)
+  },
   terminalStart: (input) => ipcRenderer.invoke('terminal:start', input),
   terminalWrite: (sessionId, data) => ipcRenderer.invoke('terminal:write', sessionId, data),
   terminalSendLine: (sessionId, text) => ipcRenderer.invoke('terminal:send-line', sessionId, text),
@@ -156,6 +225,10 @@ const api: OsvaCodeApi = {
   remoteCancelPairing: () => ipcRenderer.invoke('remote:cancel-pairing'),
   remoteRevoke: (deviceId) => ipcRenderer.invoke('remote:revoke', deviceId),
   remoteSetTunnel: (on) => ipcRenderer.invoke('remote:set-tunnel', on),
+  remoteConfigureRelay: (input) => ipcRenderer.invoke('remote:configure-relay', input),
+  remoteRegenerateToken: () => ipcRenderer.invoke('remote:regenerate-token'),
+  backgroundState: () => ipcRenderer.invoke('app:background-state'),
+  setOpenAtLogin: (on) => ipcRenderer.invoke('app:set-open-at-login', on),
   onRemoteState: (callback) => {
     const listener = (_event: Electron.IpcRendererEvent, state: RemoteHostState): void => callback(state)
     ipcRenderer.on('remote:state', listener)
@@ -167,14 +240,32 @@ const api: OsvaCodeApi = {
     return () => ipcRenderer.removeListener('remote:paired', listener)
   },
   remotePublish: (snapshot) => ipcRenderer.send('remote:publish', snapshot),
+  remoteStartResult: (ref, conversationId, error) => ipcRenderer.send('remote:start-result', ref, conversationId, error),
   remotePromptRejected: (conversationId, message) =>
     ipcRenderer.send('remote:prompt-rejected', conversationId, message),
-  remoteConversationCreated: (ref, session, error) =>
-    ipcRenderer.send('remote:conversation-created', ref, session, error),
   onRemoteCommand: (callback) => {
     const listener = (_event: Electron.IpcRendererEvent, command: RemoteRendererCommand): void => callback(command)
     ipcRenderer.on('remote:command', listener)
     return () => ipcRenderer.removeListener('remote:command', listener)
+  },
+  remoteClientState: () => ipcRenderer.invoke('remote-client:state'),
+  remoteClientPair: (link) => ipcRenderer.invoke('remote-client:pair', link),
+  remoteClientSetRelay: (url) => ipcRenderer.invoke('remote-client:set-relay', url),
+  remoteClientCancelPairing: () => ipcRenderer.invoke('remote-client:cancel-pairing'),
+  remoteClientConnect: (hostId) => ipcRenderer.invoke('remote-client:connect', hostId),
+  remoteClientDisconnect: () => ipcRenderer.invoke('remote-client:disconnect'),
+  remoteClientRetry: () => ipcRenderer.invoke('remote-client:retry'),
+  remoteClientForget: (hostId) => ipcRenderer.invoke('remote-client:forget', hostId),
+  remoteClientSend: (request) => ipcRenderer.invoke('remote-client:send', request),
+  onRemoteClientState: (callback) => {
+    const listener = (_event: Electron.IpcRendererEvent, state: RemoteClientState): void => callback(state)
+    ipcRenderer.on('remote-client:state', listener)
+    return () => ipcRenderer.removeListener('remote-client:state', listener)
+  },
+  onRemoteClientEvent: (callback) => {
+    const listener = (_event: Electron.IpcRendererEvent, event: RemoteClientEvent): void => callback(event)
+    ipcRenderer.on('remote-client:event', listener)
+    return () => ipcRenderer.removeListener('remote-client:event', listener)
   },
   miniAppsList: () => ipcRenderer.invoke('miniapps:list'),
   miniAppsCall: (id, method, args, folder) => ipcRenderer.invoke('miniapps:call', id, method, args, folder),

@@ -7,13 +7,15 @@ import type { AppSettings } from '../../shared/types'
 import { cliAgentLabel, modelChoiceValue, parseModelChoice, type PermissionMode } from '../../shared/types'
 import type {
   RemoteConversation,
-  RemoteFolderInfo,
   RemoteHostState,
   RemoteMessage,
+  RemoteRendererCommand,
   RemoteSessionSummary,
   RemoteSnapshot
 } from '../../shared/remote'
 import type { Conversation, UiMessage } from './App'
+import { withoutChatViews } from '../../shared/artifactView'
+import { transcribeMedia } from './media/whisper'
 
 /** Intervalo mínimo entre dois envios (o primeiro sai na hora, o último nunca se perde). */
 const PUBLISH_INTERVAL_MS = 250
@@ -21,7 +23,7 @@ const PUBLISH_INTERVAL_MS = 250
 const MAX_MESSAGES = 150
 const PREVIEW_MAX = 140
 
-type SendPayload = { text: string; titleSource: string; mode: PermissionMode }
+type SendPayload = { text: string; images?: { dataUrl: string }[]; titleSource: string; mode: PermissionMode }
 
 interface MirrorInputs {
   conversations: Conversation[]
@@ -32,9 +34,10 @@ interface MirrorInputs {
 
 export interface RemoteMirrorOptions extends MirrorInputs {
   sendToConversation: (conversationId: string, payload: SendPayload) => boolean
+  /** Cria uma conversa na pasta e manda o texto; devolve o id criado ou null se não deu. */
+  startConversation: (folder: string, text: string) => string | null
   stopConversation: (conversationId: string | null) => void
   modeFor: (conversationId: string) => PermissionMode
-  createConversationForRemote: (folder: string) => Conversation | null
 }
 
 /** Quem responde na conversa, como aparece na lista do celular. */
@@ -57,7 +60,7 @@ function previewFor(messages: UiMessage[]): string {
   for (let index = messages.length - 1; index >= 0; index--) {
     const message = messages[index]
     if (message.kind !== 'user' && message.kind !== 'assistant') continue
-    const line = message.content.replace(/\s+/g, ' ').trim()
+    const line = withoutChatViews(message.content).replace(/\s+/g, ' ').trim()
     if (!line) continue
     return line.length > PREVIEW_MAX ? `${line.slice(0, PREVIEW_MAX - 1)}…` : line
   }
@@ -114,45 +117,6 @@ function toRemoteMessage(message: UiMessage): RemoteMessage {
   }
 }
 
-function folderBaseName(path: string): string {
-  const parts = path.split(/[\\/]/).filter(Boolean)
-  return parts[parts.length - 1] ?? path
-}
-
-function normalizeFolderPath(path: string): string {
-  return path.length > 1 ? path.replace(/[\\/]+$/, '') : path
-}
-
-function foldersFor(conversations: Conversation[]): RemoteFolderInfo[] {
-  const groups = new Map<string, RemoteFolderInfo>()
-  for (const conversation of conversations) {
-    if (!conversation.folder) continue
-    const key = normalizeFolderPath(conversation.folder)
-    const existing = groups.get(key)
-    if (existing) {
-      existing.conversationCount += 1
-      if (conversation.updatedAt > existing.updatedAt) existing.updatedAt = conversation.updatedAt
-    } else {
-      groups.set(key, {
-        path: key,
-        label: folderBaseName(key),
-        conversationCount: 1,
-        updatedAt: conversation.updatedAt
-      })
-    }
-  }
-  const counts = new Map<string, number>()
-  for (const group of groups.values()) counts.set(group.label, (counts.get(group.label) ?? 0) + 1)
-  return [...groups.values()]
-    .map((group) => {
-      if ((counts.get(group.label) ?? 0) < 2) return group
-      const parts = group.path.split(/[\\/]/).filter(Boolean)
-      const parent = parts.length >= 2 ? parts[parts.length - 2] : ''
-      return parent ? { ...group, label: `${parent}/${group.label}` } : group
-    })
-    .sort((a, b) => b.updatedAt - a.updatedAt)
-}
-
 export function buildRemoteSnapshot(inputs: MirrorInputs, watched: ReadonlySet<string>): RemoteSnapshot {
   const { conversations, running, activeId, settings } = inputs
   const sessions = [...conversations]
@@ -173,11 +137,48 @@ export function buildRemoteSnapshot(inputs: MirrorInputs, watched: ReadonlySet<s
   return {
     activeConversationId: activeId,
     cwd: active?.folder ?? null,
-    folders: foldersFor(conversations),
-    ...(settings?.appearance ? { appearance: settings.appearance } : {}),
     sessions,
     conversations: remoteConversations
   }
+}
+
+/**
+ * Põe a mensagem do celular na conversa pedida (sem trocar a conversa da tela). O áudio é
+ * transcrito aqui com o Whisper local e entra como texto; as fotos vão como imagens.
+ */
+async function deliverPrompt(
+  command: Extract<RemoteRendererCommand, { type: 'prompt' }>,
+  options: () => RemoteMirrorOptions
+): Promise<void> {
+  const reject = (message: string): void => window.api.remotePromptRejected(command.conversationId, message)
+  const typed = command.text.trim()
+  let spoken = ''
+  if (command.audio) {
+    try {
+      spoken = await transcribeMedia(command.audio)
+    } catch (err) {
+      reject(`O computador não conseguiu transcrever o áudio: ${err instanceof Error ? err.message : String(err)}`)
+      return
+    } finally {
+      void window.api.mediaClose(command.audio.id)
+    }
+    if (!spoken && !typed && !command.images?.length) {
+      reject('Não deu para entender o áudio. Tente gravar de novo, mais perto do microfone.')
+      return
+    }
+  }
+  const images = command.images ?? []
+  const parts = [typed, spoken, ...images.map((_, index) => `[Imagem anexada: foto ${index + 1} do celular]`)]
+  const text = parts.filter(Boolean).join('\n\n')
+  if (!text) return
+  const current = options()
+  const sent = current.sendToConversation(command.conversationId, {
+    text,
+    images,
+    titleSource: typed || spoken || 'Imagem do celular',
+    mode: current.modeFor(command.conversationId)
+  })
+  if (!sent) reject('O computador não aceitou a mensagem: a conversa está respondendo ou não tem pasta.')
 }
 
 function hasConnectedDevice(state: RemoteHostState | null): boolean {
@@ -218,39 +219,22 @@ export function useRemoteMirror(options: RemoteMirrorOptions): void {
         case 'watch':
           setWatched(new Set(command.conversationIds))
           break
-        case 'prompt': {
+        case 'prompt':
+          void deliverPrompt(command, () => optionsRef.current)
+          break
+        case 'start': {
           const text = command.text.trim()
-          if (!text) break
-          // Não troca a conversa da tela: a mensagem entra na conversa pedida, onde quer que ela esteja.
-          const sent = current.sendToConversation(command.conversationId, {
-            text,
-            titleSource: text,
-            mode: current.modeFor(command.conversationId)
-          })
-          if (!sent) {
-            window.api.remotePromptRejected(
-              command.conversationId,
-              'O computador não aceitou a mensagem: a conversa está respondendo ou não tem pasta.'
-            )
-          }
+          const id = text ? current.startConversation(command.folder, text) : null
+          window.api.remoteStartResult(
+            command.ref,
+            id,
+            id ? null : 'O computador não conseguiu criar a conversa nessa pasta.'
+          )
           break
         }
         case 'abort':
           current.stopConversation(command.conversationId)
           break
-        case 'create-conversation': {
-          const created = current.createConversationForRemote(command.folder)
-          if (created) {
-            window.api.remoteConversationCreated(command.ref, summaryFor(created, current.running, current.settings))
-          } else {
-            window.api.remoteConversationCreated(
-              command.ref,
-              null,
-              'Não foi possível abrir uma nova conversa nessa pasta.'
-            )
-          }
-          break
-        }
       }
     })
     return () => {

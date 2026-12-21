@@ -12,6 +12,13 @@ publish:
   repo: osva-code
   releaseType: release
 
+# Links osvacode:// (ex.: "Instalar no OsvaCode" do site de plugins) abrem o app.
+# O instalador registra o link no Windows/Linux e o Info.plist no macOS.
+protocols:
+  - name: OsvaCode
+    schemes:
+      - osvacode
+
 directories:
   # onde o .dmg e o .app são gerados
   output: release
@@ -32,6 +39,10 @@ files:
   - '!*.tsbuildinfo'
   - '!package-lock.json'
 
+# o ffmpeg do editor de mídia é um executável: precisa ficar fora do .asar para rodar
+asarUnpack:
+  - 'node_modules/ffmpeg-static/**'
+
 mac:
   # Apple Silicon (o Mac deste projeto). Para gerar também Intel, use [arm64, x64].
   # O .zip é o pacote que a atualização automática baixa (o app troca o
@@ -47,6 +58,9 @@ mac:
   # build local sem assinatura (sem conta Apple Developer). O app roda na sua
   # máquina; em outras, abra com clique-direito → Abrir na primeira vez.
   identity: null
+  # ditado por voz do campo de mensagem: sem esta frase o macOS bloqueia o microfone
+  extendInfo:
+    NSMicrophoneUsageDescription: O OsvaCode usa o microfone para ditar mensagens.
 
 dmg:
   title: ${productName} ${version}

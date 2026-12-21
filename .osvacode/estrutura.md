@@ -1,0 +1,215 @@
+<!-- gerado automaticamente pelo OsvaCode a cada mensagem — não edite -->
+# Estrutura do projeto
+
+Atualizado em: 2026-12-15T18:19:40.219Z
+
+```
+docs/
+  wiki/
+    images/
+      automacao-editor.png
+      automacoes.png
+      configuracoes-comportamento.png
+      configuracoes-modelos.png
+      login.png
+      painel-documentos.png
+      tela-principal.png
+    _Footer.md
+    _Sidebar.md
+    Atalhos-e-Produtividade.md
+    Automacoes.md
+    Configuracoes-Avancadas.md
+    Fluxo-de-Trabalho-com-IA.md
+    Home.md
+    Instalacao.md
+    Modelos-em-Nuvem.md
+    Modelos-Locais.md
+    Parametros-de-Execucao.md
+    Primeiro-Acesso.md
+    Solucao-de-Problemas.md
+    Visao-Geral.md
+mobile/
+  assets/
+    android-icon-background.png
+    android-icon-foreground.png
+    android-icon-monochrome.png
+    brand-icon.png
+    favicon.png
+    icon.png
+    splash-icon.png
+  scripts/
+    embed-xterm.js
+  src/
+    components/
+      BrandLogo.tsx
+      Button.tsx
+      Icons.tsx
+      MessageView.tsx
+      ScreenHeader.tsx
+      StatusHeader.tsx
+      TabBar.tsx
+      Toasts.tsx
+      ToolActivityGroup.tsx
+    connection/
+      emitter.ts
+      RemoteConnection.ts
+      RemoteContext.tsx
+      RemoteStore.ts
+    hooks/
+      useBottomPadding.ts
+    media/
+      attachments.ts
+    screens/
+      ConversationScreen.tsx
+      NewConversationScreen.tsx
+      PairingScreen.tsx
+      SessionsScreen.tsx
+      SettingsScreen.tsx
+      TerminalScreen.tsx
+      TerminalsScreen.tsx
+    store/
+      hostStore.ts
+    terminal/
+      KeyBar.tsx
+      TerminalView.tsx
+      xtermHtml.ts
+    crypto.ts
+    format.ts
+    theme.ts
+  app.json
+  App.tsx
+  index.ts
+  metro.config.js
+  package-lock.json
+  package.json
+  README.md
+  tsconfig.json
+plugins-site/
+  plugins/
+    github/
+      index.js
+      logo.svg
+      package.json
+      plugin.json
+      README.md
+  public/
+    pacotes/
+      osvacode-plugin-github-1.0.0.tgz
+    admin.html
+    admin.js
+    app.js
+    favicon.svg
+    index.html
+    styles.css
+  package.json
+  README.md
+  server.js
+relay/
+  favicon.ico
+  package.json
+  README.md
+  server.js
+scripts/
+  publish-wiki.sh
+src/
+  main/
+    agents.ts
+    artifacts.ts
+    attach.ts
+    auth.ts
+    automationHooks.ts
+    browser.ts
+    browserMcp.ts
+    changes.ts
+    chat.ts
+    cliAgents.ts
+    clickupMcp.ts
+    cliProfiles.ts
+    config.ts
+    conversationStore.ts
+    decisions.ts
+    deepLinks.ts
+    devices.ts
+    fileEdit.ts
+    flows.ts
+    gamePreview.ts
+    humanizer.ts
+    index.ts
+    keepAwake.ts
+    mcp.ts
+    media.ts
+    miniApps.ts
+    miniAppSdk.ts
+    models.ts
+    openbot.ts
+    permissionModes.ts
+    plugins.ts
+    project.ts
+    remoteClient.ts
+    remoteHost.ts
+    remoteHostsStore.ts
+    remoteRelay.ts
+    remoteStore.ts
+    revealItem.ts
+    skillCatalog.ts
+    slashCommands.ts
+    subagents.ts
+    sync.ts
+    terminal.ts
+    tunnel.ts
+    updater.ts
+    workspaceActions.ts
+  preload/
+    game.ts
+    index.ts
+  renderer/
+    src/
+      components/
+      media/
+      App.tsx
+      appearance.ts
+      artifacts.ts
+      browserCover.ts
+      composerText.ts
+      env.d.ts
+      main.tsx
+      monacoEnvironment.ts
+      remoteMirror.ts
+      replySuggestions.ts
+      revealPath.ts
+      stickToBottom.ts
+      styles.css
+      workers.d.ts
+    index.html
+  shared/
+    api.ts
+    appearance.ts
+    artifactPrompt.ts
+    automationSchedule.ts
+    automationShare.ts
+    bots.ts
+    canva.ts
+    decisions.ts
+    design.ts
+    devices.ts
+    flowChecks.ts
+    flowShare.ts
+    gameShim.ts
+    localUrls.ts
+    media.ts
+    miniApps.ts
+    remote.ts
+    remoteCrypto.ts
+    types.ts
+    updates.ts
+electron-builder.yml
+electron.vite.config.ts
+package-lock.json
+package.json
+README.md
+tsconfig.json
+tsconfig.node.json
+tsconfig.node.tsbuildinfo
+tsconfig.web.json
+tsconfig.web.tsbuildinfo
+```

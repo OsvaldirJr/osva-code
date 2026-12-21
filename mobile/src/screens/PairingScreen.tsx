@@ -1,31 +1,61 @@
-import { useCallback, useRef, useState } from 'react'
-import { ActivityIndicator, KeyboardAvoidingView, Linking, Platform, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { ActivityIndicator, BackHandler, KeyboardAvoidingView, Linking, Platform, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native'
 import { CameraView, useCameraPermissions, type BarcodeScanningResult } from 'expo-camera'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { decodePairingLink } from '../../../src/shared/remoteCrypto'
+import { useHosts, useHostsStore } from '../connection/RemoteContext'
 import { BrandLogo } from '../components/BrandLogo'
 import { Button } from '../components/Button'
-import { MonitorIcon } from '../components/Icons'
-import { useRemote, useRemoteStore } from '../connection/RemoteContext'
-import { mono } from '../theme'
-import { useTheme } from '../theme/ThemeContext'
+import { colors, radius } from '../theme'
 
 /** Lê o QR (ou o link colado) e inicia o pareamento. */
 export function PairingScreen() {
-  const store = useRemoteStore()
-  const { palette } = useTheme()
-  const { pairingHost, pairMessage } = useRemote()
+  const store = useHostsStore()
+  const { pairingHost, pairMessage, relayUrl, active } = useHosts()
+  /** Já há computador pareado: dá para desistir e voltar. */
+  const canLeave = active !== null
   const insets = useSafeAreaInsets()
   const [permission, requestPermission] = useCameraPermissions()
   const [link, setLink] = useState('')
+  const [relayDraft, setRelayDraft] = useState<string | null>(null)
   const [localError, setLocalError] = useState<string | null>(null)
   const lastScan = useRef<{ data: string; at: number } | null>(null)
+  const relayText = relayDraft ?? relayUrl
+
+  useEffect(() => {
+    if (!canLeave) return
+    const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+      if (pairingHost) store.cancelPairing()
+      else store.setAdding(false)
+      return true
+    })
+    return () => sub.remove()
+  }, [canLeave, pairingHost, store])
+
+  const saveRelay = (): void => {
+    if (relayDraft === null) return
+    if (store.setRelayUrl(relayDraft)) {
+      setRelayDraft(null)
+      setLocalError(null)
+    } else {
+      setLocalError('Endereço de relay inválido. Exemplo: relay.seudominio.com')
+    }
+  }
 
   const submit = useCallback(
     (text: string): boolean => {
       const payload = decodePairingLink(text)
       if (!payload) {
-        setLocalError('Isso não é um QR de pareamento do OsvaCode.')
+        const result = store.pairWithCode(text)
+        if (result === 'ok') {
+          setLocalError(null)
+          return true
+        }
+        setLocalError(
+          result === 'no-relay'
+            ? 'Para usar o código, informe o endereço do relay abaixo.'
+            : 'Isso não é um QR, link ou código de acesso do OsvaCode.'
+        )
         return false
       }
       setLocalError(null)
@@ -51,49 +81,45 @@ export function PairingScreen() {
 
   if (pairingHost) {
     return (
-      <View style={[styles.center, { backgroundColor: palette.bg, paddingTop: insets.top }]}>
-        <BrandLogo size={68} />
-        <ActivityIndicator color={palette.accent} size="large" style={styles.connectingSpinner} />
-        <Text style={[styles.connectingTitle, { color: palette.text }]}>Conectando a {pairingHost}…</Text>
-        <Text style={[styles.connectingSub, { color: palette.muted }]}>Mantenha o OsvaCode aberto no computador.</Text>
+      <View style={[styles.center, { paddingTop: insets.top }]}>
+        <ActivityIndicator color={colors.accent} size="large" />
+        <Text style={styles.connectingTitle}>Conectando a {pairingHost}…</Text>
+        <Text style={styles.mutedCenter}>Deixe o OsvaCode aberto no computador.</Text>
         <Button label="Cancelar" variant="secondary" onPress={() => store.cancelPairing()} style={styles.cancel} />
       </View>
     )
   }
 
   return (
-    <KeyboardAvoidingView
-      style={[styles.flex, { backgroundColor: palette.bg }]}
-      behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-    >
+    <KeyboardAvoidingView style={styles.flex} behavior={Platform.OS === 'ios' ? 'padding' : 'height'}>
       <ScrollView
         style={styles.flex}
-        contentContainerStyle={[styles.content, { paddingTop: insets.top + 20, paddingBottom: insets.bottom + 28 }]}
+        contentContainerStyle={[
+          styles.content,
+          { paddingTop: insets.top + 20, paddingBottom: Math.max(insets.bottom, 16) + 28 }
+        ]}
         keyboardShouldPersistTaps="handled"
+        showsVerticalScrollIndicator={false}
       >
         <View style={styles.hero}>
-          <BrandLogo size={54} showWordmark wordmarkSize={24} subtitle="Acesso remoto criptografado" />
-        </View>
-
-        <View style={[styles.guideCard, { backgroundColor: palette.panel, borderColor: palette.border }]}>
-          <View style={styles.guideHeader}>
-            <MonitorIcon color={palette.accent} size={18} />
-            <Text style={[styles.guideTitle, { color: palette.text }]}>Parear com o computador</Text>
-          </View>
-          <Text style={[styles.guideText, { color: palette.textSoft }]}>
-            No OsvaCode do computador, abra <Text style={{ fontWeight: '600', color: palette.text }}>Configurações → Acesso remoto → Parear</Text> e aponte a câmera para o QR.
+          <BrandLogo size={48} />
+          <Text style={styles.title}>{canLeave ? 'Parear outro computador' : 'Parear com o computador'}</Text>
+          <Text style={styles.muted}>
+            No OsvaCode do computador, abra Configurações → Acesso remoto → Parear e aponte a câmera para o QR, ou informe o código abaixo.
           </Text>
         </View>
 
+        {canLeave ? <Button label="Voltar" variant="secondary" onPress={() => store.setAdding(false)} /> : null}
+
         {error ? (
-          <View style={[styles.error, { backgroundColor: palette.dangerBg, borderColor: palette.dangerBorder }]}>
-            <Text style={[styles.errorText, { color: palette.danger }]}>{error}</Text>
+          <View style={styles.error}>
+            <Text style={styles.errorText}>{error}</Text>
           </View>
         ) : null}
 
-        <View style={[styles.cameraBox, { backgroundColor: palette.panel, borderColor: palette.borderStrong }]}>
+        <View style={styles.cameraBox}>
           {!permission ? (
-            <ActivityIndicator color={palette.accent} />
+            <ActivityIndicator color={colors.accent} />
           ) : permission.granted ? (
             <CameraView
               style={StyleSheet.absoluteFill}
@@ -103,7 +129,7 @@ export function PairingScreen() {
             />
           ) : (
             <View style={styles.permission}>
-              <Text style={[styles.permissionText, { color: palette.text }]}>Precisamos da câmera para ler o QR.</Text>
+              <Text style={styles.permissionText}>Precisamos da câmera para ler o QR.</Text>
               {permission.canAskAgain ? (
                 <Button label="Permitir câmera" onPress={() => void requestPermission()} />
               ) : (
@@ -111,33 +137,19 @@ export function PairingScreen() {
               )}
             </View>
           )}
-          {permission?.granted ? (
-            <View pointerEvents="none" style={styles.reticle}>
-              <View style={[styles.corner, styles.cornerTL, { borderColor: palette.accent }]} />
-              <View style={[styles.corner, styles.cornerTR, { borderColor: palette.accent }]} />
-              <View style={[styles.corner, styles.cornerBL, { borderColor: palette.accent }]} />
-              <View style={[styles.corner, styles.cornerBR, { borderColor: palette.accent }]} />
-            </View>
-          ) : null}
+          {permission?.granted ? <View pointerEvents="none" style={styles.frame} /> : null}
         </View>
 
-        <View style={[styles.linkCard, { backgroundColor: palette.panel, borderColor: palette.border }]}>
-          <Text style={[styles.label, { color: palette.muted }]}>Ou cole o link de pareamento</Text>
+        <View style={styles.card}>
+          <Text style={styles.label}>Código de acesso ou link</Text>
           <TextInput
             value={link}
             onChangeText={setLink}
-            placeholder="osvacode://pair?p=…"
-            placeholderTextColor={palette.muted}
-            autoCapitalize="none"
+            placeholder="482 915 337 · K7MQ-3XZP-9TRA-B2WD"
+            placeholderTextColor={colors.muted}
+            autoCapitalize="characters"
             autoCorrect={false}
-            style={[
-              styles.input,
-              {
-                backgroundColor: palette.panelAlt,
-                color: palette.text,
-                borderColor: palette.border
-              }
-            ]}
+            style={styles.input}
             returnKeyType="go"
             onSubmitEditing={() => {
               if (link.trim()) submit(link)
@@ -145,56 +157,79 @@ export function PairingScreen() {
           />
           <Button label="Conectar" onPress={() => submit(link)} disabled={!link.trim()} />
         </View>
+
+        <View style={styles.card}>
+          <Text style={styles.label}>Servidor relay (para o código de acesso)</Text>
+          <TextInput
+            value={relayText}
+            onChangeText={setRelayDraft}
+            placeholder="relay.osvacode.tech (padrão)"
+            placeholderTextColor={colors.muted}
+            autoCapitalize="none"
+            autoCorrect={false}
+            keyboardType="url"
+            style={styles.input}
+            returnKeyType="done"
+            onSubmitEditing={saveRelay}
+          />
+          {relayDraft !== null && relayDraft.trim() !== relayUrl ? (
+            <Button label="Salvar relay" variant="secondary" onPress={saveRelay} />
+          ) : null}
+        </View>
       </ScrollView>
     </KeyboardAvoidingView>
   )
 }
 
 const styles = StyleSheet.create({
-  flex: { flex: 1 },
-  content: { paddingHorizontal: 20, gap: 14 },
-  center: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 12, padding: 24 },
-  hero: { paddingVertical: 4 },
-  guideCard: {
-    borderRadius: 16,
-    borderWidth: 1,
-    padding: 14,
-    gap: 6
-  },
-  guideHeader: { flexDirection: 'row', alignItems: 'center', gap: 8 },
-  guideTitle: { fontSize: 16, fontWeight: '700', letterSpacing: -0.2 },
-  guideText: { fontSize: 13.5, lineHeight: 20 },
-  connectingSpinner: { marginTop: 10 },
-  connectingTitle: { fontSize: 19, fontWeight: '700', textAlign: 'center', letterSpacing: -0.3 },
-  connectingSub: { fontSize: 14, textAlign: 'center' },
+  flex: { flex: 1, backgroundColor: colors.bg },
+  content: { paddingHorizontal: 18, gap: 16 },
+  hero: { gap: 8 },
+  center: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 12, backgroundColor: colors.bg, padding: 24 },
+  title: { color: colors.text, fontSize: 24, fontWeight: '700', letterSpacing: -0.3 },
+  muted: { color: colors.muted, fontSize: 14, lineHeight: 20 },
+  mutedCenter: { color: colors.muted, fontSize: 14, lineHeight: 20, textAlign: 'center' },
+  connectingTitle: { color: colors.text, fontSize: 18, fontWeight: '600', textAlign: 'center' },
   cancel: { marginTop: 12, minWidth: 160 },
-  error: { borderWidth: 1, borderRadius: 12, padding: 12 },
-  errorText: { fontSize: 13.5, lineHeight: 19 },
+  error: {
+    backgroundColor: colors.dangerSoft,
+    borderColor: colors.dangerBorder,
+    borderWidth: 1,
+    borderRadius: radius.md,
+    padding: 12
+  },
+  errorText: { color: colors.danger, fontSize: 13.5, lineHeight: 19 },
   cameraBox: {
     aspectRatio: 1,
     width: '100%',
-    borderRadius: 20,
+    borderRadius: radius.xl,
     overflow: 'hidden',
+    backgroundColor: colors.surface,
     alignItems: 'center',
     justifyContent: 'center',
-    borderWidth: 1
-  },
-  reticle: { position: 'absolute', width: '62%', height: '62%' },
-  corner: { position: 'absolute', width: 28, height: 28, borderWidth: 3 },
-  cornerTL: { top: 0, left: 0, borderRightWidth: 0, borderBottomWidth: 0, borderTopLeftRadius: 12 },
-  cornerTR: { top: 0, right: 0, borderLeftWidth: 0, borderBottomWidth: 0, borderTopRightRadius: 12 },
-  cornerBL: { bottom: 0, left: 0, borderRightWidth: 0, borderTopWidth: 0, borderBottomLeftRadius: 12 },
-  cornerBR: { bottom: 0, right: 0, borderLeftWidth: 0, borderTopWidth: 0, borderBottomRightRadius: 12 },
-  permission: { alignItems: 'center', gap: 12, padding: 24 },
-  permissionText: { fontSize: 15, textAlign: 'center', fontWeight: '500' },
-  linkCard: { borderRadius: 16, borderWidth: 1, padding: 14, gap: 10 },
-  label: { fontSize: 12.5, fontWeight: '600', textTransform: 'uppercase', letterSpacing: 0.5 },
-  input: {
-    borderRadius: 11,
     borderWidth: 1,
-    paddingHorizontal: 12,
-    paddingVertical: 11,
-    fontFamily: mono,
-    fontSize: 13.5
+    borderColor: colors.borderStrong
+  },
+  frame: { position: 'absolute', width: '62%', height: '62%', borderWidth: 2, borderColor: colors.accent, borderRadius: 18 },
+  permission: { alignItems: 'center', gap: 12, padding: 20 },
+  permissionText: { color: colors.text, fontSize: 15, textAlign: 'center' },
+  card: {
+    backgroundColor: colors.surface,
+    borderRadius: radius.lg,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: colors.border,
+    padding: 14,
+    gap: 10
+  },
+  label: { color: colors.textSoft, fontSize: 13, fontWeight: '600' },
+  input: {
+    backgroundColor: colors.bg,
+    color: colors.text,
+    borderRadius: radius.md,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: colors.borderStrong,
+    paddingHorizontal: 14,
+    paddingVertical: 12,
+    fontSize: 14
   }
 })

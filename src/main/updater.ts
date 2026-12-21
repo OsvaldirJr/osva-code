@@ -245,7 +245,11 @@ function scheduleAssetsRetry(): void {
 
 async function loadElectronUpdater(): Promise<AppUpdater> {
   if (electronUpdater) return electronUpdater
-  const { autoUpdater } = await import('electron-updater')
+  // electron-updater é CommonJS e expõe `autoUpdater` por getter. Importado via ESM,
+  // o Node pode não reconhecê-lo como export nomeado — aí ele só existe em `default`.
+  const mod = await import('electron-updater')
+  const autoUpdater: AppUpdater | undefined = mod.autoUpdater ?? mod.default?.autoUpdater
+  if (!autoUpdater) throw new Error('electron-updater não expôs autoUpdater')
   autoUpdater.autoDownload = false
   // Se o usuário não clicar em "Reiniciar e atualizar", instala ao fechar o app.
   autoUpdater.autoInstallOnAppQuit = true

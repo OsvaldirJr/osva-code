@@ -1,290 +1,159 @@
-import { StyleSheet, View } from 'react-native'
+import { StyleSheet, Text, View } from 'react-native'
+import { colors, mono } from '../theme'
 
 interface IconProps {
-  color: string
   size?: number
+  color?: string
 }
 
-/** Ícone minimalista de conversa/chat. */
-export function ChatIcon({ color, size = 20 }: IconProps) {
-  const s = size / 20
+/** Seta chevron minimalista feita com bordas nativas (sem depender de fonte de ícones). */
+export function ChevronIcon({
+  size = 14,
+  color = colors.muted,
+  direction = 'right'
+}: IconProps & { direction?: 'right' | 'down' | 'left' | 'up' }) {
+  const box = Math.round(size * 0.56)
+  const stroke = Math.max(1.6, size * 0.13)
+  const rotate =
+    direction === 'right' ? '-45deg' : direction === 'down' ? '45deg' : direction === 'left' ? '135deg' : '-135deg'
   return (
-    <View style={{ width: size, height: size, alignItems: 'center', justifyContent: 'center' }}>
+    <View style={[styles.center, { width: size, height: size }]}>
       <View
         style={{
-          width: 16 * s,
-          height: 13 * s,
-          borderRadius: 4 * s,
-          borderWidth: 1.7 * s,
+          width: box,
+          height: box,
+          borderRightWidth: stroke,
+          borderBottomWidth: stroke,
           borderColor: color,
-          justifyContent: 'center',
-          paddingHorizontal: 3 * s,
-          gap: 2.2 * s
-        }}
-      >
-        <View style={{ height: 1.6 * s, width: '85%', borderRadius: 1, backgroundColor: color }} />
-        <View style={{ height: 1.6 * s, width: '58%', borderRadius: 1, backgroundColor: color }} />
-      </View>
-      <View
-        style={{
-          position: 'absolute',
-          bottom: 1.4 * s,
-          left: 4.5 * s,
-          width: 4 * s,
-          height: 4 * s,
-          borderLeftWidth: 1.7 * s,
-          borderBottomWidth: 1.7 * s,
-          borderColor: color,
-          transform: [{ rotate: '-25deg' }]
+          transform: [{ rotate }]
         }}
       />
     </View>
   )
 }
 
-/** Ícone de terminal (>_) geométrico. */
-export function TerminalIcon({ color, size = 20 }: IconProps) {
-  const s = size / 20
+/** Ícone de pasta minimalista. */
+export function FolderIcon({ size = 16, color = colors.accent }: IconProps) {
+  const w = size
+  const h = Math.round(size * 0.78)
+  const tabW = Math.round(w * 0.44)
+  const tabH = Math.max(3, Math.round(h * 0.24))
   return (
-    <View
-      style={{
-        width: size,
-        height: size,
-        alignItems: 'center',
-        justifyContent: 'center'
-      }}
-    >
+    <View style={{ width: w, height: size, justifyContent: 'center' }}>
       <View
         style={{
-          width: 17 * s,
-          height: 14 * s,
-          borderRadius: 3.5 * s,
-          borderWidth: 1.7 * s,
-          borderColor: color,
-          flexDirection: 'row',
-          alignItems: 'center',
-          paddingHorizontal: 3 * s
-        }}
-      >
-        <View
-          style={{
-            width: 4.8 * s,
-            height: 4.8 * s,
-            borderTopWidth: 1.8 * s,
-            borderRightWidth: 1.8 * s,
-            borderColor: color,
-            transform: [{ rotate: '45deg' }],
-            marginLeft: 0.5 * s
-          }}
-        />
-        <View
-          style={{
-            width: 4.5 * s,
-            height: 1.7 * s,
-            borderRadius: 1,
-            backgroundColor: color,
-            marginLeft: 2.5 * s,
-            marginTop: 3.5 * s
-          }}
-        />
-      </View>
-    </View>
-  )
-}
-
-/** Ícone de ajustes (sliders horizontais limpos). */
-export function SettingsIcon({ color, size = 20 }: IconProps) {
-  const s = size / 20
-  return (
-    <View style={{ width: size, height: size, justifyContent: 'center', gap: 3.8 * s, paddingHorizontal: 2 * s }}>
-      {[0.25, 0.72, 0.38].map((pos, idx) => (
-        <View key={idx} style={{ height: 3 * s, justifyContent: 'center' }}>
-          <View style={{ height: 1.7 * s, width: '100%', borderRadius: 1, backgroundColor: color, opacity: 0.7 }} />
-          <View
-            style={{
-              position: 'absolute',
-              left: `${pos * 72}%`,
-              width: 4.4 * s,
-              height: 4.4 * s,
-              borderRadius: 2.2 * s,
-              backgroundColor: color
-            }}
-          />
-        </View>
-      ))}
-    </View>
-  )
-}
-
-/** Ícone de pasta geométrico. */
-export function FolderIcon({ color, size = 16 }: IconProps) {
-  const s = size / 16
-  return (
-    <View style={{ width: size, height: size, justifyContent: 'center', alignItems: 'center' }}>
-      <View style={{ width: 14 * s, height: 11.5 * s }}>
-        <View
-          style={{
-            width: 6 * s,
-            height: 2.6 * s,
-            borderTopLeftRadius: 2 * s,
-            borderTopRightRadius: 2 * s,
-            backgroundColor: color,
-            opacity: 0.9
-          }}
-        />
-        <View
-          style={{
-            width: 14 * s,
-            height: 9 * s,
-            borderRadius: 2.4 * s,
-            borderTopLeftRadius: 0,
-            borderWidth: 1.5 * s,
-            borderColor: color,
-            marginTop: -0.5 * s
-          }}
-        />
-      </View>
-    </View>
-  )
-}
-
-/** Ícone de "+" (nova conversa / novo shell). */
-export function PlusIcon({ color, size = 16 }: IconProps) {
-  const t = Math.max(1.8, size * 0.12)
-  const arm = size * 0.68
-  return (
-    <View style={{ width: size, height: size, alignItems: 'center', justifyContent: 'center' }}>
-      <View style={{ position: 'absolute', width: arm, height: t, borderRadius: t / 2, backgroundColor: color }} />
-      <View style={{ position: 'absolute', width: t, height: arm, borderRadius: t / 2, backgroundColor: color }} />
-    </View>
-  )
-}
-
-/** Ícone de "X" (fechar/limpar). */
-export function CloseIcon({ color, size = 14 }: IconProps) {
-  const t = Math.max(1.7, size * 0.13)
-  const arm = size * 0.72
-  return (
-    <View style={{ width: size, height: size, alignItems: 'center', justifyContent: 'center' }}>
-      <View
-        style={{
-          position: 'absolute',
-          width: arm,
-          height: t,
-          borderRadius: t / 2,
+          width: tabW,
+          height: tabH,
           backgroundColor: color,
-          transform: [{ rotate: '45deg' }]
+          borderTopLeftRadius: 2.5,
+          borderTopRightRadius: 2.5,
+          opacity: 0.85,
+          marginBottom: -1
         }}
       />
       <View
         style={{
-          position: 'absolute',
-          width: arm,
-          height: t,
-          borderRadius: t / 2,
-          backgroundColor: color,
-          transform: [{ rotate: '-45deg' }]
-        }}
-      />
-    </View>
-  )
-}
-
-/** Seta voltar. */
-export function BackIcon({ color, size = 18 }: IconProps) {
-  const arm = size * 0.44
-  return (
-    <View style={{ width: size, height: size, alignItems: 'center', justifyContent: 'center' }}>
-      <View
-        style={{
-          width: arm,
-          height: arm,
-          borderLeftWidth: 2,
-          borderBottomWidth: 2,
+          width: w,
+          height: h - tabH + 2,
+          borderRadius: 3,
+          borderTopLeftRadius: 0,
+          borderWidth: 1.5,
           borderColor: color,
-          transform: [{ rotate: '45deg' }],
-          marginLeft: size * 0.12
+          backgroundColor: 'rgba(164, 179, 255, 0.10)'
         }}
       />
     </View>
   )
 }
 
-/** Chevron para grupos retráteis. */
-export function ChevronIcon({ color, size = 14, direction = 'down' }: IconProps & { direction?: 'down' | 'right' | 'up' }) {
-  const arm = size * 0.42
-  const rotation = direction === 'right' ? '-45deg' : direction === 'up' ? '-135deg' : '45deg'
+/** Ícone de balão de conversa. */
+export function ChatIcon({ size = 20, color = colors.muted, filled = false }: IconProps & { filled?: boolean }) {
+  const h = Math.round(size * 0.78)
   return (
-    <View style={{ width: size, height: size, alignItems: 'center', justifyContent: 'center' }}>
+    <View style={[styles.center, { width: size, height: size }]}>
       <View
         style={{
-          width: arm,
-          height: arm,
-          borderRightWidth: 1.8,
-          borderBottomWidth: 1.8,
-          borderColor: color,
-          transform: [{ rotate: rotation }],
-          marginTop: direction === 'down' ? -size * 0.1 : direction === 'up' ? size * 0.1 : 0
-        }}
-      />
-    </View>
-  )
-}
-
-/** Seta para cima (enviar mensagem). */
-export function SendIcon({ color, size = 16 }: IconProps) {
-  const arm = size * 0.42
-  return (
-    <View style={{ width: size, height: size, alignItems: 'center', justifyContent: 'center' }}>
-      <View style={{ width: 2, height: size * 0.68, borderRadius: 1, backgroundColor: color, marginTop: 1 }} />
-      <View
-        style={{
-          position: 'absolute',
-          top: size * 0.17,
-          width: arm,
-          height: arm,
-          borderTopWidth: 2,
-          borderLeftWidth: 2,
-          borderColor: color,
-          transform: [{ rotate: '45deg' }]
-        }}
-      />
-    </View>
-  )
-}
-
-/** Quadrado de parada (parar geração). */
-export function StopIcon({ color, size = 14 }: IconProps) {
-  const box = size * 0.64
-  return (
-    <View style={{ width: size, height: size, alignItems: 'center', justifyContent: 'center' }}>
-      <View style={{ width: box, height: box, borderRadius: 2.5, backgroundColor: color }} />
-    </View>
-  )
-}
-
-/** Lupa de busca. */
-export function SearchIcon({ color, size = 15 }: IconProps) {
-  const ring = size * 0.62
-  return (
-    <View style={{ width: size, height: size, alignItems: 'center', justifyContent: 'center' }}>
-      <View
-        style={{
-          width: ring,
-          height: ring,
-          borderRadius: ring / 2,
+          width: size - 2,
+          height: h,
+          borderRadius: 6,
+          borderBottomLeftRadius: 2,
           borderWidth: 1.7,
           borderColor: color,
-          marginLeft: -size * 0.12,
-          marginTop: -size * 0.12
+          backgroundColor: filled ? 'rgba(164, 179, 255, 0.16)' : 'transparent',
+          justifyContent: 'center',
+          alignItems: 'center',
+          gap: 2.5
+        }}
+      >
+        <View style={{ width: size * 0.46, height: 1.5, borderRadius: 1, backgroundColor: color }} />
+        <View style={{ width: size * 0.3, height: 1.5, borderRadius: 1, backgroundColor: color, alignSelf: 'flex-start', marginLeft: size * 0.18 }} />
+      </View>
+    </View>
+  )
+}
+
+/** Ícone de terminal (>_) */
+export function TerminalIcon({ size = 20, color = colors.muted, filled = false }: IconProps & { filled?: boolean }) {
+  return (
+    <View
+      style={[
+        styles.center,
+        {
+          width: size,
+          height: Math.round(size * 0.84),
+          borderRadius: 5,
+          borderWidth: 1.7,
+          borderColor: color,
+          backgroundColor: filled ? 'rgba(164, 179, 255, 0.16)' : 'transparent'
+        }
+      ]}
+    >
+      <Text style={{ color, fontFamily: mono, fontSize: Math.round(size * 0.5), fontWeight: '700', lineHeight: Math.round(size * 0.58) }}>
+        {'>_'}
+      </Text>
+    </View>
+  )
+}
+
+/** Ícone de ajustes (sliders horizontais). */
+export function SlidersIcon({ size = 20, color = colors.muted }: IconProps) {
+  const trackW = size - 2
+  const knob = 5
+  return (
+    <View style={{ width: size, height: size, justifyContent: 'space-evenly', alignItems: 'center', paddingVertical: 2 }}>
+      <View style={{ width: trackW, height: 1.7, backgroundColor: color, justifyContent: 'center' }}>
+        <View style={{ width: knob, height: knob, borderRadius: knob / 2, backgroundColor: color, marginLeft: trackW * 0.2 }} />
+      </View>
+      <View style={{ width: trackW, height: 1.7, backgroundColor: color, justifyContent: 'center' }}>
+        <View style={{ width: knob, height: knob, borderRadius: knob / 2, backgroundColor: color, marginLeft: trackW * 0.6 }} />
+      </View>
+      <View style={{ width: trackW, height: 1.7, backgroundColor: color, justifyContent: 'center' }}>
+        <View style={{ width: knob, height: knob, borderRadius: knob / 2, backgroundColor: color, marginLeft: trackW * 0.32 }} />
+      </View>
+    </View>
+  )
+}
+
+/** Ícone de lupa para busca. */
+export function SearchIcon({ size = 15, color = colors.muted }: IconProps) {
+  const circle = Math.round(size * 0.68)
+  return (
+    <View style={{ width: size, height: size }}>
+      <View
+        style={{
+          width: circle,
+          height: circle,
+          borderRadius: circle / 2,
+          borderWidth: 1.7,
+          borderColor: color
         }}
       />
       <View
         style={{
           position: 'absolute',
-          right: size * 0.12,
-          bottom: size * 0.15,
-          width: size * 0.34,
+          right: 1,
+          bottom: 1,
+          width: Math.round(size * 0.36),
           height: 1.7,
           borderRadius: 1,
           backgroundColor: color,
@@ -295,21 +164,85 @@ export function SearchIcon({ color, size = 15 }: IconProps) {
   )
 }
 
-/** Ícone de monitor/computador para pareamento. */
-export function MonitorIcon({ color, size = 18 }: IconProps) {
-  const s = size / 18
+/** Ícone de soma (+) */
+export function PlusIcon({ size = 16, color = colors.accentText }: IconProps) {
+  const stroke = 2
+  const bar = Math.round(size * 0.68)
   return (
     <View style={[styles.center, { width: size, height: size }]}>
+      <View style={{ position: 'absolute', width: bar, height: stroke, borderRadius: 1, backgroundColor: color }} />
+      <View style={{ position: 'absolute', width: stroke, height: bar, borderRadius: 1, backgroundColor: color }} />
+    </View>
+  )
+}
+
+/** Seta para cima (botão Enviar). */
+export function SendArrowIcon({ size = 18, color = colors.accentText }: IconProps) {
+  const head = Math.round(size * 0.42)
+  const stroke = 2
+  return (
+    <View style={[styles.center, { width: size, height: size }]}>
+      <View style={{ width: stroke, height: Math.round(size * 0.58), borderRadius: 1, backgroundColor: color, marginTop: 2 }} />
       <View
         style={{
-          width: 15 * s,
-          height: 10.5 * s,
-          borderRadius: 2.5 * s,
-          borderWidth: 1.6 * s,
+          position: 'absolute',
+          top: Math.round(size * 0.2),
+          width: head,
+          height: head,
+          borderTopWidth: stroke,
+          borderLeftWidth: stroke,
+          borderColor: color,
+          transform: [{ rotate: '45deg' }]
+        }}
+      />
+    </View>
+  )
+}
+
+/** Quadrado arredondado (botão Parar). */
+export function StopSquareIcon({ size = 14, color = colors.danger }: IconProps) {
+  return (
+    <View style={[styles.center, { width: size, height: size }]}>
+      <View style={{ width: Math.round(size * 0.72), height: Math.round(size * 0.72), borderRadius: 2.5, backgroundColor: color }} />
+    </View>
+  )
+}
+
+/** Microfone (gravar áudio). */
+export function MicIcon({ size = 18, color = colors.muted }: IconProps) {
+  const capsuleW = Math.round(size * 0.38)
+  const capsuleH = Math.round(size * 0.56)
+  const cupW = Math.round(size * 0.62)
+  const stroke = 1.7
+  return (
+    <View style={[styles.center, { width: size, height: size }]}>
+      <View style={{ width: capsuleW, height: capsuleH, borderRadius: capsuleW / 2, borderWidth: stroke, borderColor: color }} />
+      <View
+        style={{
+          position: 'absolute',
+          top: Math.round(size * 0.3),
+          width: cupW,
+          height: Math.round(size * 0.42),
+          borderBottomLeftRadius: cupW / 2,
+          borderBottomRightRadius: cupW / 2,
+          borderLeftWidth: stroke,
+          borderRightWidth: stroke,
+          borderBottomWidth: stroke,
           borderColor: color
         }}
       />
-      <View style={{ width: 6 * s, height: 1.6 * s, borderRadius: 1, backgroundColor: color, marginTop: 2 * s }} />
+      <View style={{ width: stroke, height: Math.round(size * 0.14), backgroundColor: color }} />
+    </View>
+  )
+}
+
+/** Ícone de limpar (×). */
+export function CloseIcon({ size = 14, color = colors.muted }: IconProps) {
+  const bar = Math.round(size * 0.72)
+  return (
+    <View style={[styles.center, { width: size, height: size }]}>
+      <View style={{ position: 'absolute', width: bar, height: 1.7, borderRadius: 1, backgroundColor: color, transform: [{ rotate: '45deg' }] }} />
+      <View style={{ position: 'absolute', width: bar, height: 1.7, borderRadius: 1, backgroundColor: color, transform: [{ rotate: '-45deg' }] }} />
     </View>
   )
 }

@@ -16,9 +16,22 @@ export interface StoredDevice {
   key: string
 }
 
+/** Acesso por código pelo relay. `secret` e `token` ficam decifrados só na memória. */
+export interface StoredRelay {
+  enabled: boolean
+  url: string
+  /** ID fixo de 9 dígitos deste computador no relay. */
+  hostId: string
+  /** Segredo que prova ao relay que este computador é o dono do ID. */
+  secret: string
+  /** Token de acesso (16 caracteres) que vai no código passado a quem vai acessar. */
+  token: string
+}
+
 interface RemoteFile {
   enabled: boolean
   devices: Array<Omit<StoredDevice, 'key'> & { key: string }>
+  relay?: StoredRelay
 }
 
 const SAFE_PREFIX = 'safe:'
@@ -28,7 +41,8 @@ function filePath(): string {
   return join(app.getPath('userData'), 'remote.json')
 }
 
-function protect(key: string): string {
+/** Cifra uma chave com o cofre do sistema para gravar em arquivo. */
+export function protect(key: string): string {
   try {
     if (safeStorage.isEncryptionAvailable()) {
       return SAFE_PREFIX + safeStorage.encryptString(key).toString('base64')
@@ -39,7 +53,8 @@ function protect(key: string): string {
   return PLAIN_PREFIX + key
 }
 
-function unprotect(stored: string): string | null {
+/** Decifra o que `protect` gravou; null se não der (cofre trocado, arquivo adulterado). */
+export function unprotect(stored: string): string | null {
   try {
     if (stored.startsWith(SAFE_PREFIX)) {
       return safeStorage.decryptString(Buffer.from(stored.slice(SAFE_PREFIX.length), 'base64'))
@@ -51,9 +66,25 @@ function unprotect(stored: string): string | null {
   return null
 }
 
-export function loadRemoteStore(): { enabled: boolean; devices: StoredDevice[] } {
+function loadRelay(raw: unknown): StoredRelay | null {
+  if (typeof raw !== 'object' || raw === null) return null
+  const item: Partial<Record<keyof StoredRelay, unknown>> = raw
+  if (typeof item.hostId !== 'string' || typeof item.secret !== 'string' || typeof item.token !== 'string') return null
+  const secret = unprotect(item.secret)
+  const token = unprotect(item.token)
+  if (!secret || !token) return null
+  return {
+    enabled: item.enabled === true,
+    url: typeof item.url === 'string' ? item.url : '',
+    hostId: item.hostId,
+    secret,
+    token
+  }
+}
+
+export function loadRemoteStore(): { enabled: boolean; devices: StoredDevice[]; relay: StoredRelay | null } {
   try {
-    if (!existsSync(filePath())) return { enabled: false, devices: [] }
+    if (!existsSync(filePath())) return { enabled: false, devices: [], relay: null }
     const raw = JSON.parse(readFileSync(filePath(), 'utf-8')) as Partial<RemoteFile>
     const devices: StoredDevice[] = []
     for (const item of Array.isArray(raw.devices) ? raw.devices : []) {
@@ -69,16 +100,17 @@ export function loadRemoteStore(): { enabled: boolean; devices: StoredDevice[] }
         key
       })
     }
-    return { enabled: raw.enabled === true, devices }
+    return { enabled: raw.enabled === true, devices, relay: loadRelay(raw.relay) }
   } catch {
-    return { enabled: false, devices: [] }
+    return { enabled: false, devices: [], relay: null }
   }
 }
 
-export function saveRemoteStore(enabled: boolean, devices: StoredDevice[]): void {
+export function saveRemoteStore(enabled: boolean, devices: StoredDevice[], relay: StoredRelay | null): void {
   const data: RemoteFile = {
     enabled,
-    devices: devices.map((device) => ({ ...device, key: protect(device.key) }))
+    devices: devices.map((device) => ({ ...device, key: protect(device.key) })),
+    ...(relay ? { relay: { ...relay, secret: protect(relay.secret), token: protect(relay.token) } } : {})
   }
   const target = filePath()
   const temp = `${target}.tmp`

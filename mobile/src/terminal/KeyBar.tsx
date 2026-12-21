@@ -1,6 +1,5 @@
 import { Pressable, ScrollView, StyleSheet, Text } from 'react-native'
-import { mono } from '../theme'
-import { useTheme } from '../theme/ThemeContext'
+import { colors, mono } from '../theme'
 import type { ArrowKey } from './TerminalView'
 
 export type KeyBarAction = { kind: 'data'; data: string } | { kind: 'arrow'; key: ArrowKey }
@@ -19,13 +18,12 @@ const KEYS: { label: string; action: KeyBarAction; hint: string }[] = [
 
 /** Teclas que faltam no teclado do celular. */
 export function KeyBar({ onKey, disabled }: { onKey: (action: KeyBarAction) => void; disabled?: boolean }) {
-  const { palette } = useTheme()
   return (
     <ScrollView
       horizontal
       keyboardShouldPersistTaps="always"
       showsHorizontalScrollIndicator={false}
-      style={[styles.bar, { backgroundColor: palette.panel, borderTopColor: palette.border }]}
+      style={styles.bar}
       contentContainerStyle={styles.content}
     >
       {KEYS.map((key) => (
@@ -35,16 +33,9 @@ export function KeyBar({ onKey, disabled }: { onKey: (action: KeyBarAction) => v
           disabled={disabled}
           accessibilityRole="button"
           accessibilityLabel={key.hint}
-          style={({ pressed }) => [
-            styles.key,
-            {
-              backgroundColor: pressed ? palette.panelRaised2 : palette.panelAlt,
-              borderColor: palette.border
-            },
-            disabled && styles.disabled
-          ]}
+          style={({ pressed }) => [styles.key, pressed && styles.pressed, disabled && styles.disabled]}
         >
-          <Text style={[styles.label, { color: palette.text }]}>{key.label}</Text>
+          <Text style={styles.label}>{key.label}</Text>
         </Pressable>
       ))}
     </ScrollView>
@@ -52,17 +43,20 @@ export function KeyBar({ onKey, disabled }: { onKey: (action: KeyBarAction) => v
 }
 
 const styles = StyleSheet.create({
-  bar: { flexGrow: 0, borderTopWidth: StyleSheet.hairlineWidth },
-  content: { paddingHorizontal: 8, paddingVertical: 6, gap: 6 },
+  bar: { flexGrow: 0, backgroundColor: colors.surface, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.border },
+  content: { paddingHorizontal: 8, paddingVertical: 7, gap: 6 },
   key: {
     minWidth: 44,
-    height: 36,
-    paddingHorizontal: 10,
+    height: 34,
+    paddingHorizontal: 11,
     borderRadius: 9,
+    backgroundColor: colors.surfaceAlt,
     borderWidth: StyleSheet.hairlineWidth,
+    borderColor: colors.borderStrong,
     alignItems: 'center',
     justifyContent: 'center'
   },
+  pressed: { backgroundColor: colors.surfaceElevated },
   disabled: { opacity: 0.4 },
-  label: { fontFamily: mono, fontSize: 13 }
+  label: { color: colors.text, fontFamily: mono, fontSize: 13 }
 })
