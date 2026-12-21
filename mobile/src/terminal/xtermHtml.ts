@@ -21,11 +21,11 @@ const BRIDGE = `
     cursorBlink: true,
     scrollback: 5000,
     theme: {
-      background: '${colors.bg}',
-      foreground: '${colors.text}',
-      cursor: '${colors.accent}',
-      cursorAccent: '${colors.bg}',
-      selectionBackground: 'rgba(124,156,255,0.35)'
+      background: '#090b12',
+      foreground: '#eef1f6',
+      cursor: '#a4b3ff',
+      cursorAccent: '#090b12',
+      selectionBackground: 'rgba(93, 110, 242, 0.35)'
     }
   });
   var fit = new FitAddon.FitAddon();

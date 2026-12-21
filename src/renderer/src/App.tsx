@@ -2523,6 +2523,32 @@ export default function App(): JSX.Element {
 
   const stop = useCallback(() => stopConversation(activeIdRef.current), [stopConversation])
 
+  const createConversationForRemote = useCallback((folder: string): Conversation | null => {
+    const key = folderKey(folder.trim())
+    if (!key) return null
+    const id = crypto.randomUUID()
+    const created: Conversation = {
+      id,
+      title: NEW_CONVERSATION_TITLE,
+      autoTitle: true,
+      messages: [],
+      updatedAt: Date.now(),
+      kind: 'dev',
+      folder: key,
+      ...(draftAgent ? { cliAgent: draftAgent } : {}),
+      ...(draftAgent && draftModel ? { cliModel: draftModel } : {}),
+      ...(draftAgent && normalizeCliEffort(draftAgent, draftEffort) ? { cliEffort: draftEffort ?? undefined } : {})
+    }
+    const next = [created, ...conversationsRef.current]
+    conversationsRef.current = next
+    setConversations(next)
+    if (!activeIdRef.current) {
+      setActiveId(id)
+      setOpenTabIds((prev) => (prev.includes(id) ? prev : [...prev, id]))
+    }
+    return created
+  }, [draftAgent, draftModel, draftEffort])
+
   // Acesso remoto: espelha as conversas no celular conectado e atende os pedidos dele.
   useRemoteMirror({
     conversations,
@@ -2531,7 +2557,8 @@ export default function App(): JSX.Element {
     settings,
     sendToConversation,
     stopConversation,
-    modeFor: (conversationId) => modeForRef.current(conversationId)
+    modeFor: (conversationId) => modeForRef.current(conversationId),
+    createConversationForRemote
   })
 
   const stopDesign = useCallback(() => {

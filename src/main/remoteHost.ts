@@ -25,6 +25,7 @@ import {
   type RemotePairingOffer,
   type RemotePermissionDecision,
   type RemoteRendererCommand,
+  type RemoteSessionSummary,
   type RemoteSnapshot,
   type RemoteTerminalInfo
 } from '../shared/remote'
@@ -101,6 +102,10 @@ function size(value: unknown, fallback: number): number {
   return typeof value === 'number' && Number.isFinite(value) ? Math.min(500, Math.max(4, Math.round(value))) : fallback
 }
 
+function normalizeFolder(value: string): string {
+  return value.length > 1 ? value.replace(/[\\/]+$/, '') : value
+}
+
 /** Endereços IPv4 da rede local (Wi-Fi/cabo), sem loopback e sem interfaces virtuais comuns. */
 function lanAddresses(): string[] {
   const found: string[] = []
@@ -123,8 +128,9 @@ export class RemoteHost {
   private port: number | null = null
   private readonly clients = new Set<Client>()
   private offer: PendingOffer | null = null
-  private snapshot: RemoteSnapshot = { activeConversationId: null, cwd: null, sessions: [], conversations: [] }
+  private snapshot: RemoteSnapshot = { activeConversationId: null, cwd: null, folders: [], sessions: [], conversations: [] }
   private readonly terminalOwners = new Map<string, { deviceId: string; name: string }>()
+  private readonly pendingCreates = new Map<string, { client: Client; timer: ReturnType<typeof setTimeout> }>()
   private readonly tunnel = createTunnel()
   private tunnelBusy = false
   private error: string | null = null
@@ -291,6 +297,31 @@ export class RemoteHost {
     }
   }
 
+  /** Resposta da janela ao pedido de abrir uma nova conversa em uma pasta aberta. */
+  conversationCreated(ref: string, session: RemoteSessionSummary | null, error?: string): void {
+    const pending = this.pendingCreates.get(ref)
+    if (!pending) return
+    clearTimeout(pending.timer)
+    this.pendingCreates.delete(ref)
+    if (session && isRecord(session) && typeof session.id === 'string') {
+      if (!this.snapshot.sessions.some((item) => item.id === session.id)) {
+        this.snapshot = {
+          ...this.snapshot,
+          sessions: [session, ...this.snapshot.sessions],
+          conversations: this.snapshot.conversations.some((item) => item.id === session.id)
+            ? this.snapshot.conversations
+            : [...this.snapshot.conversations, { ...session, messages: [], truncated: 0 }]
+        }
+      }
+      this.send(pending.client, { type: 'conversation-created', ref, session })
+      for (const client of this.clients) {
+        if (client.channel) this.pushSessions(client)
+      }
+      return
+    }
+    this.send(pending.client, { type: 'error', ref, message: error || 'Não foi possível criar a conversa.' })
+  }
+
   /** A janela não conseguiu pôr o prompt do celular na conversa: avisa quem está olhando. */
   promptRejected(conversationId: string, message: string): void {
     for (const client of this.clients) {
@@ -377,6 +408,8 @@ export class RemoteHost {
   }
 
   private closeServer(reason: RemoteDeniedReason, message: string): void {
+    for (const pending of this.pendingCreates.values()) clearTimeout(pending.timer)
+    this.pendingCreates.clear()
     for (const client of [...this.clients]) this.deny(client, reason, message)
     this.clients.clear()
     if (this.pingTimer) clearInterval(this.pingTimer)
@@ -475,6 +508,11 @@ export class RemoteHost {
 
   private drop(client: Client): void {
     if (!this.clients.delete(client)) return
+    for (const [ref, pending] of this.pendingCreates) {
+      if (pending.client !== client) continue
+      clearTimeout(pending.timer)
+      this.pendingCreates.delete(ref)
+    }
     if (client.handshakeTimer) clearTimeout(client.handshakeTimer)
     if (client.deviceId && client.channel) {
       const device = this.devices.find((item) => item.id === client.deviceId)
@@ -745,6 +783,30 @@ export class RemoteHost {
       case 'term-list':
         this.send(client, { type: 'terminals', items: this.terminalList() })
         return
+      case 'conversation-create': {
+        const ref = text(message.ref, 200)
+        const folder = text(message.folder, 4000)?.trim()
+        if (!ref || !folder) {
+          if (ref) this.send(client, { type: 'error', ref, message: 'Pasta inválida.' })
+          return
+        }
+        const matched = this.matchOpenFolder(folder)
+        if (!matched) {
+          this.send(client, { type: 'error', ref, message: 'Essa pasta não está aberta no computador.' })
+          return
+        }
+        const existing = this.pendingCreates.get(ref)
+        if (existing) clearTimeout(existing.timer)
+        const timer = setTimeout(() => {
+          const pending = this.pendingCreates.get(ref)
+          if (!pending) return
+          this.pendingCreates.delete(ref)
+          this.send(pending.client, { type: 'error', ref, message: 'O computador demorou para abrir a conversa.' })
+        }, 15_000)
+        this.pendingCreates.set(ref, { client, timer })
+        this.deps.toRenderer({ type: 'create-conversation', ref, folder: matched })
+        return
+      }
       default:
         return
     }
@@ -780,6 +842,18 @@ export class RemoteHost {
   // Envio de estado
   // -------------------------------------------------------------------------
 
+  private matchOpenFolder(folder: string): string | null {
+    const target = normalizeFolder(folder)
+    for (const item of this.snapshot.folders ?? []) {
+      if (normalizeFolder(item.path) === target) return item.path
+    }
+    for (const session of this.snapshot.sessions) {
+      if (session.folder && normalizeFolder(session.folder) === target) return session.folder
+    }
+    if (this.snapshot.cwd && normalizeFolder(this.snapshot.cwd) === target) return this.snapshot.cwd
+    return null
+  }
+
   private status(): RemoteHostStatus {
     return {
       hostName: hostname(),
@@ -787,7 +861,9 @@ export class RemoteHost {
       cwd: this.snapshot.cwd || homedir(),
       activeConversationId: this.snapshot.activeConversationId,
       urls: this.urls(),
-      appVersion: this.deps.appVersion
+      appVersion: this.deps.appVersion,
+      folders: this.snapshot.folders ?? [],
+      ...(this.snapshot.appearance ? { appearance: this.snapshot.appearance } : {})
     }
   }
 

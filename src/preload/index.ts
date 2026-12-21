@@ -169,6 +169,8 @@ const api: OsvaCodeApi = {
   remotePublish: (snapshot) => ipcRenderer.send('remote:publish', snapshot),
   remotePromptRejected: (conversationId, message) =>
     ipcRenderer.send('remote:prompt-rejected', conversationId, message),
+  remoteConversationCreated: (ref, session, error) =>
+    ipcRenderer.send('remote:conversation-created', ref, session, error),
   onRemoteCommand: (callback) => {
     const listener = (_event: Electron.IpcRendererEvent, command: RemoteRendererCommand): void => callback(command)
     ipcRenderer.on('remote:command', listener)

@@ -11,6 +11,7 @@ import { REMOTE_PAIR_URL_PREFIX } from '../src/shared/remote'
 import { decodePairingLink } from '../src/shared/remoteCrypto'
 import { RemoteProvider, useRemote, useRemoteStore } from './src/connection/RemoteContext'
 import { RemoteStore } from './src/connection/RemoteStore'
+import { BrandLogo } from './src/components/BrandLogo'
 import { StatusHeader } from './src/components/StatusHeader'
 import { TabBar, type TabKey } from './src/components/TabBar'
 import { Toasts } from './src/components/Toasts'
@@ -20,7 +21,7 @@ import { SessionsScreen } from './src/screens/SessionsScreen'
 import { SettingsScreen } from './src/screens/SettingsScreen'
 import { TerminalScreen } from './src/screens/TerminalScreen'
 import { TerminalsScreen } from './src/screens/TerminalsScreen'
-import { colors } from './src/theme'
+import { ThemeProvider, useTheme } from './src/theme/ThemeContext'
 
 const store = new RemoteStore()
 
@@ -54,6 +55,7 @@ function useAppLifecycle() {
 
 function MainTabs() {
   const insets = useSafeAreaInsets()
+  const { palette } = useTheme()
   const sessions = useRemote((s) => s.sessions)
   const [tab, setTab] = useState<TabKey>('sessions')
   const [route, setRoute] = useState<Route | null>(null)
@@ -71,7 +73,7 @@ function MainTabs() {
 
   if (route) {
     return (
-      <View style={[styles.flex, { paddingTop: insets.top }]}>
+      <View style={[styles.flex, { backgroundColor: palette.bg, paddingTop: insets.top }]}>
         {route.name === 'conversation' ? (
           <ConversationScreen key={route.session.id} session={route.session} onBack={back} />
         ) : (
@@ -82,7 +84,7 @@ function MainTabs() {
   }
 
   return (
-    <View style={[styles.flex, { paddingTop: insets.top }]}>
+    <View style={[styles.flex, { backgroundColor: palette.bg, paddingTop: insets.top }]}>
       <StatusHeader />
       <View style={styles.flex}>
         {tab === 'sessions' ? <SessionsScreen onOpen={(session) => setRoute({ name: 'conversation', session })} /> : null}
@@ -96,15 +98,17 @@ function MainTabs() {
 
 function Root() {
   useAppLifecycle()
+  const { palette } = useTheme()
   const phase = useRemote((s) => s.phase)
   const pairingHost = useRemote((s) => s.pairingHost)
 
   let content
   if (phase === 'loading') {
     content = (
-      <View style={[styles.flex, styles.center]}>
-        <ActivityIndicator color={colors.accent} />
-        <Text style={styles.loading}>OsvaCode</Text>
+      <View style={[styles.flex, styles.center, { backgroundColor: palette.bg }]}>
+        <BrandLogo size={68} />
+        <Text style={[styles.loadingTitle, { color: palette.text }]}>OsvaCode</Text>
+        <ActivityIndicator color={palette.accent} style={styles.spinner} />
       </View>
     )
   } else if (phase === 'unpaired' || pairingHost) {
@@ -114,7 +118,8 @@ function Root() {
   }
 
   return (
-    <View style={styles.flex}>
+    <View style={[styles.flex, { backgroundColor: palette.bg }]}>
+      <StatusBar style={palette.isDark ? 'light' : 'dark'} />
       {content}
       <Toasts />
     </View>
@@ -125,15 +130,17 @@ export default function App() {
   return (
     <SafeAreaProvider>
       <RemoteProvider store={store}>
-        <StatusBar style="light" />
-        <Root />
+        <ThemeProvider>
+          <Root />
+        </ThemeProvider>
       </RemoteProvider>
     </SafeAreaProvider>
   )
 }
 
 const styles = StyleSheet.create({
-  flex: { flex: 1, backgroundColor: colors.bg },
+  flex: { flex: 1 },
   center: { alignItems: 'center', justifyContent: 'center', gap: 12 },
-  loading: { color: colors.muted, fontSize: 14 }
+  loadingTitle: { fontSize: 22, fontWeight: '700', letterSpacing: -0.4 },
+  spinner: { marginTop: 6 }
 })

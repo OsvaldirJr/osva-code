@@ -77,7 +77,7 @@ import { canvaExport, canvaStatus, downloadUrlTo, saveArtifactFile } from './art
 import type { CanvaExportFormat } from '../shared/canva'
 import { startTunnel, stopTunnel, tunnelUrl } from './tunnel'
 import { RemoteHost } from './remoteHost'
-import type { RemoteSnapshot } from '../shared/remote'
+import type { RemoteSessionSummary, RemoteSnapshot } from '../shared/remote'
 import {
   callMiniApp,
   cancelMiniAppImport,
@@ -1157,6 +1157,11 @@ function registerIpc(): void {
   ipcMain.on('remote:publish', (_event, snapshot: RemoteSnapshot) => remoteHost?.updateSnapshot(snapshot))
   ipcMain.on('remote:prompt-rejected', (_event, conversationId: string, message: string) =>
     remoteHost?.promptRejected(String(conversationId), String(message))
+  )
+  ipcMain.on(
+    'remote:conversation-created',
+    (_event, ref: string, session: RemoteSessionSummary | null, error?: string) =>
+      remoteHost?.conversationCreated(String(ref), session, error)
   )
 }
 

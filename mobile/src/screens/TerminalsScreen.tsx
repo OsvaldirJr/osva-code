@@ -2,10 +2,12 @@ import { useEffect, useRef, useState } from 'react'
 import { Dimensions, FlatList, Pressable, StyleSheet, Text, View } from 'react-native'
 import type { RemoteTerminalInfo } from '../../../src/shared/remote'
 import { Button } from '../components/Button'
+import { TerminalIcon } from '../components/Icons'
 import { useRemote, useRemoteStore } from '../connection/RemoteContext'
 import { newRef, shortPath } from '../format'
 import { TERMINAL_FONT_SIZE } from '../terminal/xtermHtml'
-import { colors, mono } from '../theme'
+import { mono } from '../theme'
+import { useTheme } from '../theme/ThemeContext'
 
 const OPEN_TIMEOUT_MS = 10_000
 
@@ -21,27 +23,40 @@ function estimateSize(): { cols: number; rows: number } {
 }
 
 function TerminalRow({ item, onPress }: { item: RemoteTerminalInfo; onPress: () => void }) {
+  const { palette } = useTheme()
   return (
-    <Pressable onPress={onPress} style={({ pressed }) => [styles.row, pressed && styles.pressed]}>
+    <Pressable
+      onPress={onPress}
+      style={({ pressed }) => [
+        styles.row,
+        {
+          backgroundColor: pressed ? palette.panelAlt : palette.panel,
+          borderColor: item.running ? palette.borderStrong : palette.border
+        }
+      ]}
+    >
       <View style={styles.rowTop}>
-        <View style={[styles.dot, { backgroundColor: item.running ? colors.online : colors.muted }]} />
-        <Text style={styles.title} numberOfLines={1}>
+        <View style={[styles.dot, { backgroundColor: item.running ? palette.online : palette.muted }]} />
+        <Text style={[styles.title, { color: palette.text }]} numberOfLines={1}>
           {item.command || item.target}
         </Text>
-        <Text style={styles.owner} numberOfLines={1}>
-          {item.owner}
-        </Text>
+        <View style={[styles.ownerPill, { backgroundColor: palette.panelAlt, borderColor: palette.border }]}>
+          <Text style={[styles.owner, { color: palette.textSoft }]} numberOfLines={1}>
+            {item.owner}
+          </Text>
+        </View>
       </View>
-      <Text style={styles.cwd} numberOfLines={1} ellipsizeMode="head">
+      <Text style={[styles.cwd, { color: palette.muted }]} numberOfLines={1} ellipsizeMode="head">
         {shortPath(item.cwd)}
       </Text>
-      {!item.running ? <Text style={styles.ended}>Encerrado</Text> : null}
+      {!item.running ? <Text style={[styles.ended, { color: palette.warning }]}>Encerrado</Text> : null}
     </Pressable>
   )
 }
 
 export function TerminalsScreen({ onOpen }: { onOpen: (sessionId: string) => void }) {
   const store = useRemoteStore()
+  const { palette } = useTheme()
   const { terminals, connection, status } = useRemote()
   const [opening, setOpening] = useState<string | null>(null)
   const timeout = useRef<ReturnType<typeof setTimeout> | null>(null)
@@ -83,22 +98,30 @@ export function TerminalsScreen({ onOpen }: { onOpen: (sessionId: string) => voi
   }
 
   return (
-    <View style={styles.flex}>
-      <View style={styles.top}>
-        <Text style={styles.hint}>Os comandos rodam no computador.</Text>
-        <Button label="Novo shell" onPress={openShell} disabled={!online} loading={opening !== null} small />
+    <View style={[styles.flex, { backgroundColor: palette.bg }]}>
+      <View style={[styles.top, { borderBottomColor: palette.border, backgroundColor: palette.bg }]}>
+        <View style={styles.topText}>
+          <Text style={[styles.topTitle, { color: palette.text }]}>Terminais remotos</Text>
+          <Text style={[styles.hint, { color: palette.muted }]}>Os comandos executam direto no computador.</Text>
+        </View>
+        <Button label="+ Novo shell" onPress={openShell} disabled={!online} loading={opening !== null} small />
       </View>
       <FlatList
         style={styles.flex}
         data={terminals}
         keyExtractor={(item) => item.sessionId}
-        ItemSeparatorComponent={() => <View style={styles.sep} />}
         renderItem={({ item }) => <TerminalRow item={item} onPress={() => onOpen(item.sessionId)} />}
-        contentContainerStyle={terminals.length === 0 ? styles.emptyWrap : undefined}
+        contentContainerStyle={terminals.length === 0 ? styles.emptyWrap : styles.listContent}
         ListEmptyComponent={
           <View style={styles.empty}>
-            <Text style={styles.emptyText}>
-              {online ? 'Nenhum terminal aberto. Toque em "Novo shell".' : 'Os terminais aparecem quando o computador estiver online.'}
+            <View style={[styles.emptyIcon, { backgroundColor: palette.panel, borderColor: palette.border }]}>
+              <TerminalIcon color={palette.accent} size={26} />
+            </View>
+            <Text style={[styles.emptyTitle, { color: palette.text }]}>Nenhum terminal aberto</Text>
+            <Text style={[styles.emptyText, { color: palette.muted }]}>
+              {online
+                ? 'Toque em "+ Novo shell" para iniciar um terminal na pasta do projeto.'
+                : 'Os terminais aparecem quando o computador estiver online.'}
             </Text>
           </View>
         }
@@ -108,27 +131,49 @@ export function TerminalsScreen({ onOpen }: { onOpen: (sessionId: string) => voi
 }
 
 const styles = StyleSheet.create({
-  flex: { flex: 1, backgroundColor: colors.bg },
+  flex: { flex: 1 },
   top: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 12,
     paddingHorizontal: 16,
-    paddingVertical: 10,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: colors.border
+    paddingVertical: 12,
+    borderBottomWidth: StyleSheet.hairlineWidth
   },
-  hint: { flex: 1, color: colors.muted, fontSize: 13 },
-  row: { paddingHorizontal: 16, paddingVertical: 12, gap: 4 },
-  pressed: { backgroundColor: colors.panel },
-  rowTop: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  topText: { flex: 1, gap: 2 },
+  topTitle: { fontSize: 15, fontWeight: '700', letterSpacing: -0.2 },
+  hint: { fontSize: 12.5 },
+  listContent: { padding: 14, gap: 10 },
+  row: {
+    paddingHorizontal: 14,
+    paddingVertical: 13,
+    borderRadius: 14,
+    borderWidth: 1,
+    gap: 6
+  },
+  rowTop: { flexDirection: 'row', alignItems: 'center', gap: 9 },
   dot: { width: 8, height: 8, borderRadius: 4 },
-  title: { flex: 1, color: colors.text, fontFamily: mono, fontSize: 14 },
-  owner: { color: colors.muted, fontSize: 12, maxWidth: 140 },
-  cwd: { color: colors.muted, fontFamily: mono, fontSize: 12, marginLeft: 16 },
-  ended: { color: colors.muted, fontSize: 12, marginLeft: 16 },
-  sep: { height: StyleSheet.hairlineWidth, backgroundColor: colors.border, marginLeft: 16 },
+  title: { flex: 1, fontFamily: mono, fontSize: 14.5, fontWeight: '600' },
+  ownerPill: {
+    borderRadius: 999,
+    borderWidth: StyleSheet.hairlineWidth,
+    paddingHorizontal: 8,
+    paddingVertical: 2
+  },
+  owner: { fontSize: 11.5, maxWidth: 120 },
+  cwd: { fontFamily: mono, fontSize: 12, marginLeft: 17 },
+  ended: { fontSize: 12, fontWeight: '600', marginLeft: 17 },
   emptyWrap: { flexGrow: 1 },
-  empty: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: 32 },
-  emptyText: { color: colors.muted, fontSize: 14, textAlign: 'center' }
+  empty: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: 32, gap: 10 },
+  emptyIcon: {
+    width: 54,
+    height: 54,
+    borderRadius: 16,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: 4
+  },
+  emptyTitle: { fontSize: 16, fontWeight: '700' },
+  emptyText: { fontSize: 13.5, lineHeight: 20, textAlign: 'center', maxWidth: 280 }
 })

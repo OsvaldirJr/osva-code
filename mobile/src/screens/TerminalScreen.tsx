@@ -7,11 +7,13 @@ import { useRemote, useRemoteStore } from '../connection/RemoteContext'
 import { shortPath } from '../format'
 import { KeyBar, type KeyBarAction } from '../terminal/KeyBar'
 import { TerminalView, type TerminalHandle } from '../terminal/TerminalView'
-import { colors, mono } from '../theme'
+import { mono } from '../theme'
+import { useTheme } from '../theme/ThemeContext'
 
 /** Um terminal do computador espelhado no celular. */
 export function TerminalScreen({ sessionId, onBack }: { sessionId: string; onBack: () => void }) {
   const store = useRemoteStore()
+  const { palette } = useTheme()
   const insets = useSafeAreaInsets()
   const { terminals, connection } = useRemote()
   const info = terminals.find((t) => t.sessionId === sessionId) ?? null
@@ -114,35 +116,47 @@ export function TerminalScreen({ sessionId, onBack }: { sessionId: string; onBac
   const subtitle = info ? `${shortPath(info.cwd)} · ${info.owner}` : undefined
 
   return (
-    <KeyboardAvoidingView style={styles.flex} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+    <KeyboardAvoidingView
+      style={[styles.flex, { backgroundColor: '#090b12' }]}
+      behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+    >
       <ScreenHeader
         title={title}
         subtitle={subtitle}
         onBack={detach}
         right={
           <View style={styles.headerActions}>
-            <Button small variant="secondary" label="Desanexar" onPress={detach} />
+            <Button small variant="secondary" label="Sair" onPress={detach} />
             <Button small variant="danger" label="Encerrar" onPress={close} disabled={!online || ended} />
           </View>
         }
       />
       {!online ? (
-        <Pressable onPress={() => store.connection.retryNow()} style={styles.banner}>
-          <Text style={styles.bannerText}>Sem conexão. A saída volta quando reconectar.</Text>
+        <Pressable onPress={() => store.connection.retryNow()} style={[styles.banner, { backgroundColor: palette.panelAlt }]}>
+          <Text style={[styles.bannerText, { color: palette.warning }]}>Sem conexão. A saída volta quando reconectar.</Text>
         </Pressable>
       ) : ended ? (
-        <View style={styles.banner}>
-          <Text style={styles.bannerText}>Este terminal foi encerrado.</Text>
+        <View style={[styles.banner, { backgroundColor: palette.panelAlt }]}>
+          <Text style={[styles.bannerText, { color: palette.warning }]}>Este terminal foi encerrado.</Text>
         </View>
       ) : null}
       <TerminalView ref={terminal} onInput={sendInput} onResize={onResize} />
       <KeyBar onKey={onKey} disabled={!online || ended} />
-      <View style={[styles.inputRow, { paddingBottom: Math.max(insets.bottom, 6) }]}>
+      <View
+        style={[
+          styles.inputRow,
+          {
+            backgroundColor: palette.panel,
+            borderTopColor: palette.border,
+            paddingBottom: Math.max(insets.bottom, 6)
+          }
+        ]}
+      >
         <TextInput
           value={line}
           onChangeText={setLine}
-          placeholder="Digite um comando"
-          placeholderTextColor={colors.muted}
+          placeholder="Digite um comando…"
+          placeholderTextColor={palette.muted}
           autoCapitalize="none"
           autoCorrect={false}
           spellCheck={false}
@@ -150,7 +164,14 @@ export function TerminalScreen({ sessionId, onBack }: { sessionId: string; onBac
           submitBehavior="submit"
           onSubmitEditing={sendLine}
           editable={!ended}
-          style={styles.input}
+          style={[
+            styles.input,
+            {
+              color: palette.text,
+              backgroundColor: palette.panelAlt,
+              borderColor: palette.border
+            }
+          ]}
         />
         <Button label="Enviar" onPress={sendLine} disabled={!online || ended} small style={styles.send} />
       </View>
@@ -159,29 +180,26 @@ export function TerminalScreen({ sessionId, onBack }: { sessionId: string; onBac
 }
 
 const styles = StyleSheet.create({
-  flex: { flex: 1, backgroundColor: colors.bg },
+  flex: { flex: 1 },
   headerActions: { flexDirection: 'row', gap: 6 },
-  banner: { backgroundColor: colors.panelAlt, paddingHorizontal: 12, paddingVertical: 6 },
-  bannerText: { color: colors.warning, fontSize: 12 },
+  banner: { paddingHorizontal: 14, paddingVertical: 7 },
+  bannerText: { fontSize: 12.5, fontWeight: '500' },
   inputRow: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
-    paddingHorizontal: 8,
-    paddingTop: 6,
-    backgroundColor: colors.panel
+    paddingHorizontal: 10,
+    paddingTop: 8,
+    borderTopWidth: StyleSheet.hairlineWidth
   },
   input: {
     flex: 1,
     height: 40,
-    color: colors.text,
-    backgroundColor: colors.bg,
-    borderRadius: 8,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: colors.border,
-    paddingHorizontal: 10,
+    borderRadius: 10,
+    borderWidth: 1,
+    paddingHorizontal: 12,
     fontFamily: mono,
     fontSize: 14
   },
-  send: { minWidth: 72, minHeight: 40 }
+  send: { minWidth: 74, minHeight: 40 }
 })

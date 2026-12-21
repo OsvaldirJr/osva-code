@@ -7,6 +7,7 @@ import type { AppSettings } from '../../shared/types'
 import { cliAgentLabel, modelChoiceValue, parseModelChoice, type PermissionMode } from '../../shared/types'
 import type {
   RemoteConversation,
+  RemoteFolderInfo,
   RemoteHostState,
   RemoteMessage,
   RemoteSessionSummary,
@@ -33,6 +34,7 @@ export interface RemoteMirrorOptions extends MirrorInputs {
   sendToConversation: (conversationId: string, payload: SendPayload) => boolean
   stopConversation: (conversationId: string | null) => void
   modeFor: (conversationId: string) => PermissionMode
+  createConversationForRemote: (folder: string) => Conversation | null
 }
 
 /** Quem responde na conversa, como aparece na lista do celular. */
@@ -112,6 +114,45 @@ function toRemoteMessage(message: UiMessage): RemoteMessage {
   }
 }
 
+function folderBaseName(path: string): string {
+  const parts = path.split(/[\\/]/).filter(Boolean)
+  return parts[parts.length - 1] ?? path
+}
+
+function normalizeFolderPath(path: string): string {
+  return path.length > 1 ? path.replace(/[\\/]+$/, '') : path
+}
+
+function foldersFor(conversations: Conversation[]): RemoteFolderInfo[] {
+  const groups = new Map<string, RemoteFolderInfo>()
+  for (const conversation of conversations) {
+    if (!conversation.folder) continue
+    const key = normalizeFolderPath(conversation.folder)
+    const existing = groups.get(key)
+    if (existing) {
+      existing.conversationCount += 1
+      if (conversation.updatedAt > existing.updatedAt) existing.updatedAt = conversation.updatedAt
+    } else {
+      groups.set(key, {
+        path: key,
+        label: folderBaseName(key),
+        conversationCount: 1,
+        updatedAt: conversation.updatedAt
+      })
+    }
+  }
+  const counts = new Map<string, number>()
+  for (const group of groups.values()) counts.set(group.label, (counts.get(group.label) ?? 0) + 1)
+  return [...groups.values()]
+    .map((group) => {
+      if ((counts.get(group.label) ?? 0) < 2) return group
+      const parts = group.path.split(/[\\/]/).filter(Boolean)
+      const parent = parts.length >= 2 ? parts[parts.length - 2] : ''
+      return parent ? { ...group, label: `${parent}/${group.label}` } : group
+    })
+    .sort((a, b) => b.updatedAt - a.updatedAt)
+}
+
 export function buildRemoteSnapshot(inputs: MirrorInputs, watched: ReadonlySet<string>): RemoteSnapshot {
   const { conversations, running, activeId, settings } = inputs
   const sessions = [...conversations]
@@ -132,6 +173,8 @@ export function buildRemoteSnapshot(inputs: MirrorInputs, watched: ReadonlySet<s
   return {
     activeConversationId: activeId,
     cwd: active?.folder ?? null,
+    folders: foldersFor(conversations),
+    ...(settings?.appearance ? { appearance: settings.appearance } : {}),
     sessions,
     conversations: remoteConversations
   }
@@ -195,6 +238,19 @@ export function useRemoteMirror(options: RemoteMirrorOptions): void {
         case 'abort':
           current.stopConversation(command.conversationId)
           break
+        case 'create-conversation': {
+          const created = current.createConversationForRemote(command.folder)
+          if (created) {
+            window.api.remoteConversationCreated(command.ref, summaryFor(created, current.running, current.settings))
+          } else {
+            window.api.remoteConversationCreated(
+              command.ref,
+              null,
+              'Não foi possível abrir uma nova conversa nessa pasta.'
+            )
+          }
+          break
+        }
       }
     })
     return () => {

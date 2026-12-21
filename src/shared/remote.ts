@@ -22,6 +22,8 @@
 //
 // Binários (challenge, nonce, box, chaves) vão em base64 padrão.
 
+import type { AppearanceSettings } from './appearance'
+
 export const REMOTE_PROTOCOL_VERSION = 1
 /** Porta padrão do acesso remoto; se estiver ocupada, o host tenta as 10 seguintes. */
 export const REMOTE_DEFAULT_PORT = 47400
@@ -111,6 +113,8 @@ export type RemoteClientMessage =
   /** Encerra o processo do terminal no computador. */
   | { type: 'term-close'; sessionId: string }
   | { type: 'term-list' }
+  /** Cria uma nova conversa no computador dentro de uma das pastas abertas. */
+  | { type: 'conversation-create'; ref: string; folder: string }
   /** O celular esqueceu este computador: o host remove o dispositivo e fecha a conexão. */
   | { type: 'forget' }
 
@@ -125,6 +129,7 @@ export type RemoteHostMessage =
   | { type: 'sessions'; items: RemoteSessionSummary[] }
   /** Estado inteiro da conversa assinada; chega de novo a cada mudança (com streaming, ~4 por segundo). */
   | { type: 'conversation'; conversation: RemoteConversation }
+  | { type: 'conversation-created'; ref: string; session: RemoteSessionSummary }
   | { type: 'terminals'; items: RemoteTerminalInfo[] }
   | { type: 'term-opened'; ref: string; session: RemoteTerminalInfo }
   /** Saída acumulada do terminal, enviada ao abrir/anexar antes dos 'term-data'. */
@@ -133,6 +138,13 @@ export type RemoteHostMessage =
   | { type: 'term-exit'; sessionId: string; code: number | null }
   /** Erro de um pedido do app, em português para mostrar direto. */
   | { type: 'error'; message: string; ref?: string }
+
+export interface RemoteFolderInfo {
+  path: string
+  label: string
+  conversationCount: number
+  updatedAt: number
+}
 
 export interface RemoteHostStatus {
   hostName: string
@@ -143,6 +155,10 @@ export interface RemoteHostStatus {
   /** Endereços atuais do host (o túnel muda a cada abertura); o app guarda para reconectar. */
   urls: string[]
   appVersion: string
+  /** Pastas atualmente abertas nas conversas do desktop. */
+  folders?: RemoteFolderInfo[]
+  /** Aparência atual configurada no desktop. */
+  appearance?: AppearanceSettings
 }
 
 /** Uma conversa aberta no desktop, como aparece na lista do app. */
@@ -241,6 +257,8 @@ export interface RemotePairingOffer {
 export interface RemoteSnapshot {
   activeConversationId: string | null
   cwd: string | null
+  folders?: RemoteFolderInfo[]
+  appearance?: AppearanceSettings
   sessions: RemoteSessionSummary[]
   /** Conversas assinadas por algum dispositivo (ids pedidos em 'watch'). */
   conversations: RemoteConversation[]
@@ -253,3 +271,5 @@ export type RemoteRendererCommand =
   /** A janela responde com remotePromptRejected quando não consegue mandar. */
   | { type: 'prompt'; conversationId: string; text: string; deviceName: string }
   | { type: 'abort'; conversationId: string }
+  /** Cria uma conversa nova numa pasta aberta e responde com remoteConversationCreated. */
+  | { type: 'create-conversation'; ref: string; folder: string }

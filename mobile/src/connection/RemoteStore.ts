@@ -102,6 +102,15 @@ export class RemoteStore {
         case 'conversation':
           this.set({ conversation: message.conversation })
           break
+        case 'conversation-created': {
+          const exists = this.state.sessions.some((s) => s.id === message.session.id)
+          this.set({
+            sessions: exists
+              ? this.state.sessions.map((s) => (s.id === message.session.id ? message.session : s))
+              : [message.session, ...this.state.sessions]
+          })
+          break
+        }
         case 'error':
           this.toast(message.message)
           break

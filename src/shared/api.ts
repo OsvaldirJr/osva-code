@@ -54,6 +54,7 @@ import type {
   RemoteHostState,
   RemotePairingOffer,
   RemoteRendererCommand,
+  RemoteSessionSummary,
   RemoteSnapshot
 } from './remote'
 import type { UpdateStatus } from './updates'
@@ -256,6 +257,8 @@ export interface OsvaCodeApi {
   onRemoteCommand: (callback: (command: RemoteRendererCommand) => void) => () => void
   /** O prompt vindo do celular não entrou na conversa; o host avisa quem está olhando. */
   remotePromptRejected: (conversationId: string, message: string) => void
+  /** Resposta à criação de conversa pedida pelo celular. */
+  remoteConversationCreated: (ref: string, session: RemoteSessionSummary | null, error?: string) => void
   /** Mini Apps instalados em ~/.osvacode/mini-apps. */
   miniAppsList: () => Promise<MiniAppSummary[]>
   /** Pedido do app pela ponte window.osva; a permissão é conferida no processo principal. */

@@ -1,20 +1,42 @@
 import type { ReactNode } from 'react'
 import { Pressable, StyleSheet, Text, View } from 'react-native'
-import { colors } from '../theme'
+import { useTheme } from '../theme/ThemeContext'
+import { BackIcon } from './Icons'
 
 /** Cabeçalho de tela empilhada: voltar, título e ações à direita. */
-export function ScreenHeader({ title, subtitle, onBack, right }: { title: string; subtitle?: string; onBack: () => void; right?: ReactNode }) {
+export function ScreenHeader({
+  title,
+  subtitle,
+  onBack,
+  right
+}: {
+  title: string
+  subtitle?: string
+  onBack: () => void
+  right?: ReactNode
+}) {
+  const { palette } = useTheme()
   return (
-    <View style={styles.wrap}>
-      <Pressable onPress={onBack} hitSlop={12} style={styles.back} accessibilityRole="button" accessibilityLabel="Voltar">
-        <Text style={styles.backText}>‹</Text>
+    <View style={[styles.wrap, { backgroundColor: palette.panel, borderBottomColor: palette.border }]}>
+      <Pressable
+        onPress={onBack}
+        hitSlop={10}
+        style={({ pressed }) => [
+          styles.back,
+          { backgroundColor: palette.panelAlt, borderColor: palette.border },
+          pressed && styles.pressed
+        ]}
+        accessibilityRole="button"
+        accessibilityLabel="Voltar"
+      >
+        <BackIcon color={palette.text} size={18} />
       </Pressable>
       <View style={styles.titles}>
-        <Text style={styles.title} numberOfLines={1}>
+        <Text style={[styles.title, { color: palette.text }]} numberOfLines={1}>
           {title}
         </Text>
         {subtitle ? (
-          <Text style={styles.subtitle} numberOfLines={1}>
+          <Text style={[styles.subtitle, { color: palette.muted }]} numberOfLines={1}>
             {subtitle}
           </Text>
         ) : null}
@@ -28,16 +50,21 @@ const styles = StyleSheet.create({
   wrap: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 8,
-    paddingHorizontal: 8,
-    paddingVertical: 8,
-    backgroundColor: colors.panel,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: colors.border
+    gap: 10,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+    borderBottomWidth: StyleSheet.hairlineWidth
   },
-  back: { width: 36, height: 36, alignItems: 'center', justifyContent: 'center' },
-  backText: { color: colors.accent, fontSize: 30, lineHeight: 32, marginTop: -2 },
+  back: {
+    width: 34,
+    height: 34,
+    borderRadius: 17,
+    borderWidth: StyleSheet.hairlineWidth,
+    alignItems: 'center',
+    justifyContent: 'center'
+  },
+  pressed: { opacity: 0.72 },
   titles: { flex: 1 },
-  title: { color: colors.text, fontSize: 16, fontWeight: '600' },
-  subtitle: { color: colors.muted, fontSize: 12, marginTop: 1 }
+  title: { fontSize: 16.5, fontWeight: '700', letterSpacing: -0.25 },
+  subtitle: { fontSize: 12.5, marginTop: 1 }
 })
