@@ -5246,6 +5246,70 @@ body.docs-resizing {
 
 .browser-body { min-height: 0; }
 
+/* abas do navegador interno */
+.browser-tabs {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  padding: 6px 10px 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.browser-tab {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex: 0 1 180px;
+  min-width: 72px;
+  height: 28px;
+  padding: 0 4px 0 10px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  color: var(--text-dim);
+  cursor: pointer;
+  user-select: none;
+}
+
+.browser-tab:hover { background: var(--bg-hover); }
+
+.browser-tab.active {
+  border-color: var(--border);
+  background: var(--bg-input);
+  color: var(--text);
+}
+
+.browser-tab-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+}
+
+.browser-tab-close,
+.browser-tab-new {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+}
+
+.browser-tab-new { width: 28px; height: 28px; color: var(--text-dim); }
+
+.browser-tab-close:hover,
+.browser-tab-new:hover { background: var(--bg-hover); color: var(--text); }
+
 .browser-bar {
   display: flex;
   align-items: center;

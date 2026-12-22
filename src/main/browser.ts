@@ -1,17 +1,55 @@
-import { Menu, WebContentsView, clipboard, shell, type BrowserWindow, type Rectangle } from 'electron'
-import { isAbsolute, relative, resolve } from 'path'
+import { Menu, WebContentsView, app, clipboard, shell, type BrowserWindow, type Rectangle } from 'electron'
+import { readFileSync, writeFileSync } from 'fs'
+import { isAbsolute, join, relative, resolve } from 'path'
 import { fileURLToPath } from 'url'
-import type { BrowserState } from '../shared/types'
+import type { BrowserState, BrowserTabInfo } from '../shared/types'
 import { localAppUrl } from '../shared/localUrls'
 
+/**
+ * Uma aba do navegador interno: cada uma tem a sua página (WebContentsView) e o seu histórico.
+ * Só a aba ativa fica visível. Abas restauradas ao abrir o app guardam o endereço em
+ * `pendingUrl` e só carregam quando são ativadas, para o app não abrir carregando tudo.
+ */
+interface Tab {
+  id: string
+  view: WebContentsView
+  pendingUrl: string | null
+  savedTitle: string
+}
+
 let host: BrowserWindow | null = null
-let view: WebContentsView | null = null
+let tabs: Tab[] = []
+let activeId = ''
+let nextTabNumber = 1
 let getFolder: () => string | null = () => null
 
 export function attachEmbeddedBrowser(window: BrowserWindow, folder: () => string | null): void {
   host = window
   getFolder = folder
-  view = new WebContentsView({
+  appliedKey = 'hidden'
+  lastRect = null
+
+  const saved = readSavedTabs()
+  for (const entry of saved.tabs) createTab({ pendingUrl: entry.url, savedTitle: entry.title })
+  if (tabs.length === 0) createTab()
+  activeId = tabs[Math.min(Math.max(saved.active, 0), tabs.length - 1)].id
+  loadPending(activeTab())
+
+  window.on('closed', () => {
+    detachEmbeddedBrowser()
+  })
+}
+
+export function detachEmbeddedBrowser(): void {
+  flushSave()
+  for (const tab of tabs) destroyTab(tab)
+  tabs = []
+  activeId = ''
+  host = null
+}
+
+function createTab(options: { url?: string; pendingUrl?: string; savedTitle?: string } = {}): Tab {
+  const view = new WebContentsView({
     webPreferences: {
       partition: 'persist:osvacode-browser',
       sandbox: true,
@@ -20,60 +58,163 @@ export function attachEmbeddedBrowser(window: BrowserWindow, folder: () => strin
     }
   })
   view.setBackgroundColor('#090b10')
-  window.contentView.addChildView(view)
   view.setVisible(false)
   view.setBounds({ x: 0, y: 0, width: 0, height: 0 })
-  appliedKey = 'hidden'
+  host?.contentView.addChildView(view)
+
+  const tab: Tab = {
+    id: `aba-${nextTabNumber++}`,
+    view,
+    pendingUrl: options.pendingUrl ?? null,
+    savedTitle: options.savedTitle ?? ''
+  }
+  tabs.push(tab)
 
   const contents = view.webContents
+  // links que abririam outra janela (target="_blank", window.open) viram aba nova
   contents.setWindowOpenHandler(({ url }) => {
-    if (isHttp(url)) void contents.loadURL(url).catch(() => {})
+    if (isHttp(url)) openTab(url)
     else void shell.openExternal(url)
     return { action: 'deny' }
   })
   contents.on('will-navigate', (event, url) => {
     if (!isAllowed(url)) event.preventDefault()
   })
+  const changed = (): void => {
+    pushState()
+    scheduleSave()
+  }
+  contents.on('did-start-loading', changed)
+  contents.on('did-stop-loading', changed)
+  contents.on('did-navigate', changed)
+  contents.on('did-navigate-in-page', changed)
+  contents.on('did-fail-load', changed)
+  contents.on('page-title-updated', changed)
 
-  const push = (): void => pushState()
-  contents.on('did-start-loading', push)
-  contents.on('did-stop-loading', push)
-  contents.on('did-navigate', push)
-  contents.on('did-navigate-in-page', push)
-  contents.on('did-fail-load', push)
-  contents.on('page-title-updated', push)
-
-  window.on('closed', () => {
-    detachEmbeddedBrowser()
-  })
+  if (options.url) void contents.loadURL(options.url).catch(() => {})
+  return tab
 }
 
-export function detachEmbeddedBrowser(): void {
-  if (host && view) {
+function destroyTab(tab: Tab): void {
+  if (host && !host.isDestroyed()) {
     try {
-      host.contentView.removeChildView(view)
+      host.contentView.removeChildView(tab.view)
     } catch {
       // a janela já pode ter sido destruída
     }
   }
-  const contents = view?.webContents
-  if (contents && !contents.isDestroyed()) contents.close()
-  view = null
-  host = null
+  const contents = tab.view.webContents
+  if (!contents.isDestroyed()) contents.close()
+}
+
+function activeTab(): Tab | null {
+  return tabs.find((tab) => tab.id === activeId) ?? tabs[0] ?? null
+}
+
+function loadPending(tab: Tab | null): void {
+  if (!tab?.pendingUrl) return
+  const url = tab.pendingUrl
+  tab.pendingUrl = null
+  void tab.view.webContents.loadURL(url).catch(() => {})
+}
+
+function tabUrl(tab: Tab): string {
+  const contents = tab.view.webContents
+  const current = contents.isDestroyed() ? '' : contents.getURL()
+  if (current && current !== 'about:blank') return current
+  return tab.pendingUrl ?? ''
+}
+
+function tabInfo(tab: Tab): BrowserTabInfo {
+  const contents = tab.view.webContents
+  const alive = !contents.isDestroyed()
+  return {
+    id: tab.id,
+    url: tabUrl(tab),
+    title: (alive && tab.pendingUrl === null ? contents.getTitle() : '') || tab.savedTitle,
+    loading: alive && contents.isLoading()
+  }
+}
+
+/** Mostra a aba pedida no lugar da atual (sem mexer na posição do painel). */
+export function activateTab(id: string): BrowserState {
+  const next = tabs.find((tab) => tab.id === id)
+  const previous = activeTab()
+  if (!next || next === previous) return browserState()
+  activeId = next.id
+  if (lastRect) {
+    // posiciona a nova antes de mostrá-la e só então esconde a antiga: sem piscar
+    next.view.setBounds(lastRect)
+    next.view.setVisible(true)
+    previous?.view.setVisible(false)
+  }
+  loadPending(next)
+  pushState()
+  scheduleSave()
+  return browserState()
+}
+
+/** Abre uma aba nova (vazia ou com um endereço) e já a mostra. */
+export function newTab(input?: string): BrowserState {
+  const url = input ? normalizeHttp(input) : null
+  if (!host || host.isDestroyed()) return browserState()
+  const tab = createTab(url ? { url } : {})
+  activateTab(tab.id)
+  return browserState()
+}
+
+/** Fecha a aba; fechar a última deixa uma aba em branco no lugar. */
+export function closeTab(id: string): BrowserState {
+  const index = tabs.findIndex((tab) => tab.id === id)
+  if (index < 0) return browserState()
+  const closing = tabs[index]
+  if (closing.id === activeId) {
+    const neighbor = tabs[index + 1] ?? tabs[index - 1]
+    if (neighbor) activateTab(neighbor.id)
+    else activateTab(createTab().id)
+  }
+  tabs = tabs.filter((tab) => tab !== closing)
+  destroyTab(closing)
+  pushState()
+  scheduleSave()
+  return browserState()
+}
+
+/**
+ * Abre o endereço numa aba: se já existe uma aba nele, só troca para ela; se a aba ativa está
+ * em branco, usa ela; senão, abre uma aba nova.
+ */
+function openTab(url: string): void {
+  const existing = tabs.find((tab) => tabUrl(tab) === url)
+  if (existing) {
+    activateTab(existing.id)
+    return
+  }
+  const current = activeTab()
+  if (current && !tabUrl(current)) {
+    void current.view.webContents.loadURL(url).catch(() => {})
+    pushState()
+    return
+  }
+  newTab(url)
 }
 
 export function browserState(): BrowserState {
-  const contents = view?.webContents
-  if (!contents || contents.isDestroyed()) {
-    return { url: '', title: '', canGoBack: false, canGoForward: false, loading: false }
+  const tab = activeTab()
+  const contents = tab?.view.webContents
+  const list = tabs.map(tabInfo)
+  if (!tab || !contents || contents.isDestroyed()) {
+    return { url: '', title: '', canGoBack: false, canGoForward: false, loading: false, tabs: list, activeTabId: '' }
   }
-  const current = contents.getURL()
+  const info = tabInfo(tab)
   return {
-    url: current === 'about:blank' ? '' : current,
-    title: contents.getTitle(),
+    url: info.url,
+    title: info.title,
     canGoBack: contents.navigationHistory.canGoBack(),
     canGoForward: contents.navigationHistory.canGoForward(),
-    loading: contents.isLoading()
+    loading: info.loading,
+    tabs: list,
+    activeTabId: tab.id
   }
 }
 
@@ -81,12 +222,16 @@ export function browserState(): BrowserState {
 // filha na thread da interface (a mesma que entrega teclado e mouse): chamada repetida à toa
 // deixava a janela travando. Só mexe quando algo muda de verdade.
 let appliedKey = 'hidden'
+// posição atual do painel (null = escondido): a aba ativada depois de uma troca vai para cá
+let lastRect: Rectangle | null = null
 
 export function setBrowserBounds(bounds: Rectangle | null): void {
+  const view = activeTab()?.view
   if (!view) return
   if (!bounds || bounds.width < 8 || bounds.height < 8) {
     if (appliedKey === 'hidden') return
     appliedKey = 'hidden'
+    lastRect = null
     view.setVisible(false)
     return
   }
@@ -100,6 +245,7 @@ export function setBrowserBounds(bounds: Rectangle | null): void {
   if (key === appliedKey) return
   const wasHidden = appliedKey === 'hidden'
   appliedKey = key
+  lastRect = rect
   // posiciona antes de mostrar: evita um quadro na posição antiga e um segundo movimento
   view.setBounds(rect)
   if (wasHidden) view.setVisible(true)
@@ -107,8 +253,10 @@ export function setBrowserBounds(bounds: Rectangle | null): void {
 
 export async function browserNavigate(input: string): Promise<BrowserState> {
   const url = normalizeHttp(input)
-  if (!url || !view) return browserState()
-  await view.webContents.loadURL(url).catch(() => {})
+  const tab = activeTab()
+  if (!url || !tab) return browserState()
+  tab.pendingUrl = null
+  await tab.view.webContents.loadURL(url).catch(() => {})
   pushState()
   return browserState()
 }
@@ -116,14 +264,16 @@ export async function browserNavigate(input: string): Promise<BrowserState> {
 export async function browserOpenFile(relativePath: string): Promise<BrowserState> {
   const folder = getFolder()
   const abs = folder ? insideFolder(folder, relativePath) : null
-  if (!abs || !view) return browserState()
-  await view.webContents.loadFile(abs).catch(() => {})
+  const tab = activeTab()
+  if (!abs || !tab) return browserState()
+  tab.pendingUrl = null
+  await tab.view.webContents.loadFile(abs).catch(() => {})
   pushState()
   return browserState()
 }
 
 export function browserCommand(command: 'back' | 'forward' | 'reload' | 'stop'): BrowserState {
-  const contents = view?.webContents
+  const contents = activeTab()?.view.webContents
   if (!contents || contents.isDestroyed()) return browserState()
   const history = contents.navigationHistory
   if (command === 'back' && history.canGoBack()) history.goBack()
@@ -134,33 +284,88 @@ export function browserCommand(command: 'back' | 'forward' | 'reload' | 'stop'):
 }
 
 /**
- * Abre um app local (localhost) no navegador interno e pede à janela para mostrar a aba do navegador.
+ * Abre um app local (localhost) numa aba do navegador interno e pede à janela para mostrá-lo.
  * Devolve false se o endereço não for local: aí quem chamou decide (em geral, o navegador do sistema).
  */
 export function revealLocalApp(input: string): boolean {
   const url = localAppUrl(input)
-  if (!url || !view || !host || host.isDestroyed()) return false
-  const contents = view.webContents
-  if (contents.getURL() !== url) void contents.loadURL(url).catch(() => {})
+  if (!url || tabs.length === 0 || !host || host.isDestroyed()) return false
+  openTab(url)
   host.webContents.send('browser:reveal', url)
   pushState()
   return true
 }
 
 /**
- * Abre um link http(s) qualquer (do chat, por exemplo) no navegador interno e mostra a aba dele.
+ * Abre um link http(s) qualquer (do chat, por exemplo) numa aba do navegador interno e mostra.
  * Devolve false se não for http(s) ou se o navegador não estiver pronto.
  */
 export function revealWebUrl(input: string): boolean {
   const local = localAppUrl(input)
   if (local) return revealLocalApp(local)
   const url = /^https?:\/\//i.test(input.trim()) ? normalizeHttp(input) : null
-  if (!url || !view || !host || host.isDestroyed()) return false
-  const contents = view.webContents
-  if (contents.getURL() !== url) void contents.loadURL(url).catch(() => {})
+  if (!url || tabs.length === 0 || !host || host.isDestroyed()) return false
+  openTab(url)
   host.webContents.send('browser:reveal', url)
   pushState()
   return true
+}
+
+// ---------- Abas salvas entre reinicializações ----------
+
+interface SavedTabs {
+  tabs: { url: string; title: string }[]
+  active: number
+}
+
+function savedTabsPath(): string {
+  return join(app.getPath('userData'), 'browser-tabs.json')
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null
+}
+
+function readSavedTabs(): SavedTabs {
+  try {
+    const raw: unknown = JSON.parse(readFileSync(savedTabsPath(), 'utf8'))
+    if (!isRecord(raw)) return { tabs: [], active: 0 }
+    const list: unknown[] = Array.isArray(raw.tabs) ? raw.tabs : []
+    const saved: SavedTabs['tabs'] = []
+    for (const entry of list) {
+      // só endereços da web voltam: arquivos dependem da pasta aberta, que ainda nem existe aqui
+      if (!isRecord(entry) || typeof entry.url !== 'string' || !isHttp(entry.url)) continue
+      saved.push({ url: entry.url, title: typeof entry.title === 'string' ? entry.title : '' })
+    }
+    const active = typeof raw.active === 'number' ? raw.active : 0
+    return { tabs: saved, active }
+  } catch {
+    return { tabs: [], active: 0 }
+  }
+}
+
+let saveTimer: ReturnType<typeof setTimeout> | null = null
+
+function scheduleSave(): void {
+  if (saveTimer) clearTimeout(saveTimer)
+  saveTimer = setTimeout(flushSave, 500)
+}
+
+function flushSave(): void {
+  if (saveTimer) clearTimeout(saveTimer)
+  saveTimer = null
+  if (tabs.length === 0) return
+  // abas em branco ou de arquivo não são salvas; a aba ativa é lembrada pela posição entre as salvas
+  const kept = tabs.filter((tab) => isHttp(tabUrl(tab)))
+  const data: SavedTabs = {
+    tabs: kept.map((tab) => ({ url: tabUrl(tab), title: tabInfo(tab).title })),
+    active: Math.max(0, kept.findIndex((tab) => tab.id === activeId))
+  }
+  try {
+    writeFileSync(savedTabsPath(), JSON.stringify(data))
+  } catch (err) {
+    console.error('Não deu para salvar as abas do navegador:', err)
+  }
 }
 
 /** Menu do botão direito de um link: abrir aqui ou no navegador do sistema, copiar. */
@@ -224,8 +429,11 @@ function isAllowed(url: string): boolean {
 
 // ---------- Controle pelo agente (servidor MCP do navegador) ----------
 
+/** A página da aba ativa: é nela que o agente age. */
 function liveContents(): Electron.WebContents {
-  const contents = view?.webContents
+  const tab = activeTab()
+  loadPending(tab)
+  const contents = tab?.view.webContents
   if (!contents || contents.isDestroyed() || !host || host.isDestroyed()) {
     throw new Error('O navegador interno não está disponível: a janela do OsvaCode está fechada.')
   }

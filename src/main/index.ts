@@ -1,6 +1,9 @@
 import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, Notification, powerMonitor, protocol, shell, Tray } from 'electron'
 import {
+  activateTab,
   attachEmbeddedBrowser,
+  closeTab,
+  newTab,
   browserCommand,
   browserNavigate,
   browserOpenExternal,
@@ -1306,6 +1309,13 @@ function registerIpc(): void {
   ipcMain.handle('browser:open-file', (_event, relativePath: string) => browserOpenFile(relativePath))
   ipcMain.handle('browser:command', (_event, command: 'back' | 'forward' | 'reload' | 'stop') =>
     browserCommand(command)
+  )
+  ipcMain.handle('browser:new-tab', (_event, url?: unknown) => newTab(typeof url === 'string' ? url : undefined))
+  ipcMain.handle('browser:close-tab', (_event, id: unknown) =>
+    typeof id === 'string' ? closeTab(id) : browserState()
+  )
+  ipcMain.handle('browser:activate-tab', (_event, id: unknown) =>
+    typeof id === 'string' ? activateTab(id) : browserState()
   )
   ipcMain.handle('browser:bounds', (_event, bounds: BrowserBounds | null) => {
     setBrowserBounds(bounds)
