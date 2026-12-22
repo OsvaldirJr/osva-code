@@ -9,6 +9,8 @@
 //   os quadros nos dois sentidos.
 // - Tudo o que passa depois disso é cifrado de ponta a ponta pelo OsvaCode (NaCl): o relay
 //   não vê o token de acesso, as chaves nem as conversas. Ver src/shared/remote.ts.
+// - Com BILLING=1, só entra computador com o código de uma assinatura paga no endereço:
+//   /<código>/host. Quem acessa (/connect) não precisa de código. Ver billing.js.
 //
 // Configuração por variáveis de ambiente (veja o README.md desta pasta).
 
@@ -18,6 +20,7 @@ import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from '
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { WebSocketServer, WebSocket } from 'ws'
+import { createBilling } from './billing.js'
 import { createTeamHub } from './team.js'
 import { createWatchHub } from './watch.js'
 
@@ -49,6 +52,7 @@ const WATCH_PER_MINUTE = 30
 /** Quadro máximo do /watch: a caixa vai até 256 KB, mais o envelope JSON. */
 const WATCH_MAX_FRAME = 260 * 1024
 
+const UNPAID_MESSAGE = 'A assinatura do relay deste computador não está em dia. O dono precisa regularizar a assinatura.'
 const OFFLINE_MESSAGE = 'O computador está desligado, sem internet ou com o OsvaCode fechado.'
 
 // ---------------------------------------------------------------------------
@@ -102,7 +106,7 @@ function sameHash(a, b) {
 
 /**
  * @typedef {{ client: WebSocket, buffer: Array<{ data: import('ws').RawData, isBinary: boolean }>, timer: NodeJS.Timeout, address: string }} PendingClient
- * @typedef {{ control: WebSocket, pending: Map<string, PendingClient>, clients: Set<WebSocket> }} OnlineHost
+ * @typedef {{ control: WebSocket, pending: Map<string, PendingClient>, clients: Set<WebSocket>, code: string }} OnlineHost
  */
 
 /** @type {Map<string, OnlineHost>} */
@@ -186,8 +190,8 @@ function validHostFrame(frame) {
 // /host: conexão de controle do computador
 // ---------------------------------------------------------------------------
 
-/** @param {WebSocket} ws @param {string} address */
-async function handleHost(ws, address) {
+/** @param {WebSocket} ws @param {string} address @param {string} code código da assinatura, do endereço */
+async function handleHost(ws, address, code) {
   if (rateLimited(`register:${address}`, REGISTER_PER_MINUTE)) {
     sendJson(ws, { t: 'error', code: 'invalid', message: 'Tentativas demais. Espere um minuto.' })
     return closeWith(ws, 4429, 'rate')
@@ -207,9 +211,18 @@ async function handleHost(ws, address) {
     sendJson(ws, { t: 'error', code: 'id-taken', message: 'Este ID já pertence a outro computador neste relay.' })
     return closeWith(ws, 4409, 'id-taken')
   }
+  // o próprio computador reconectando não conta duas vezes no limite
+  const reconnecting = online.get(frame.id)?.code === billing.plainCode(code) && billing.allowed(code)
+  const refusal = reconnecting ? null : billing.refusal(code)
+  if (refusal) {
+    // Apps antigos não conhecem 'payment' e tentariam para sempre sem explicar; 'version' eles mostram.
+    sendJson(ws, { t: 'error', code: /** @type {any} */ (frame).billing === true ? 'payment' : 'version', message: refusal })
+    return closeWith(ws, 4402, 'payment')
+  }
   const now = Date.now()
   registry.set(frame.id, { hash, createdAt: known?.createdAt ?? now, lastSeenAt: now })
   saveRegistrySoon()
+  unpaidHosts.delete(frame.id)
 
   const previous = online.get(frame.id)
   if (previous) {
@@ -218,7 +231,7 @@ async function handleHost(ws, address) {
     closeWith(previous.control, 4001, 'replaced')
   }
   /** @type {OnlineHost} */
-  const entry = { control: ws, pending: previous?.pending ?? new Map(), clients: previous?.clients ?? new Set() }
+  const entry = { control: ws, pending: previous?.pending ?? new Map(), clients: previous?.clients ?? new Set(), code: billing.plainCode(code) }
   online.set(frame.id, entry)
   sendJson(ws, { t: 'registered', id: frame.id })
   log('host online', frame.id, address)
@@ -257,7 +270,7 @@ function handleConnect(client, id, address) {
   }
   const host = /^[1-9]\d{8}$/.test(id) ? online.get(id) : undefined
   if (!host) {
-    sendJson(client, { t: 'denied', reason: 'offline', message: OFFLINE_MESSAGE })
+    sendJson(client, { t: 'denied', reason: 'offline', message: unpaidHosts.has(id) ? UNPAID_MESSAGE : OFFLINE_MESSAGE })
     return closeWith(client, 4404, 'offline')
   }
   if (host.clients.size + host.pending.size >= MAX_CLIENTS_PER_HOST) {
@@ -352,16 +365,42 @@ function log(...args) {
   console.log(new Date().toISOString(), ...args)
 }
 
+/** Computadores derrubados por falta de pagamento, para explicar a quem tenta acessar. @type {Set<string>} */
+const unpaidHosts = new Set()
+
+/** Derruba quem ficou sem assinatura em dia, com os acessos abertos. */
+function dropUnpaid() {
+  for (const [id, host] of online) {
+    if (billing.allowed(host.code)) continue
+    unpaidHosts.add(id)
+    log('sem assinatura', id)
+    sendJson(host.control, { t: 'error', code: 'payment', message: billing.refusal(host.code) ?? '' })
+    closeWith(host.control, 4402, 'payment')
+    for (const client of host.clients) closeWith(client, 4402, 'payment')
+  }
+}
+
 loadRegistry()
+
+const billing = createBilling({
+  env: process.env,
+  dataDir: DATA_DIR,
+  log,
+  rateLimited,
+  computersOnline: (code) => [...online.values()].filter((host) => host.code === code).length,
+  onChange: dropUnpaid
+})
 
 /** Ícone do OsvaCode na aba do navegador. Sem o arquivo, o relay funciona igual (404 no ícone). */
 const faviconFile = join(dirname(fileURLToPath(import.meta.url)), 'favicon.ico')
 const favicon = existsSync(faviconFile) ? readFileSync(faviconFile) : null
 
 const server = createServer((request, response) => {
+  const url = new URL(request.url ?? '/', 'http://relay')
+  if (billing.handleHttp(request, response, url, clientAddress(request))) return
   if (request.url === '/health') {
     response.writeHead(200, { 'Content-Type': 'application/json' })
-    response.end(JSON.stringify({ ok: true, hostsOnline: online.size, registered: registry.size }))
+    response.end(JSON.stringify({ ok: true, hostsOnline: online.size, registered: registry.size, billing: billing.enabled }))
     return
   }
   if (request.url === '/favicon.ico') {
@@ -380,7 +419,9 @@ const alive = new WeakMap()
 server.on('upgrade', (request, socket, head) => {
   const url = new URL(request.url ?? '/', 'http://relay')
   const address = clientAddress(request)
-  if (url.pathname === '/team') {
+  // O código da assinatura pode vir antes de qualquer rota: o app usa o mesmo endereço para todas.
+  const [, code = '', route] = /^(?:\/([0-9A-Za-z-]{1,64}))?\/(host|accept|connect|team|watch)$/.exec(url.pathname) ?? []
+  if (route === 'team') {
     if (rateLimited(`team:${address}`, TEAM_PER_MINUTE)) {
       socket.destroy()
       return
@@ -393,7 +434,7 @@ server.on('upgrade', (request, socket, head) => {
     })
     return
   }
-  if (url.pathname === '/watch') {
+  if (route === 'watch') {
     if (rateLimited(`watch:${address}`, WATCH_PER_MINUTE)) {
       socket.destroy()
       return
@@ -406,7 +447,7 @@ server.on('upgrade', (request, socket, head) => {
     })
     return
   }
-  if (!['/host', '/accept', '/connect'].includes(url.pathname)) {
+  if (!route) {
     socket.destroy()
     return
   }
@@ -414,8 +455,8 @@ server.on('upgrade', (request, socket, head) => {
     alive.set(ws, true)
     ws.on('pong', () => alive.set(ws, true))
     ws.on('error', () => ws.terminate())
-    if (url.pathname === '/host') void handleHost(ws, address)
-    else if (url.pathname === '/accept') void handleAccept(ws)
+    if (route === 'host') void handleHost(ws, address, code)
+    else if (route === 'accept') void handleAccept(ws)
     else handleConnect(ws, url.searchParams.get('id') ?? '', address)
   })
 })
@@ -487,7 +528,9 @@ setInterval(() => {
   }
 }, HEARTBEAT_MS).unref()
 
-server.listen(PORT, HOST, () => log(`relay ouvindo em ${HOST}:${PORT} (dados em ${DATA_DIR})`))
+server.listen(PORT, HOST, () =>
+  log(`relay ouvindo em ${HOST}:${PORT} (dados em ${DATA_DIR}, ${billing.enabled ? `assinatura de R$ ${billing.price}/mês` : 'sem cobrança'})`)
+)
 
 for (const signal of ['SIGINT', 'SIGTERM']) {
   process.on(signal, () => {
