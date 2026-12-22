@@ -1,0 +1,38 @@
+{
+  "id": "supabase",
+  "name": "Supabase",
+  "category": "Dados",
+  "description": "Conecta os agentes ao Supabase: tabelas, RLS, consultas SQL somente leitura, logs, alertas de segurança e desempenho, migrações, Edge Functions e tipos TypeScript. Só altera o banco se você permitir. Usa o seu token, que só é enviado à API do Supabase.",
+  "version": "1.0.0",
+  "author": "OsvaCode",
+  "logo": "data:image/svg+xml;base64,PHN2ZyBmaWxsPSIjM0ZDRjhFIiB2aWV3Qm94PSIwIDAgMjQgMjQiIHhtbG5zPSJodHRwOi8vd3d3LnczLm9yZy8yMDAwL3N2ZyI+PHBhdGggZD0iTTExLjkgMS4wMzZjLS4wMTUtLjk4Ni0xLjI2LTEuNDEtMS44NzQtLjYzN0wuNzY0IDEyLjA1Qy0uMzMgMTMuNDI3LjY1IDE1LjQ1NSAyLjQwOSAxNS40NTVoOS41NzlsLjExMyA3LjUxYy4wMTQuOTg1IDEuMjU5IDEuNDA4IDEuODczLjYzNmw5LjI2Mi0xMS42NTNjMS4wOTMtMS4zNzUuMTEzLTMuNDAzLTEuNjQ1LTMuNDAzaC05LjY0MnoiLz48L3N2Zz4=",
+  "mcp": {
+    "command": "npx",
+    "args": [
+      "-y",
+      "https://plugins.osvacode.tech/pacotes/osvacode-plugin-supabase-1.0.0.tgz"
+    ]
+  },
+  "settings": [
+    {
+      "key": "SUPABASE_ACCESS_TOKEN",
+      "label": "Token de acesso do Supabase",
+      "secret": true,
+      "required": true,
+      "placeholder": "sbp_…",
+      "help": "Crie em https://supabase.com/dashboard/account/tokens. Ele dá acesso a todos os projetos da sua conta."
+    },
+    {
+      "key": "SUPABASE_PROJECT_REF",
+      "label": "Projeto padrão (opcional)",
+      "placeholder": "abcdefghijklmnopqrst",
+      "help": "As 20 letras do endereço do projeto: supabase.com/dashboard/project/<ref>."
+    },
+    {
+      "key": "SUPABASE_ALLOW_WRITE",
+      "label": "Permitir alterar o banco (opcional)",
+      "placeholder": "sim",
+      "help": "Escreva \"sim\" para o agente poder aplicar migrações, que podem criar, mudar ou apagar tabelas e dados. Vazio = somente leitura."
+    }
+  ]
+}

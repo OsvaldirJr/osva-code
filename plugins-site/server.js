@@ -24,6 +24,8 @@ const SUBMIT_LIMIT = 5 // envios por IP
 const SUBMIT_WINDOW_MS = 60 * 60 * 1000 // por hora
 
 export const CATEGORIES = ['Desenvolvimento', 'Dados', 'Produtividade', 'Design', 'Integrações', 'Outros']
+/** O que um plugin fornece ao app além das ferramentas (`provides`); o resto é ignorado. */
+const CAPABILITIES = ['workItems']
 const KNOWN_COMMANDS = new Set(['npx', 'node', 'uvx', 'uv', 'python', 'python3', 'bunx', 'pnpm', 'deno', 'docker'])
 
 // ---------------------------------------------------------------- armazenamento
@@ -129,6 +131,7 @@ function validateSubmission(body) {
   const settingsResult = validateSettings(body.settings)
   if (settingsResult.error) return { error: settingsResult.error }
   const settings = settingsResult.settings
+  const provides = [...new Set(Array.isArray(body.provides) ? body.provides : [])].filter((item) => CAPABILITIES.includes(item))
 
   const contactRaw = text(body.contact, 200)
   if (contactRaw && !EMAIL_RE.test(contactRaw)) return { error: 'O e-mail de contato parece inválido.' }
@@ -143,7 +146,8 @@ function validateSubmission(body) {
     ...(homepage ? { homepage } : {}),
     ...(logo ? { logo } : {}),
     mcp: { command, args },
-    ...(settings.length > 0 ? { settings } : {})
+    ...(settings.length > 0 ? { settings } : {}),
+    ...(provides.length > 0 ? { provides } : {})
   }
   return { plugin, contact: contactRaw || undefined }
 }
@@ -285,7 +289,8 @@ function manifest(plugin) {
     category: plugin.category,
     ...(plugin.logo ? { logo: plugin.logo } : {}),
     mcp: { command: plugin.mcp.command, args: plugin.mcp.args },
-    ...(Array.isArray(plugin.settings) && plugin.settings.length > 0 ? { settings: plugin.settings } : {})
+    ...(Array.isArray(plugin.settings) && plugin.settings.length > 0 ? { settings: plugin.settings } : {}),
+    ...(Array.isArray(plugin.provides) && plugin.provides.length > 0 ? { provides: plugin.provides } : {})
   }
 }
 
@@ -318,6 +323,7 @@ function submissionView(sub) {
 const STATIC = {
   '/': ['index.html', 'text/html; charset=utf-8'],
   '/admin': ['admin.html', 'text/html; charset=utf-8'],
+  '/google': ['google.html', 'text/html; charset=utf-8'],
   '/app.js': ['app.js', 'text/javascript; charset=utf-8'],
   '/admin.js': ['admin.js', 'text/javascript; charset=utf-8'],
   '/styles.css': ['styles.css', 'text/css; charset=utf-8'],

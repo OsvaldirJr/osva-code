@@ -1,0 +1,17 @@
+{
+  "name": "osvacode-plugin-clickup-tarefas",
+  "version": "1.0.0",
+  "description": "Plugin do OsvaCode que conecta os agentes às tarefas do ClickUp (servidor MCP, sem dependências)",
+  "type": "module",
+  "bin": {
+    "osvacode-plugin-clickup-tarefas": "index.js"
+  },
+  "files": [
+    "index.js",
+    "README.md"
+  ],
+  "engines": {
+    "node": ">=18"
+  },
+  "license": "MIT"
+}

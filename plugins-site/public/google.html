@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Conectar os plugins do Google · OsvaCode</title>
+  <meta name="description" content="Como criar o seu cliente do Google para usar Drive, Docs, Sheets e Gmail no OsvaCode." />
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <header class="top">
+    <div class="wrap top-row">
+      <a class="brand" href="/"><img src="/favicon.svg" alt="" width="26" height="26" /> OsvaCode <span>Plugins</span></a>
+      <nav><a href="/#catalogo">Catálogo</a></nav>
+    </div>
+  </header>
+  <main>
+    <section>
+      <div class="wrap">
+        <h1>Conectar Drive, Docs, Sheets e Gmail</h1>
+        <p>O Google não tem um token para copiar e colar. Você cria um cliente de acesso seu, uma vez só, e usa nos quatro plugins. Leva uns 10 minutos e não tem custo.</p>
+
+        <h2>No Google Cloud</h2>
+        <ol>
+          <li><a href="https://console.cloud.google.com/projectcreate" target="_blank" rel="noopener">Crie um projeto</a>, por exemplo “OsvaCode”, e deixe-o selecionado no topo da página.</li>
+          <li>Ative só as APIs dos plugins que vai usar:
+            <a href="https://console.cloud.google.com/apis/library/drive.googleapis.com" target="_blank" rel="noopener">Drive</a>,
+            <a href="https://console.cloud.google.com/apis/library/docs.googleapis.com" target="_blank" rel="noopener">Docs</a>,
+            <a href="https://console.cloud.google.com/apis/library/sheets.googleapis.com" target="_blank" rel="noopener">Sheets</a> e
+            <a href="https://console.cloud.google.com/apis/library/gmail.googleapis.com" target="_blank" rel="noopener">Gmail</a>.</li>
+          <li>Abra o <a href="https://console.cloud.google.com/auth/overview" target="_blank" rel="noopener">Google Auth Platform</a> e clique em começar. Informe o nome do app e o seu e-mail. Em público-alvo, escolha <strong>Externo</strong>. Se a conta é de uma empresa com Google Workspace, escolha <strong>Interno</strong> e pule o próximo passo.</li>
+          <li>Em <a href="https://console.cloud.google.com/auth/audience" target="_blank" rel="noopener">Público-alvo</a>, clique em <strong>Publicar app</strong>. Sem isso, o Google encerra o seu acesso a cada 7 dias. Não é preciso pedir a verificação para uso próprio.</li>
+          <li>Em <a href="https://console.cloud.google.com/auth/clients" target="_blank" rel="noopener">Clientes</a>, crie um cliente do tipo <strong>App para computador</strong>. Copie o ID e a chave secreta na hora: depois o Google pode não mostrar a chave de novo.</li>
+        </ol>
+
+        <h2>No OsvaCode</h2>
+        <ol>
+          <li>Instale o plugin e cole o ID e a chave em Plugins → Instalados. São os mesmos nos quatro.</li>
+          <li>Peça ao agente: “conecte meu Google Drive”. O navegador abre para você escolher a conta.</li>
+          <li>O Google avisa que o app não foi verificado. Como o app é seu, clique em <strong>Avançado</strong> e siga. Deixe marcada a permissão pedida.</li>
+        </ol>
+
+        <h2>Bom saber</h2>
+        <ul>
+          <li>Cada plugin é conectado à parte e pede só o acesso ao seu serviço.</li>
+          <li>O acesso fica no seu computador, na pasta <code>.osvacode/google</code> do seu usuário, e só é enviado ao Google. O OsvaCode não recebe nada.</li>
+          <li>O que o agente lê passa a fazer parte da conversa com o modelo de IA que você usa.</li>
+          <li>Nenhum plugin apaga ou compartilha arquivos, e o do Gmail só cria rascunhos: quem envia é você.</li>
+          <li>Não passe a chave para outras pessoas nem cole no chat. Para cancelar o acesso, use a <a href="https://myaccount.google.com/connections" target="_blank" rel="noopener">página de conexões da sua conta</a>.</li>
+        </ul>
+      </div>
+    </section>
+  </main>
+</body>
+</html>
