@@ -942,12 +942,22 @@ export interface BrowserBounds {
   height: number
 }
 
+export interface BrowserTabInfo {
+  id: string
+  url: string
+  title: string
+  loading: boolean
+}
+
+/** Estado do navegador interno: os campos soltos são da aba ativa. */
 export interface BrowserState {
   url: string
   title: string
   canGoBack: boolean
   canGoForward: boolean
   loading: boolean
+  tabs: BrowserTabInfo[]
+  activeTabId: string
 }
 
 export interface ChatEventPayload {

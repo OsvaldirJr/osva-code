@@ -242,6 +242,10 @@ export interface OsvaCodeApi {
   /** Abre um arquivo da pasta de trabalho atual no navegador embutido. */
   openBrowserFile: (relativePath: string) => Promise<BrowserState>
   browserCommand: (command: 'back' | 'forward' | 'reload' | 'stop') => Promise<BrowserState>
+  /** Abas do navegador embutido: nova (vazia ou com endereço), fechar e trocar. */
+  newBrowserTab: (url?: string) => Promise<BrowserState>
+  closeBrowserTab: (id: string) => Promise<BrowserState>
+  activateBrowserTab: (id: string) => Promise<BrowserState>
   /** null esconde a view nativa (aba fechada, modal aberto ou painel oculto). */
   setBrowserBounds: (bounds: BrowserBounds | null) => Promise<void>
   getBrowserState: () => Promise<BrowserState>

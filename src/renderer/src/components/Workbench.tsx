@@ -13,6 +13,7 @@ import {
   FolderSearch,
   Gamepad2,
   Globe,
+  Plus,
   RotateCw,
   Search,
   Square,
@@ -22,6 +23,7 @@ import {
 import type {
   BrowserBounds,
   BrowserState,
+  BrowserTabInfo,
   DiffLine,
   FileChange,
   TerminalCliConfig,
@@ -120,7 +122,67 @@ const EMPTY_BROWSER: BrowserState = {
   title: '',
   canGoBack: false,
   canGoForward: false,
-  loading: false
+  loading: false,
+  tabs: [],
+  activeTabId: ''
+}
+
+function tabLabel(tab: BrowserTabInfo): string {
+  if (tab.title) return tab.title
+  if (!tab.url) return 'Nova aba'
+  try {
+    return new URL(tab.url).host || tab.url
+  } catch {
+    return tab.url
+  }
+}
+
+interface BrowserTabsProps {
+  state: BrowserState
+  onChange: (state: BrowserState) => void
+}
+
+/** Barra de abas do navegador interno: clicar troca, X (ou botão do meio) fecha, + abre aba nova. */
+function BrowserTabs({ state, onChange }: BrowserTabsProps): JSX.Element {
+  const close = (id: string): void => void window.api.closeBrowserTab(id).then(onChange)
+  return (
+    <div className="browser-tabs" role="tablist">
+      {state.tabs.map((tab) => (
+        <div
+          key={tab.id}
+          role="tab"
+          aria-selected={tab.id === state.activeTabId}
+          className={`browser-tab ${tab.id === state.activeTabId ? 'active' : ''}`}
+          title={tab.url || 'Nova aba'}
+          onClick={() => void window.api.activateBrowserTab(tab.id).then(onChange)}
+          onAuxClick={(event) => {
+            if (event.button === 1) close(tab.id)
+          }}
+        >
+          <span className="browser-tab-title">{tab.loading ? 'Carregando…' : tabLabel(tab)}</span>
+          <button
+            type="button"
+            className="browser-tab-close"
+            title="Fechar aba"
+            onClick={(event) => {
+              event.stopPropagation()
+              close(tab.id)
+            }}
+          >
+            <X size={12} />
+          </button>
+        </div>
+      ))}
+      <button
+        type="button"
+        className="browser-tab-new"
+        title="Nova aba"
+        onClick={() => void window.api.newBrowserTab().then(onChange)}
+      >
+        <Plus size={14} />
+      </button>
+    </div>
+  )
 }
 
 export function Workbench({
@@ -916,6 +978,7 @@ export function Workbench({
 
       {tab === 'browser' && (
         <div className="workbench-body browser-body">
+          {embedded && <BrowserTabs state={browser} onChange={setBrowser} />}
           <form
             className="browser-bar"
             onSubmit={(event) => {

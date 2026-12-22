@@ -147,7 +147,13 @@ function text(value: string): ToolResult {
 
 function stateText(): string {
   const state = browserState()
-  return state.url ? `Página: ${state.url}\nTítulo: ${state.title || '(sem título)'}` : 'Nenhuma página aberta.'
+  const page = state.url ? `Página: ${state.url}\nTítulo: ${state.title || '(sem título)'}` : 'Nenhuma página aberta.'
+  if (state.tabs.length < 2) return page
+  // as ferramentas agem sempre na aba ativa; as outras abas são do usuário
+  const others = state.tabs
+    .filter((tab) => tab.id !== state.activeTabId)
+    .map((tab) => `- ${tab.title || tab.url || '(aba em branco)'}`)
+  return `${page}\n(aba ativa; outras ${others.length} abas abertas:)\n${others.join('\n')}`
 }
 
 function argString(args: Record<string, unknown>, key: string): string {
