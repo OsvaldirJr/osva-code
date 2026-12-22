@@ -144,8 +144,7 @@ function RelayCard({
           </strong>
           <span className="help">
             Endereço fixo pelo seu servidor relay: quem tem o código conecta de qualquer lugar, sem QR e sem túnel.
-            Enquanto estiver ligado, o monitor fica sempre ligado. No relay.osvacode.tech, ponha o código da sua
-            assinatura no fim do endereço; no seu próprio relay, não precisa.
+            Enquanto estiver ligado, o monitor fica sempre ligado.
           </span>
         </div>
         <Switch

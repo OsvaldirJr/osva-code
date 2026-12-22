@@ -45,8 +45,9 @@ export const REMOTE_TUNNEL_BYPASS_HEADER = 'bypass-tunnel-reminder'
 // sentidos. O aperto de mão e a criptografia continuam os mesmos de ponta a ponta:
 // o relay nunca vê o token nem as chaves.
 //
-// O relay.osvacode.tech é pago: o código da assinatura, feita no site, vai no fim do endereço
-// do computador (relay.osvacode.tech/OSVA-…). Relay próprio não usa código.
+// O relay.osvacode.tech está grátis por enquanto. Com a cobrança ligada (BILLING=1 no relay), o
+// código da assinatura, feita no site, vai no fim do endereço do computador
+// (relay.osvacode.tech/OSVA-…). Relay próprio não usa código.
 //
 // Pareamento por código: o quadro 'pair' leva offerId = REMOTE_TOKEN_OFFER_ID e a caixa é
 // cifrada com a chave derivada do token (remoteCrypto.tokenKey). O token tem 80 bits:
