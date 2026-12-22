@@ -1,0 +1,34 @@
+{
+  "id": "google-docs",
+  "name": "Google Docs",
+  "description": "Conecta os agentes ao Google Docs: leitura em Markdown, criação de documentos, acréscimo e troca de trechos. Não apaga documentos. Usa um cliente do Google criado por você; o acesso fica no seu computador.",
+  "version": "1.0.0",
+  "author": "OsvaCode",
+  "category": "Produtividade",
+  "homepage": "https://plugins.osvacode.tech/google",
+  "logo": "data:image/svg+xml;base64,PHN2ZyBmaWxsPSIjNDI4NUY0IiB2aWV3Qm94PSIwIDAgMjQgMjQiIHhtbG5zPSJodHRwOi8vd3d3LnczLm9yZy8yMDAwL3N2ZyI+PHBhdGggZD0iTTE0LjcyNyA2LjcyN0gxNFYwSDQuOTFjLS45MDUgMC0xLjYzNy43MzItMS42MzcgMS42MzZ2MjAuNzI4YzAgLjkwNC43MzIgMS42MzYgMS42MzYgMS42MzZoMTQuMTgyYy45MDQgMCAxLjYzNi0uNzMyIDEuNjM2LTEuNjM2VjYuNzI3aC02em0tLjU0NSAxMC40NTVINy4wOXYtMS4zNjRoNy4wOXYxLjM2NHptMi43MjctMy4yNzNINy4wOTF2LTEuMzY0aDkuODE4djEuMzY0em0wLTMuMjczSDcuMDkxVjkuMjczaDkuODE4djEuMzYzek0xNC43MjcgNmg2bC02LTZ2NnoiLz48L3N2Zz4=",
+  "mcp": {
+    "command": "npx",
+    "args": [
+      "-y",
+      "https://plugins.osvacode.tech/pacotes/osvacode-plugin-google-docs-1.0.0.tgz"
+    ]
+  },
+  "settings": [
+    {
+      "key": "GOOGLE_CLIENT_ID",
+      "label": "ID do cliente do Google",
+      "required": true,
+      "placeholder": "….apps.googleusercontent.com",
+      "help": "Passo a passo em https://plugins.osvacode.tech/google (uns 10 minutos, uma vez só). O mesmo cliente serve para Drive, Docs, Sheets e Gmail."
+    },
+    {
+      "key": "GOOGLE_CLIENT_SECRET",
+      "label": "Chave secreta do cliente",
+      "secret": true,
+      "required": true,
+      "placeholder": "GOCSPX-…",
+      "help": "Depois de preencher, peça ao agente: \"conecte meu Google Docs\". O navegador abre para você autorizar."
+    }
+  ]
+}

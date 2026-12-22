@@ -1,0 +1,26 @@
+{
+  "id": "hostinger",
+  "name": "Hostinger",
+  "description": "Conecta os agentes à Hostinger: VPS (estado, métricas, reinício, snapshot e firewall), domínios, DNS, sites, logs e assinaturas. Não compra nem apaga nada. Usa o token de API da sua conta, que só é enviado à API da Hostinger.",
+  "version": "1.0.0",
+  "author": "OsvaCode",
+  "category": "Integrações",
+  "logo": "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNCAyNCI+PHBhdGggZmlsbD0iIzY3M0RFNiIgZD0iTTE2LjQxNSAwdjcuMTZsNS43ODUgMy4zODRWMi45NDlMMTYuNDE1IDBaTTEuOCAwdjExLjIzN2gxOC44MTVMMTQuODkgOC4wOWwtNy40NTctLjAwM1YzLjAyNEwxLjggMFptMTQuNjE1IDIwLjg5NHYtNS4wMTlsLTcuNTE0LS4wMDVjLjAwNy4wMzMtNS44Mi0zLjE5Ny01LjgyLTMuMTk3bDE5LjExOS4wOTFWMjRsLTUuNzg1LTMuMTA2Wk0xLjggMTMuNTUxdjcuMzQzbDUuNjMzIDIuOTQ5di02Ljk4OEwxLjggMTMuNTUxWiIvPjwvc3ZnPgo=",
+  "mcp": {
+    "command": "npx",
+    "args": [
+      "-y",
+      "https://plugins.osvacode.tech/pacotes/osvacode-plugin-hostinger-1.0.0.tgz"
+    ]
+  },
+  "settings": [
+    {
+      "key": "HOSTINGER_API_TOKEN",
+      "label": "Token de API da Hostinger",
+      "secret": true,
+      "required": true,
+      "placeholder": "Cole o token aqui",
+      "help": "No hPanel: https://hpanel.hostinger.com/profile/api → gerar novo token. Ele dá acesso à conta inteira; prefira um com data de validade."
+    }
+  ]
+}

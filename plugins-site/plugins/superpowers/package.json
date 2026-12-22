@@ -1,0 +1,19 @@
+{
+  "name": "osvacode-plugin-superpowers",
+  "version": "1.0.0",
+  "description": "Plugin do OsvaCode que entrega as skills do Superpowers ao Claude CLI (servidor MCP, sem dependências)",
+  "type": "module",
+  "bin": {
+    "osvacode-plugin-superpowers": "index.js"
+  },
+  "files": [
+    "index.js",
+    "skills",
+    "LICENSE-superpowers",
+    "README.md"
+  ],
+  "engines": {
+    "node": ">=18"
+  },
+  "license": "MIT"
+}

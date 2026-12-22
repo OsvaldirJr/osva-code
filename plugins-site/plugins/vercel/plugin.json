@@ -1,0 +1,32 @@
+{
+  "id": "vercel",
+  "name": "Vercel",
+  "description": "Conecta os agentes à Vercel: projetos, deploys, logs de build e de execução, redeploy, rollback, domínios e DNS. Não apaga nada nem mostra valores de variáveis de ambiente. Usa o seu token, que só é enviado à API da Vercel.",
+  "version": "1.0.0",
+  "author": "OsvaCode",
+  "category": "Integrações",
+  "logo": "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNCAyNCI+PHBhdGggZmlsbD0iIzAwMCIgZD0ibTEyIDEuNjA4IDEyIDIwLjc4NEgwWiIvPjwvc3ZnPgo=",
+  "mcp": {
+    "command": "npx",
+    "args": [
+      "-y",
+      "https://plugins.osvacode.tech/pacotes/osvacode-plugin-vercel-1.0.0.tgz"
+    ]
+  },
+  "settings": [
+    {
+      "key": "VERCEL_TOKEN",
+      "label": "Token de acesso da Vercel",
+      "secret": true,
+      "required": true,
+      "placeholder": "Cole o token aqui",
+      "help": "Crie em https://vercel.com/account/settings/tokens. Para limitar o acesso, escolha um time e uma validade."
+    },
+    {
+      "key": "VERCEL_TEAM",
+      "label": "Time padrão (opcional)",
+      "placeholder": "meu-time",
+      "help": "Slug ou ID do time usado quando o agente não informa outro. Vazio = o padrão da conta."
+    }
+  ]
+}

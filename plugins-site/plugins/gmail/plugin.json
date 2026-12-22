@@ -1,0 +1,34 @@
+{
+  "id": "gmail",
+  "name": "Gmail",
+  "description": "Conecta os agentes ao Gmail: busca, leitura de e-mails e conversas, marcadores e rascunhos. Não envia nem apaga: você revisa e envia. Usa um cliente do Google criado por você; o acesso fica no seu computador.",
+  "version": "1.0.0",
+  "author": "OsvaCode",
+  "category": "Produtividade",
+  "homepage": "https://plugins.osvacode.tech/google",
+  "logo": "data:image/svg+xml;base64,PHN2ZyBmaWxsPSIjRUE0MzM1IiB2aWV3Qm94PSIwIDAgMjQgMjQiIHhtbG5zPSJodHRwOi8vd3d3LnczLm9yZy8yMDAwL3N2ZyI+PHBhdGggZD0iTTI0IDUuNDU3djEzLjkwOWMwIC45MDQtLjczMiAxLjYzNi0xLjYzNiAxLjYzNmgtMy44MTlWMTEuNzNMMTIgMTYuNjRsLTYuNTQ1LTQuOTF2OS4yNzNIMS42MzZBMS42MzYgMS42MzYgMCAwIDEgMCAxOS4zNjZWNS40NTdjMC0yLjAyMyAyLjMwOS0zLjE3OCAzLjkyNy0xLjk2NEw1LjQ1NSA0LjY0IDEyIDkuNTQ4bDYuNTQ1LTQuOTEgMS41MjgtMS4xNDVDMjEuNjkgMi4yOCAyNCAzLjQzNCAyNCA1LjQ1N3oiLz48L3N2Zz4=",
+  "mcp": {
+    "command": "npx",
+    "args": [
+      "-y",
+      "https://plugins.osvacode.tech/pacotes/osvacode-plugin-gmail-1.0.0.tgz"
+    ]
+  },
+  "settings": [
+    {
+      "key": "GOOGLE_CLIENT_ID",
+      "label": "ID do cliente do Google",
+      "required": true,
+      "placeholder": "….apps.googleusercontent.com",
+      "help": "Passo a passo em https://plugins.osvacode.tech/google (uns 10 minutos, uma vez só). O mesmo cliente serve para Drive, Docs, Sheets e Gmail."
+    },
+    {
+      "key": "GOOGLE_CLIENT_SECRET",
+      "label": "Chave secreta do cliente",
+      "secret": true,
+      "required": true,
+      "placeholder": "GOCSPX-…",
+      "help": "Depois de preencher, peça ao agente: \"conecte meu Gmail\". O navegador abre para você autorizar."
+    }
+  ]
+}

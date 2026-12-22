@@ -72,6 +72,9 @@ para a moderação.
 WebP ou SVG, até 32 KB). O formulário converte o arquivo sozinho. Ela aparece no site e no app,
 sobre fundo branco. Uma versão nova enviada sem `logo` fica sem logo.
 
+`provides` é opcional: `["workItems"]` diz ao app que o plugin fornece Work Items. Outros valores
+são ignorados.
+
 ## Plugins do próprio OsvaCode
 
 O código fica em `plugins/<id>/` e o pacote pronto em `public/pacotes/`, servido pelo site: o
@@ -83,6 +86,12 @@ O código fica em `plugins/<id>/` e o pacote pronto em `public/pacotes/`, servid
 3. Copie o `.tgz` para `/opt/osvacode-plugins/public/pacotes/` (não precisa reiniciar).
 4. Envie o `plugin.json` com a `editKey` (na VPS, em `/root/osvacode-plugin-github.chave`) e
    aprove em `/admin`.
+
+Plugins atuais: `github`, `hostinger`, `clickup-tarefas`, `vercel`, `mercadopago`,
+`figma`, `supabase`, `notion`, `superpowers`, `netlify`, `azure-boards`,
+`google-drive`, `google-docs`, `google-sheets` e `gmail` (login em `/google`). O id não pode ser o de um plugin
+embutido no app (`clickup`), que teria prioridade. No primeiro envio não há `editKey`: o site
+devolve uma, que deve ser guardada na VPS em `/root/osvacode-plugin-<id>.chave` (`chmod 600`).
 
 ## Instalação na VPS (igual ao relay)
 

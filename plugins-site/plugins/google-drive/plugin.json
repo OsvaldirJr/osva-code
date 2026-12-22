@@ -1,0 +1,34 @@
+{
+  "id": "google-drive",
+  "name": "Google Drive",
+  "description": "Conecta os agentes ao Google Drive: busca, leitura, criação, envio, cópia e organização de arquivos e pastas. Não apaga nem compartilha. Usa um cliente do Google criado por você; o acesso fica no seu computador.",
+  "version": "1.0.0",
+  "author": "OsvaCode",
+  "category": "Produtividade",
+  "homepage": "https://plugins.osvacode.tech/google",
+  "logo": "data:image/svg+xml;base64,PHN2ZyBmaWxsPSIjNDI4NUY0IiB2aWV3Qm94PSIwIDAgMjQgMjQiIHhtbG5zPSJodHRwOi8vd3d3LnczLm9yZy8yMDAwL3N2ZyI+PHBhdGggZD0iTTEyLjAxIDEuNDg1Yy0yLjA4MiAwLTMuNzU0LjAyLTMuNzQzLjA0Ny4wMS4wMiAxLjcwOCAzLjAwMSAzLjc3NCA2LjYybDMuNzYgNi41NzRoMy43NmMyLjA4MSAwIDMuNzUzLS4wMiAzLjc0Mi0uMDQ3LS4wMDUtLjAyLTEuNzA4LTMuMDAxLTMuNzc1LTYuNjJsLTMuNzYtNi41NzR6bS00Ljc2IDEuNzNhNzg5LjgyOCA3ODkuODYxIDAgMCAwLTMuNjMgNi4zMTlMMCAxNS44NjhsMS44OSAzLjI5OCAxLjg4NSAzLjI5NyAzLjYyLTYuMzM1IDMuNjE4LTYuMzMtMS44OC0zLjI4N0M4LjEgNC43MDQgNy4yNTUgMy4yMiA3LjI1IDMuMjE0em0yLjI1OSAxMi42NTMtLjIwMy4zNDhjLS4xMTQuMTk4LS45NiAxLjY3Mi0xLjg4IDMuMjg3YTQyMy45MyA0MjMuOTQ4IDAgMCAxLTEuNjk4IDIuOTdjLS4wMS4wMjYgMy4yNC4wNDIgNy4yMjIuMDQyaDcuMjQ0bDEuNzk2LTMuMTU3Yy45OTItMS43MzQgMS44NS0zLjIzIDEuOTA2LTMuMzIzbC4xMDQtLjE2N2gtNy4yNDl6Ii8+PC9zdmc+",
+  "mcp": {
+    "command": "npx",
+    "args": [
+      "-y",
+      "https://plugins.osvacode.tech/pacotes/osvacode-plugin-google-drive-1.0.0.tgz"
+    ]
+  },
+  "settings": [
+    {
+      "key": "GOOGLE_CLIENT_ID",
+      "label": "ID do cliente do Google",
+      "required": true,
+      "placeholder": "….apps.googleusercontent.com",
+      "help": "Passo a passo em https://plugins.osvacode.tech/google (uns 10 minutos, uma vez só). O mesmo cliente serve para Drive, Docs, Sheets e Gmail."
+    },
+    {
+      "key": "GOOGLE_CLIENT_SECRET",
+      "label": "Chave secreta do cliente",
+      "secret": true,
+      "required": true,
+      "placeholder": "GOCSPX-…",
+      "help": "Depois de preencher, peça ao agente: \"conecte meu Google Drive\". O navegador abre para você autorizar."
+    }
+  ]
+}

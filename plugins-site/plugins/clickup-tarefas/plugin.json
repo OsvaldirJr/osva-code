@@ -1,0 +1,26 @@
+{
+  "id": "clickup-tarefas",
+  "name": "ClickUp Tarefas",
+  "description": "Conecta os agentes às tarefas do ClickUp: buscar, ler, criar, alterar, comentar e registrar tempo. Não apaga nada. Complementa o plugin ClickUp que vem com o app (/clickup-dia). Usa o seu token pessoal, que só é enviado à API do ClickUp.",
+  "version": "1.0.0",
+  "author": "OsvaCode",
+  "category": "Produtividade",
+  "logo": "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNCAyNCI+PHBhdGggZmlsbD0iIzdCNjhFRSIgZD0iTTIgMTguNDM5bDMuNjktMi44MjhjMS45NjEgMi41NiA0LjA0NCAzLjczOSA2LjM2MyAzLjczOSAyLjMwNyAwIDQuMzMtMS4xNjYgNi4yMDMtMy43MDRMMjIgMTguNDA1QzE5LjI5OCAyMi4wNjUgMTUuOTQxIDI0IDEyLjA1MyAyNCA4LjE3OCAyNCA0Ljc4OCAyMi4wNzggMiAxOC40Mzl6TTEyLjA0IDYuMTVsLTYuNTY4IDUuNjYtMy4wMzYtMy41MkwxMi4wNTUgMGw5LjU0MyA4LjI5Ni0zLjA1IDMuNTA5eiIvPjwvc3ZnPgo=",
+  "mcp": {
+    "command": "npx",
+    "args": [
+      "-y",
+      "https://plugins.osvacode.tech/pacotes/osvacode-plugin-clickup-tarefas-1.0.0.tgz"
+    ]
+  },
+  "settings": [
+    {
+      "key": "CLICKUP_API_TOKEN",
+      "label": "Token da API do ClickUp",
+      "secret": true,
+      "required": true,
+      "placeholder": "pk_…",
+      "help": "No ClickUp: avatar → Configurações → Apps → API Token → Gerar/Copiar. Pode ser o mesmo do plugin ClickUp."
+    }
+  ]
+}

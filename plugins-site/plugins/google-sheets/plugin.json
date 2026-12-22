@@ -1,0 +1,34 @@
+{
+  "id": "google-sheets",
+  "name": "Google Sheets",
+  "description": "Conecta os agentes ao Google Sheets: leitura de abas e intervalos, criação de planilhas, novas linhas e alteração de células. Não apaga planilhas. Usa um cliente do Google criado por você; o acesso fica no seu computador.",
+  "version": "1.0.0",
+  "author": "OsvaCode",
+  "category": "Produtividade",
+  "homepage": "https://plugins.osvacode.tech/google",
+  "logo": "data:image/svg+xml;base64,PHN2ZyBmaWxsPSIjMzRBODUzIiB2aWV3Qm94PSIwIDAgMjQgMjQiIHhtbG5zPSJodHRwOi8vd3d3LnczLm9yZy8yMDAwL3N2ZyI+PHBhdGggZD0iTTExLjMxOCAxMi41NDVINy45MXYtMS45MDloMy40MXYxLjkxek0xNC43MjggMHY2aDZsLTYtNnptMS4zNjMgMTAuNjM2aC0zLjQxdjEuOTFoMy40MXYtMS45MXptMCAzLjI3M2gtMy40MXYxLjkxaDMuNDF2LTEuOTF6TTIwLjcyNyA2LjV2MTUuODY0YzAgLjkwNC0uNzMyIDEuNjM2LTEuNjM2IDEuNjM2SDQuOTA5YTEuNjM2IDEuNjM2IDAgMCAxLTEuNjM2LTEuNjM2VjEuNjM2QzMuMjczLjczMiA0LjAwNSAwIDQuOTA5IDBoOS4zMTh2Ni41aDYuNXptLTMuMjczIDIuNzczSDYuNTQ1djcuOTA5aDEwLjkxdi03Ljkxem0tNi4xMzYgNC42MzZINy45MXYxLjkxaDMuNDF2LTEuOTF6Ii8+PC9zdmc+",
+  "mcp": {
+    "command": "npx",
+    "args": [
+      "-y",
+      "https://plugins.osvacode.tech/pacotes/osvacode-plugin-google-sheets-1.0.0.tgz"
+    ]
+  },
+  "settings": [
+    {
+      "key": "GOOGLE_CLIENT_ID",
+      "label": "ID do cliente do Google",
+      "required": true,
+      "placeholder": "….apps.googleusercontent.com",
+      "help": "Passo a passo em https://plugins.osvacode.tech/google (uns 10 minutos, uma vez só). O mesmo cliente serve para Drive, Docs, Sheets e Gmail."
+    },
+    {
+      "key": "GOOGLE_CLIENT_SECRET",
+      "label": "Chave secreta do cliente",
+      "secret": true,
+      "required": true,
+      "placeholder": "GOCSPX-…",
+      "help": "Depois de preencher, peça ao agente: \"conecte meu Google Sheets\". O navegador abre para você autorizar."
+    }
+  ]
+}
